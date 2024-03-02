@@ -1,9 +1,12 @@
 package main
 
 import (
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"net/http"
+
+	_ "github.com/marcboeker/go-duckdb"
 )
 
 type Message struct {
@@ -11,6 +14,13 @@ type Message struct {
 }
 
 func main() {
+	// @TODO: stop here. Replace with real db. Need research for db structure
+	db, err := sql.Open("duckdb", "")
+	if err != nil {
+		panic(err)
+	}
+	defer db.Close()
+
 	mux := http.NewServeMux()
 
 	mux.HandleFunc("GET /api/hello", func(w http.ResponseWriter, r *http.Request) {
