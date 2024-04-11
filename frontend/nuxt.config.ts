@@ -9,6 +9,7 @@ export default defineNuxtConfig({
   },
   devtools: { enabled: true },
   ssr: false,
+  spaLoadingTemplate: false,
   css: ['~/assets/css/main.css'],
   modules: [
     '@nuxt/ui',

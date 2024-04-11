@@ -26,7 +26,8 @@ export default <Partial<Config>>{
     },
     extend: {
       colors: {
-        'light-primary': '#f8f5ed'
+        'light-primary': '#f8f5ed',
+        'gray-text': '#707070'
       }
     },
   },
