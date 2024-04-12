@@ -1,4 +1,9 @@
 <script setup lang="ts">
+import { Bar } from 'vue-chartjs'
+import { Chart as ChartJS, Title, Tooltip, Legend, BarElement, CategoryScale, LinearScale } from 'chart.js'
+
+ChartJS.register(Title, Tooltip, Legend, BarElement, CategoryScale, LinearScale)
+
 const CLASS_ACTIVE = "text-black bg-[rgba(0,0,0,0.04)] [&:before]:content-[''] [&:before]:w-[1px] [&:before]:h-[77px] [&:before]:absolute [&:before]:bg-black [&:before]:top-[3px] [&:before]:bottom-0 [&:before]:left-0 [&:before]:right-[8px] [&:before]:z-[1] [&:before]:transition-[width,background-color,border-radius] [&:before]:duration-[150ms,100ms,100ms] [&:before]:ease-in-out"
 const CLASS_INACTIVE = "text-gray-text"
 const classesBlock = (index) => {
@@ -7,6 +12,20 @@ const classesBlock = (index) => {
     [CLASS_INACTIVE]: index
   }
 }
+
+const chartData = ref({
+      labels: [ 'January', 'February', 'March' ],
+      datasets: [
+          {
+            label: 'Dataset 1',
+            backgroundColor: '#f87979',
+            data: [40, 20, 12]
+          }
+      ]
+    })
+const chartOptions = ref({
+  responsive: true
+})
 
 </script>
 
@@ -50,7 +69,13 @@ const classesBlock = (index) => {
         </div>
         <div class="flex flex-col gap-y-3">
 
-          <div class="main-data h-[300px] bg-amber-300 opacity-20"></div>
+          <div class="main-data h-[300px]">
+            <Bar
+                id="my-chart-id"
+                :options="chartOptions"
+                :data="chartData"
+            />
+          </div>
         </div>
       </div>
     </div>
