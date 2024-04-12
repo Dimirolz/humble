@@ -1,4 +1,12 @@
-<script lang="ts">
+<script setup lang="ts">
+const CLASS_ACTIVE = "text-black bg-[rgba(0,0,0,0.04)] [&:before]:content-[''] [&:before]:w-[1px] [&:before]:h-[77px] [&:before]:absolute [&:before]:bg-black [&:before]:top-[3px] [&:before]:bottom-0 [&:before]:left-0 [&:before]:right-[8px] [&:before]:z-[1] [&:before]:transition-[width,background-color,border-radius] [&:before]:duration-[150ms,100ms,100ms] [&:before]:ease-in-out"
+const CLASS_INACTIVE = "text-gray-text"
+const classesBlock = (index) => {
+  return {
+    [CLASS_ACTIVE] : !index,
+    [CLASS_INACTIVE]: index
+  }
+}
 
 </script>
 
@@ -6,15 +14,12 @@
   <div class="mt-6 rounded-md">
     <div class="chart p-6 bg-amber-100">
       <div class="data-metrics flex flex-col gap-y-3">
-        <div class="metrics flex gap-1.5 flex-wrap ">
+        <div class="metrics flex gap-3 flex-wrap ">
           <div
               v-for="(i, index) in 5"
               :key="i"
-              class="metric group flex flex-col gap-y-1 min-h-[85px] min-w-[140px] py-3 pl-2 pr-3 relative rounded-md cursor-pointer"
-              :class="{
-                'active text-black': !index,
-                'text-gray-text': index
-              }"
+              class="metric group flex flex-col gap-y-1 min-h-[85px] min-w-[140px] py-3 pl-2 pr-3 relative rounded-md cursor-pointer transition-all duration-150 ease-in-out"
+              :class="classesBlock(index)"
           >
             <div
                 class="title transition duration-300 ease-in-out text-lg font-medium text-nowrap"
@@ -27,61 +32,27 @@
                 1,4K
               </div>
               <div class="flex items-center">
-                <div class="arrow down"></div>
+                <div class="border-t-4 border-t-black w-0 h-0 mr-4 border-l-4 border-l-transparent border-r-4 border-r-transparent"></div>
                 <div class="text-sm" >-13,5%</div>
               </div>
             </div>
           </div>
-          <div>
-
-          </div>
-        </div>
-        <div class="flex flex-col gap-y-3">
           <div class="panel flex gap-x-2">
-            <UButton color="gray" class="text-black">
+            <UButton color="gray" class="text-black h-fit">
               <UIcon name="fa-solid:align-left" />
             </UButton>
 
-            <UButton color="emerald" class="text-black">
+            <UButton color="emerald" class="text-black h-fit">
               <UIcon name="i-heroicons-light-bulb" />
             </UButton>
 
           </div>
+        </div>
+        <div class="flex flex-col gap-y-3">
+
           <div class="main-data h-[300px] bg-amber-300 opacity-20"></div>
         </div>
       </div>
     </div>
   </div>
 </template>
-
-<style lang="scss" scoped>
-
-.arrow {
-  border-top: 4px solid black;
-  width: 0;
-  height: 0;
-  margin-right: 4px;
-  border-left: 4px solid transparent;
-  border-right: 4px solid transparent;
-}
-
-.metric {
-  transition: all .15s ease;
-  &.active {
-    background-color: rgba(0, 0, 0, .04);
-    &:before {
-      content: "";
-      width: 1px;
-      height: 77px;
-      position: absolute;
-      background-color: black;
-      top: 3px;
-      bottom: 0;
-      left: 0;
-      right: 2px;
-      z-index: 1;
-      transition: width .15s ease, background-color .1s ease, border-radius .1s;
-    }
-  }
-}
-</style>

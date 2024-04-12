@@ -69,7 +69,7 @@ const checkWidth = (countPageUsers: any) => {
         />
       </div>
       <div
-          v-for="(i, index) in listDataPages"
+          v-for="i in listDataPages"
           :key="i.title"
           class="flex flex-col p-1 rounded-md gap-y-2 group cursor-pointer hover:bg-amber-100 transition duration-300 ease-in-out"
       >
@@ -94,6 +94,3 @@ const checkWidth = (countPageUsers: any) => {
     </div>
   </div>
 </template>
-<style lang="scss" scoped>
-
-</style>
