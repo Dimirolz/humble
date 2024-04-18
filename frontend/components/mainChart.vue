@@ -57,13 +57,17 @@ const chartOptions = ref({
             </div>
           </div>
           <div class="panel flex gap-x-2">
-            <UButton color="gray" class="text-black h-fit">
-              <UIcon name="fa-solid:align-left" />
-            </UButton>
+            <UButton
+                icon="fa-solid:align-left"
+                color="gray"
+                class="text-black h-8"
+            />
 
-            <UButton color="emerald" class="text-black h-fit">
-              <UIcon name="i-heroicons-light-bulb" />
-            </UButton>
+            <UButton
+                icon="i-heroicons-light-bulb"
+                color="emerald"
+                class="text-black h-8"
+            />
 
           </div>
         </div>

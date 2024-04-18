@@ -4,7 +4,9 @@
   <div class="container">
     <main-header />
 
-    <navbar />
+    <extra-filters />
+
+    <filters />
 
     <main-chart />
 
