@@ -5,6 +5,8 @@ const currentLabel = ref('Past year')
 const currentLabel2 = ref('Previous period')
 const open = ref(false)
 const open2 = ref(false)
+const open3 = ref(false)
+const open4 = ref(false)
 
 const items = [
   [{
@@ -49,16 +51,99 @@ defineShortcuts({
   o: () => open.value = !open.value
 })
 
+const isVisible = ref(true)
+
+const observer = new IntersectionObserver((entries) => {
+  entries.forEach((entry) => {
+    isVisible.value = entry.isIntersecting
+  })
+})
+
+onMounted(() => {
+  const el = document.getElementById('extraFilters')
+  if (!el) return
+
+  observer.observe(el)
+})
+
+onBeforeUnmount(() => {
+  observer.disconnect()
+})
+
+
+
+const classElement = computed(() => {
+  return {
+    [CLASS_SHADOW]: !isVisible.value
+  }
+})
+
 </script>
 
 <template>
   <nav
       class="navbar sticky z-20 top-0 flex justify-between items-center px-1 h-12 bg-light-primary"
-      :class="CLASS_SHADOW"
+      :class="classElement"
   >
     <div class="flex gap-x-4 items-center">
-      <UIcon name="fa-solid:align-left" />
-      <span>Dashboard</span>
+      <UIcon
+          name="i-jam-refresh"
+          class="hover:opacity-60 transition duration-300 ease-in-out cursor-pointer"
+      />
+      <div class="flex items-center gap-x-2">
+        <UIcon name="i-heroicons-magnifying-glass" />
+        <UDropdown
+            :items="items"
+            :popper="{ placement: 'bottom-start' }"
+            v-model:open="open3"
+        >
+          <template #account="{ item }">
+            <div class="text-left">
+              <p>
+                Signed in as
+              </p>
+              <p class="truncate font-medium text-gray-900 dark:text-white">
+                {{ item.label }}
+              </p>
+            </div>
+          </template>
+          <button class="flex items-center gap-x-2">
+            <div>Filter</div>
+            <div
+                class="border-t-4 border-t-black w-0 h-0 mr-4 border-l-4 border-l-transparent border-r-4 border-r-transparent transition duration-300 ease-in-out"
+                :class="{ 'rotate-180': open3 }"
+            />
+          </button>
+        </UDropdown>
+      </div>
+      <div class="flex items-center gap-x-2">
+        <UIcon name="i-fluent-save-16-regular" />
+        <UDropdown
+            :items="items"
+            :popper="{ placement: 'bottom-start' }"
+            v-model:open="open4"
+        >
+          <template #account="{ item }">
+            <div class="text-left">
+              <p>
+                Signed in as
+              </p>
+              <p class="truncate font-medium text-gray-900 dark:text-white">
+                {{ item.label }}
+              </p>
+            </div>
+          </template>
+          <button class="flex items-center gap-x-2">
+            <div>Views</div>
+            <div
+                class="border-t-4 border-t-black w-0 h-0 mr-4 border-l-4 border-l-transparent border-r-4 border-r-transparent transition duration-300 ease-in-out"
+                :class="{ 'rotate-180': open4 }"
+            />
+          </button>
+        </UDropdown>
+      </div>
+<!--      <UIcon name="fa-solid:align-left" />-->
+<!--      <span>Dashboard</span>-->
     </div>
     <div class="flex gap-x-4 items-center">
       <div>
