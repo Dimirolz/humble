@@ -4,8 +4,10 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"log"
 	"net/http"
 
+	"github.com/Dimriolz/humble/buffer"
 	"github.com/Dimriolz/humble/models"
 	_ "github.com/marcboeker/go-duckdb"
 )
@@ -22,6 +24,7 @@ func main() {
 		panic(err)
 	}
 
+	buffer := buffer.NewBuffer(db)
 	mux := http.NewServeMux()
 
 	// @TODO: move to separate controller
@@ -47,26 +50,25 @@ func main() {
 			return
 		}
 
-		insertStmt := `INSERT INTO pageviews (
-			user_id, site_id, session_id, timestamp, pathname, hostname, 
-			country, city, referrer_hostname, referrer_pathname, os, os_version, 
-			browser, browser_version, screen_type, utm_medium, utm_source, 
-			utm_campaign, utm_content, utm_term
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-		_, err = db.Exec(insertStmt,
-			pageview.UserID, pageview.SiteID, pageview.SessionID, pageview.Timestamp, pageview.Pathname, pageview.Hostname,
-			pageview.Country, pageview.City, pageview.ReferrerHostname, pageview.ReferrerPathname, pageview.OS, pageview.OSVersion,
-			pageview.Browser, pageview.BrowserVersion, pageview.ScreenType, pageview.UTMMedium, pageview.UTMSource,
-			pageview.UTMCampaign, pageview.UTMContent, pageview.UTMTerm,
-		)
-		if err != nil {
-			http.Error(w, "Failed to insert pageview into database", http.StatusInternalServerError)
+		buffer.AddPageview(pageview)
+
+		// Steps:
+		// 1. We ingest data from http.Request to a struct Request. Validate on the way +-
+		// 2. We transform the Request to a struct Pageview. Validate on the way +-
+		// 3. We put Pageview to the buffer -
+		w.Write([]byte("Hello, world!"))
+	})
+
+	mux.HandleFunc("/api/pageviews", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
 			return
 		}
 
-		rows, err := db.Query(`SELECT user_id, site_id, session_id, timestamp, pathname, hostname, country, city, referrer_hostname, referrer_pathname, os, os_version, browser, browser_version, screen_type, utm_medium, utm_source, utm_campaign, utm_content, utm_term FROM pageviews`)
+		rows, err := db.Query("SELECT * FROM pageviews")
 		if err != nil {
-			http.Error(w, "Failed to retrieve pageviews from database", http.StatusInternalServerError)
+			http.Error(w, "Failed to fetch pageviews", http.StatusInternalServerError)
+			log.Fatal(err)
 			return
 		}
 		defer rows.Close()
@@ -74,33 +76,31 @@ func main() {
 		var pageviews []models.Pageview
 		for rows.Next() {
 			var pv models.Pageview
-			err := rows.Scan(&pv.UserID, &pv.SiteID, &pv.SessionID, &pv.Timestamp, &pv.Pathname, &pv.Hostname, &pv.Country, &pv.City, &pv.ReferrerHostname, &pv.ReferrerPathname, &pv.OS, &pv.OSVersion, &pv.Browser, &pv.BrowserVersion, &pv.ScreenType, &pv.UTMMedium, &pv.UTMSource, &pv.UTMCampaign, &pv.UTMContent, &pv.UTMTerm)
+			err = rows.Scan(&pv.UserID, &pv.SiteID, &pv.SessionID, &pv.Timestamp, &pv.Pathname, &pv.Hostname,
+				&pv.Country, &pv.City, &pv.ReferrerHostname, &pv.ReferrerPathname, &pv.OS, &pv.OSVersion,
+				&pv.Browser, &pv.BrowserVersion, &pv.ScreenType, &pv.UTMMedium, &pv.UTMSource,
+				&pv.UTMCampaign, &pv.UTMContent, &pv.UTMTerm)
 			if err != nil {
-				http.Error(w, "Failed to parse pageviews from database", http.StatusInternalServerError)
+				http.Error(w, "Failed to parse pageviews", http.StatusInternalServerError)
+				log.Fatal(err)
 				return
 			}
 			pageviews = append(pageviews, pv)
 		}
 
 		if err = rows.Err(); err != nil {
-			http.Error(w, "Database row iteration error", http.StatusInternalServerError)
+			http.Error(w, "Failed during rows iteration", http.StatusInternalServerError)
 			return
 		}
 
 		responseData, err := json.Marshal(pageviews)
 		if err != nil {
-			http.Error(w, "Failed to serialize pageviews", http.StatusInternalServerError)
+			http.Error(w, "Failed to marshal pageviews", http.StatusInternalServerError)
 			return
 		}
 
 		w.Header().Set("Content-Type", "application/json")
 		w.Write(responseData)
-
-		// Steps:
-		// 1. We ingest data from http.Request to a struct Request. Validate on the way
-		// 2. We transform the Request to a struct Pageview. Validate on the way
-		// 3. We put Pageview to the buffer
-		// w.Write([]byte("Hello, world!"))
 	})
 
 	fmt.Println("Server is running on port 8080")
@@ -116,13 +116,10 @@ func migrateDuckDB(db *sql.DB) error {
 			timestamp TIMESTAMP,
 			pathname VARCHAR,
 			hostname VARCHAR,
-			title VARCHAR,
-			language VARCHAR,
 			country VARCHAR,
 			city VARCHAR,
 			referrer_hostname VARCHAR,
 			referrer_pathname VARCHAR,
-			referrer_icon VARCHAR,
 			os VARCHAR,
 			os_version VARCHAR,
 			browser VARCHAR,

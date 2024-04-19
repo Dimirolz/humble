@@ -45,12 +45,31 @@ func parseSiteID(siteID string) (string, error) {
 	return siteID, nil
 }
 
+func parseQuery(uri string) url.Values {
+	parsedURL, err := url.Parse(uri)
+	if err != nil {
+		return nil
+	}
+	return parsedURL.Query()
+}
+
+func parseHost(uri string) (string, string) {
+	parsedURL, err := url.Parse(uri)
+	if err != nil {
+		return "", ""
+	}
+	return parsedURL.Hostname(), parsedURL.Path
+}
+
 func NewRequest(r *http.Request, body map[string]any) (*Request, error) {
 
 	err := validateUserAgent(r.UserAgent())
 	if err != nil {
 		return nil, err
 	}
+
+	queryParams := parseQuery(body["u"].(string))
+	hostName, pathName := parseHost(body["u"].(string))
 
 	referrerHostname, referrerPathname := parseReferrer(body["r"].(string))
 	siteID, err := parseSiteID(body["d"].(string))
@@ -59,13 +78,12 @@ func NewRequest(r *http.Request, body map[string]any) (*Request, error) {
 	}
 
 	return &Request{
-		SiteID:    siteID,
-		UserAgent: r.UserAgent(),
-		IP:        r.RemoteAddr,
-		// @TODO: fix this. we should use body for this. and send with the request
-		Hostname:         r.URL.Host,
-		QueryParams:      r.URL.Query(),
-		Pathname:         r.URL.Path,
+		SiteID:           siteID,
+		UserAgent:        r.UserAgent(),
+		IP:               r.RemoteAddr,
+		Hostname:         hostName,
+		Pathname:         pathName,
+		QueryParams:      queryParams,
 		ReferrerHostname: referrerHostname,
 		ReferrerPathname: referrerPathname,
 		Timestamp:        time.Now(),
