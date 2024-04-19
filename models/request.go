@@ -1,22 +1,24 @@
 package models
 
 import (
+	"errors"
 	"net/http"
+	"net/url"
 	"time"
 )
 
 // @TODO: change types for something better
-
+// @TODO: to be fair, I'm not sure that I need this struct
+// @TODO: we can immediatly try to create a new Pageview
 type Request struct {
-	SiteID string
-	// @TODO: feels like this is not the place for UserID yet
-	UserID           string
+	SiteID           string
 	UserAgent        string
 	IP               string
 	Hostname         string
 	Pathname         string
 	ReferrerHostname string
 	ReferrerPathname string
+	QueryParams      url.Values
 	Timestamp        time.Time
 }
 
@@ -25,23 +27,65 @@ func validateUserAgent(ua string) error {
 	return nil
 }
 
-func NewRequest(r *http.Request) (*Request, error) {
+func parseReferrer(referrer string) (string, string) {
+	if referrer == "" {
+		return "", ""
+	}
+	parsedURL, err := url.Parse(referrer)
+	if err != nil {
+		return "", ""
+	}
+	return parsedURL.Hostname(), parsedURL.Path
+}
+
+func parseSiteID(siteID string) (string, error) {
+	if siteID == "" {
+		return "", errors.New("siteID is required")
+	}
+	return siteID, nil
+}
+
+func parseQuery(uri string) url.Values {
+	parsedURL, err := url.Parse(uri)
+	if err != nil {
+		return nil
+	}
+	return parsedURL.Query()
+}
+
+func parseHost(uri string) (string, string) {
+	parsedURL, err := url.Parse(uri)
+	if err != nil {
+		return "", ""
+	}
+	return parsedURL.Hostname(), parsedURL.Path
+}
+
+func NewRequest(r *http.Request, body map[string]any) (*Request, error) {
 
 	err := validateUserAgent(r.UserAgent())
 	if err != nil {
 		return nil, err
 	}
 
+	queryParams := parseQuery(body["u"].(string))
+	hostName, pathName := parseHost(body["u"].(string))
+
+	referrerHostname, referrerPathname := parseReferrer(body["r"].(string))
+	siteID, err := parseSiteID(body["d"].(string))
+	if err != nil {
+		return nil, err
+	}
+
 	return &Request{
-		SiteID: "get from request body",
-		// @TODO: feels like this is not the place for UserID yet
-		UserID:           "remove this field from struct later",
+		SiteID:           siteID,
 		UserAgent:        r.UserAgent(),
 		IP:               r.RemoteAddr,
-		Hostname:         r.URL.Host,
-		Pathname:         r.URL.Path,
-		ReferrerHostname: r.Referer(),
-		ReferrerPathname: r.Referer(),
+		Hostname:         hostName,
+		Pathname:         pathName,
+		QueryParams:      queryParams,
+		ReferrerHostname: referrerHostname,
+		ReferrerPathname: referrerPathname,
 		Timestamp:        time.Now(),
 	}, nil
 }
