@@ -50,7 +50,8 @@ const checkWidth = (countPageUsers: any) => {
   <div class="grid grid-cols-2 gap-4 mt-4">
     <div
         v-for="i in 10"
-        class="flex flex-col gap-y-2 min-h-60 bg-amber-50 rounded-md p-4">
+        :key="i"
+        class="flex flex-col gap-y-2 min-h-60 bg-white rounded-md p-4">
 
       <div class="flex justify-between">
         <div class="flex gap-x-4">
