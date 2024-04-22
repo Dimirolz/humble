@@ -6,7 +6,7 @@ import (
 	"log"
 	"time"
 
-	"github.com/Dimriolz/humble/models"
+	"github.com/Dimirolz/humble/models"
 )
 
 // @TODO: should I name it BufferStore?
@@ -18,7 +18,7 @@ type Buffer struct {
 }
 
 func NewBuffer(db *sql.DB) *Buffer {
-	// @TODO: should we make it buffered? what is the size of the buffer?
+	// @TODO: should we make channel buffered? what is the size of the buffer?
 	workerCh := make(chan *models.Pageview)
 	ctx := context.Background()
 	store := Buffer{
@@ -57,7 +57,7 @@ func (b *Buffer) worker() {
 }
 
 // @TODO: should return error
-// @NOTE: should we use those props?
+// @NOTE: should we use those props? we probably can save data inside struct?
 func (b *Buffer) flush(pageviews []*models.Pageview) {
 	// @TODO: we should flush data to the database
 

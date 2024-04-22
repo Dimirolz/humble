@@ -1,4 +1,4 @@
-module github.com/Dimriolz/humble
+module github.com/Dimirolz/humble
 
 go 1.22.0
 

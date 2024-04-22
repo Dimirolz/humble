@@ -7,8 +7,8 @@ import (
 	"log"
 	"net/http"
 
-	"github.com/Dimriolz/humble/buffer"
-	"github.com/Dimriolz/humble/models"
+	"github.com/Dimirolz/humble/buffer"
+	"github.com/Dimirolz/humble/models"
 	_ "github.com/marcboeker/go-duckdb"
 )
 
@@ -59,12 +59,7 @@ func main() {
 		w.Write([]byte("Hello, world!"))
 	})
 
-	mux.HandleFunc("/api/pageviews", func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodGet {
-			http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
-			return
-		}
-
+	mux.HandleFunc("GET /api/pageviews", func(w http.ResponseWriter, r *http.Request) {
 		rows, err := db.Query("SELECT * FROM pageviews")
 		if err != nil {
 			http.Error(w, "Failed to fetch pageviews", http.StatusInternalServerError)
