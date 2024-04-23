@@ -4,11 +4,12 @@ import (
 	"net/url"
 	"time"
 
+	"github.com/dchest/siphash"
 	"github.com/mileusna/useragent"
 )
 
 type Pageview struct {
-	UserID    string
+	UserID    int64
 	SiteID    string
 	SessionID string
 	Timestamp time.Time
@@ -67,16 +68,36 @@ func parseUTM(query url.Values) (string, string, string, string, string) {
 	return utmMedium, utmSource, utmCampaign, utmContent, utmTerm
 }
 
+func generateUserId(request *Request) uint64 {
+	// @TODO: we should get key0 and key1 from somewhere
+	key0 := uint64(0)
+	key1 := uint64(0)
+	return siphash.Hash(key0, key1, []byte(request.UserAgent+request.IP+"salt"+time.Now().Format("01.02.2006")))
+}
+
 func NewPageview(request *Request) (*Pageview, error) {
 
 	os, osVersion, browser, browserVersion, device := parseUserAgent(request.UserAgent)
 
 	utmMedium, utmSource, utmCampaign, utmContent, utmTerm := parseUTM(request.QueryParams)
 
-	return &Pageview{
-		UserID:    "hashed user",
+	// @TODO: there should be two steps
+	// 1. We are getting hash
+	// 2. By hash we are searching in cache map
+	userId := generateUserId(request)
+
+	// {"hash": "random_user_id"}
+	// userMap[hash] => random_user_id
+
+	// @TODO: this is the problem
+	// go/sql do not support uint64 with high bit
+	if userId > 9223372036854775807 {
+		userId = 9223372036854775807
+	}
+
+	pageview := &Pageview{
+		UserID:    int64(userId),
 		SiteID:    request.SiteID,
-		SessionID: "we should get session from somewhere",
 		Timestamp: request.Timestamp,
 		Pathname:  request.Pathname,
 		Hostname:  request.Hostname,
@@ -85,17 +106,25 @@ func NewPageview(request *Request) (*Pageview, error) {
 		// City:             request.City,
 		ReferrerHostname: request.ReferrerHostname,
 		ReferrerPathname: request.ReferrerPathname,
-		// @NOTE: do we need IconUrl for referrer in my DB? or should we fetch it on demand?
-		// will see
-		OS:             os,
-		OSVersion:      osVersion,
-		Browser:        browser,
-		BrowserVersion: browserVersion,
-		ScreenType:     device,
-		UTMMedium:      utmMedium,
-		UTMSource:      utmSource,
-		UTMCampaign:    utmCampaign,
-		UTMContent:     utmContent,
-		UTMTerm:        utmTerm,
-	}, nil
+		OS:               os,
+		OSVersion:        osVersion,
+		Browser:          browser,
+		BrowserVersion:   browserVersion,
+		ScreenType:       device,
+		UTMMedium:        utmMedium,
+		UTMSource:        utmSource,
+		UTMCampaign:      utmCampaign,
+		UTMContent:       utmContent,
+		UTMTerm:          utmTerm,
+	}
+
+	session, err := updateOrCreateSession(request, pageview)
+
+	if err != nil {
+		return nil, err
+	}
+
+	pageview.SessionID = session.SessionID
+
+	return pageview, nil
 }

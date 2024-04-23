@@ -56,6 +56,9 @@ func main() {
 		// 1. We ingest data from http.Request to a struct Request. Validate on the way +-
 		// 2. We transform the Request to a struct Pageview. Validate on the way +-
 		// 3. We put Pageview to the buffer -
+		// ---
+		// 2.1. We update or create a session
+		// 2.2. We put Session to the buffer
 		w.Write([]byte("Hello, world!"))
 	})
 
@@ -105,7 +108,7 @@ func main() {
 func migrateDuckDB(db *sql.DB) error {
 	tables := []string{
 		`CREATE TABLE IF NOT EXISTS pageviews (
-			user_id VARCHAR,
+			user_id INT64,
 			site_id VARCHAR,
 			session_id VARCHAR,
 			timestamp TIMESTAMP,

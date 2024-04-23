@@ -81,7 +81,7 @@ func (b *Buffer) flush(pageviews []*models.Pageview) {
 			pageview.UTMCampaign, pageview.UTMContent, pageview.UTMTerm,
 		)
 		if err != nil {
-			log.Fatal("Failed to insert pageview into database")
+			log.Fatal("Failed to insert pageview into database: ", err)
 			return
 		}
 	}
