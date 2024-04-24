@@ -11,7 +11,7 @@ import (
 type Pageview struct {
 	UserID    int64
 	SiteID    string
-	SessionID string
+	SessionID uint32
 	Timestamp time.Time
 	// @NOTE: do we need duration for each Pageview, or session data is enough?
 	Pathname         string
@@ -75,7 +75,8 @@ func generateUserId(request *Request) uint64 {
 	return siphash.Hash(key0, key1, []byte(request.UserAgent+request.IP+"salt"+time.Now().Format("01.02.2006")))
 }
 
-func NewPageview(request *Request) (*Pageview, error) {
+// @TODO: I'm pretty sure that NewPageview shouldn't return session. smells bad, but ok for now
+func NewPageview(request *Request) (*Session, *Pageview, error) {
 
 	os, osVersion, browser, browserVersion, device := parseUserAgent(request.UserAgent)
 
@@ -89,12 +90,7 @@ func NewPageview(request *Request) (*Pageview, error) {
 	// {"hash": "random_user_id"}
 	// userMap[hash] => random_user_id
 
-	// @TODO: this is the problem
-	// go/sql do not support uint64 with high bit
-	if userId > 9223372036854775807 {
-		userId = 9223372036854775807
-	}
-
+	// @TODO: this is the problem in go/sql do not support uint64 with high bit
 	pageview := &Pageview{
 		UserID:    int64(userId),
 		SiteID:    request.SiteID,
@@ -118,13 +114,13 @@ func NewPageview(request *Request) (*Pageview, error) {
 		UTMTerm:          utmTerm,
 	}
 
-	session, err := updateOrCreateSession(request, pageview)
+	session, err := updateOrCreateSession(pageview)
 
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	pageview.SessionID = session.SessionID
 
-	return pageview, nil
+	return session, pageview, nil
 }
