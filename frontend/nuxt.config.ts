@@ -2,6 +2,7 @@
 export default defineNuxtConfig({
   vite: {
     vue: {
+      isProduction: false,
       script: {
         defineModel: true,
         propsDestructure: true

@@ -10,7 +10,7 @@
 
     <main-chart />
 
-    <dashboard />
+    <dashboard-container />
 
   </div>
 </template>
