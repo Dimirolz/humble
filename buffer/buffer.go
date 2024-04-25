@@ -2,12 +2,12 @@ package buffer
 
 import (
 	"context"
-	"database/sql"
+	"database/sql/driver"
 	"fmt"
-	"log"
 	"time"
 
 	"github.com/Dimirolz/humble/models"
+	"github.com/marcboeker/go-duckdb"
 )
 
 type data struct {
@@ -17,7 +17,7 @@ type data struct {
 
 // @TODO: should I name it BufferStore?
 type Buffer struct {
-	db        *sql.DB
+	conn      driver.Conn
 	workerCh  chan data
 	pageviews []*models.Pageview
 	sessions  []*models.Session
@@ -25,12 +25,13 @@ type Buffer struct {
 	ctx context.Context
 }
 
-func NewBuffer(db *sql.DB) *Buffer {
+func NewBuffer(conn driver.Conn) *Buffer {
 	// @TODO: should we make channel buffered? what is the size of the buffer?
+	// @NOTE: buffer helps a lot. but how much memory it's eating?
 	workerCh := make(chan data, 10_000)
 	ctx := context.Background()
 	store := Buffer{
-		db:       db,
+		conn:     conn,
 		workerCh: workerCh,
 		ctx:      ctx,
 	}
@@ -70,34 +71,32 @@ func (b *Buffer) worker() {
 	}
 }
 
+// @TODO: we should use fast appender for new sessions
+// and slow transaction+update for older sessions
 func (b *Buffer) flushSessions() {
 	start := time.Now()
-	tx, err := b.db.Begin()
+	appender, err := duckdb.NewAppenderFromConn(b.conn, "", "sessions")
 	if err != nil {
-		log.Fatal(err)
-		return
+		panic(err)
 	}
 
-	insertStmt := `INSERT INTO sessions (
-			session_id, hostname, duration, pageviews, is_bounce, entry_page, exit_page, 
-			site_id, user_id, country, city, screen_type, utm_medium, utm_source, 
-			utm_campaign, utm_content, utm_term, os, os_version, browser, browser_version
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
 	for _, session := range b.sessions {
-		_, err = tx.Exec(insertStmt,
+		err := appender.AppendRow(
 			session.SessionID, session.Hostname, session.Duration, session.Pageviews, session.IsBounce, session.EntryPage, session.ExitPage,
 			session.SiteID, session.UserID, session.Country, session.City, session.ScreenType, session.UTMMedium, session.UTMSource,
 			session.UTMCampaign, session.UTMContent, session.UTMTerm, session.OS, session.OSVersion, session.Browser, session.BrowserVersion,
 		)
+
 		if err != nil {
-			log.Fatal("Failed to insert session into database: ", err)
-			return
+			panic(err)
 		}
 	}
 
-	if err := tx.Commit(); err != nil {
-		log.Fatal(err)
-		return
+	// @NOTE: maybe better to call .Close than Flush?
+	// @NOTE: should move it to defer? But currently I need bench it
+	err = appender.Close()
+	if err != nil {
+		panic(err)
 	}
 
 	fmt.Println(time.Since(start), len(b.sessions), "flushed sessions")
@@ -107,36 +106,29 @@ func (b *Buffer) flushSessions() {
 // @TODO: should return error
 // @NOTE: should we use those props? we probably can save data inside struct?
 func (b *Buffer) flushPageviews() {
-
 	start := time.Now()
-	tx, err := b.db.Begin()
+
+	appender, err := duckdb.NewAppenderFromConn(b.conn, "", "pageviews")
 	if err != nil {
-		log.Fatal(err)
-		return
+		panic(err)
 	}
 
-	insertStmt := `INSERT INTO pageviews (
-			user_id, site_id, session_id, timestamp, pathname, hostname, 
-			country, city, referrer_hostname, referrer_pathname, os, os_version, 
-			browser, browser_version, screen_type, utm_medium, utm_source, 
-			utm_campaign, utm_content, utm_term
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
 	for _, pageview := range b.pageviews {
-		_, err = tx.Exec(insertStmt,
+		err := appender.AppendRow(
 			pageview.UserID, pageview.SiteID, pageview.SessionID, pageview.Timestamp, pageview.Pathname, pageview.Hostname,
 			pageview.Country, pageview.City, pageview.ReferrerHostname, pageview.ReferrerPathname, pageview.OS, pageview.OSVersion,
 			pageview.Browser, pageview.BrowserVersion, pageview.ScreenType, pageview.UTMMedium, pageview.UTMSource,
 			pageview.UTMCampaign, pageview.UTMContent, pageview.UTMTerm,
 		)
+
 		if err != nil {
-			log.Fatal("Failed to insert pageview into database: ", err)
-			return
+			panic(err)
 		}
 	}
 
-	if err := tx.Commit(); err != nil {
-		log.Fatal(err)
-		return
+	err = appender.Close()
+	if err != nil {
+		panic(err)
 	}
 
 	fmt.Println(time.Since(start), len(b.pageviews), "flushed pageviews")

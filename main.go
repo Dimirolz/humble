@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"fmt"
@@ -10,14 +11,22 @@ import (
 
 	"github.com/Dimirolz/humble/buffer"
 	"github.com/Dimirolz/humble/models"
-	_ "github.com/marcboeker/go-duckdb"
+	"github.com/marcboeker/go-duckdb"
 )
 
 func main() {
-	db, err := sql.Open("duckdb", "")
+	connector, err := duckdb.NewConnector("", nil)
 	if err != nil {
 		panic(err)
 	}
+
+	conn, err := connector.Connect(context.Background())
+	if err != nil {
+		panic(err)
+	}
+	defer conn.Close()
+
+	db := sql.OpenDB(connector)
 	defer db.Close()
 
 	err = migrateDuckDB(db)
@@ -25,7 +34,7 @@ func main() {
 		panic(err)
 	}
 
-	buffer := buffer.NewBuffer(db)
+	buffer := buffer.NewBuffer(conn)
 	mux := http.NewServeMux()
 
 	// @TODO: move to separate controller
@@ -56,10 +65,9 @@ func main() {
 		// Steps:
 		// 1. We ingest data from http.Request to a struct Request. Validate on the way +-
 		// 2. We transform the Request to a struct Pageview. Validate on the way +-
-		// 3. We put Pageview to the buffer -
-		// ---
 		// 2.1. We update or create a session
 		// 2.2. We put Session to the buffer
+		// 3. We put Pageview to the buffer -
 		w.Write([]byte("Hello, world!"))
 	})
 
@@ -181,7 +189,7 @@ func migrateDuckDB(db *sql.DB) error {
 			entry_page VARCHAR,
 			exit_page VARCHAR,
 			site_id VARCHAR,
-			user_id VARCHAR,
+			user_id INT64,
 			country VARCHAR,
 			city VARCHAR,
 			screen_type VARCHAR,

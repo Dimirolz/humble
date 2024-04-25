@@ -8,9 +8,9 @@ type Session struct {
 	Hostname  string
 	SessionID uint32
 	// @NOTE: how we are calculating duration?
-	Duration int
+	Duration int32
 	// @NOTE: do we need counting pageviews inside session?
-	Pageviews      int
+	Pageviews      int32
 	IsBounce       bool
 	EntryPage      string
 	ExitPage       string
