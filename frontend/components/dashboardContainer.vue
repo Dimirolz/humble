@@ -3,32 +3,46 @@
 const dashboards = ref([
   {
     title: 'Top sources',
-    data: 'sources'
+    data: 'sources',
+    dataList: ['pages', 'pages-1', 'pages-2'],
+    time: 4000
   },
   {
     title: 'Top pages',
-    data: 'pages'
+    data: 'pages',
+    dataList: ['pages', 'pages-1', 'pages-2'],
+    time: 1000
   },
   {
     title: 'Locations',
-    data: 'locations'
+    data: 'locations',
+    dataList: ['pages', 'pages-1', 'pages-2'],
+    time: 2000
   },
   {
     title: 'Devices',
-    data: 'devices'
+    data: 'devices',
+    dataList: ['pages', 'pages-1', 'pages-2'],
+    time: 5000
   },
   {
     title: 'Goal conversions',
-    data: 'goals'
+    data: 'conversions',
+    dataList: ['pages', 'pages-1', 'pages-2'],
+    time: 2000
   }
 ])
 
 </script>
 <template>
-  <div class="grid grid-cols-2 gap-4 mt-4">
+  <div class="flex flex-wrap gap-4 mt-4">
     <dashboard
-        v-for="i in 6"
-        :key="i"
+        v-for="item in dashboards"
+        :key="item.title"
+        :title="item.title"
+        :path="item.data"
+        :time="item.time"
+        :data-list="item.dataList"
     />
   </div>
 </template>
