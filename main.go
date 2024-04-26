@@ -1,22 +1,32 @@
 package main
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"fmt"
 	"log"
 	"net/http"
+	"time"
 
 	"github.com/Dimirolz/humble/buffer"
 	"github.com/Dimirolz/humble/models"
-	_ "github.com/marcboeker/go-duckdb"
+	"github.com/marcboeker/go-duckdb"
 )
 
 func main() {
-	db, err := sql.Open("duckdb", "")
+	connector, err := duckdb.NewConnector("", nil)
 	if err != nil {
 		panic(err)
 	}
+
+	conn, err := connector.Connect(context.Background())
+	if err != nil {
+		panic(err)
+	}
+	defer conn.Close()
+
+	db := sql.OpenDB(connector)
 	defer db.Close()
 
 	err = migrateDuckDB(db)
@@ -24,7 +34,7 @@ func main() {
 		panic(err)
 	}
 
-	buffer := buffer.NewBuffer(db)
+	buffer := buffer.NewBuffer(conn)
 	mux := http.NewServeMux()
 
 	// @TODO: move to separate controller
@@ -44,26 +54,67 @@ func main() {
 			return
 		}
 
-		pageview, err := models.NewPageview(request)
+		session, pageview, err := models.NewPageview(request)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
 
-		buffer.AddPageview(pageview)
+		buffer.AddData(pageview, session)
 
 		// Steps:
 		// 1. We ingest data from http.Request to a struct Request. Validate on the way +-
 		// 2. We transform the Request to a struct Pageview. Validate on the way +-
-		// 3. We put Pageview to the buffer -
-		// ---
 		// 2.1. We update or create a session
 		// 2.2. We put Session to the buffer
+		// 3. We put Pageview to the buffer -
 		w.Write([]byte("Hello, world!"))
 	})
 
+	mux.HandleFunc("GET /api/sessions", func(w http.ResponseWriter, r *http.Request) {
+		start := time.Now()
+		rows, err := db.Query("SELECT * FROM sessions")
+		fmt.Println(time.Since(start), "fetched sessions")
+		if err != nil {
+			http.Error(w, "Failed to fetch sessions", http.StatusInternalServerError)
+			log.Fatal(err)
+			return
+		}
+		defer rows.Close()
+
+		var sessions []models.Session
+		for rows.Next() {
+			var s models.Session
+			err = rows.Scan(&s.SessionID, &s.Hostname, &s.Duration, &s.Pageviews, &s.IsBounce, &s.EntryPage, &s.ExitPage,
+				&s.SiteID, &s.UserID, &s.Country, &s.City, &s.ScreenType, &s.UTMMedium, &s.UTMSource,
+				&s.UTMCampaign, &s.UTMContent, &s.UTMTerm, &s.OS, &s.OSVersion, &s.Browser, &s.BrowserVersion)
+			if err != nil {
+				http.Error(w, "Failed to parse sessions", http.StatusInternalServerError)
+				log.Fatal(err)
+				return
+			}
+			sessions = append(sessions, s)
+		}
+
+		if err = rows.Err(); err != nil {
+			http.Error(w, "Failed during rows iteration", http.StatusInternalServerError)
+			return
+		}
+
+		responseData, err := json.Marshal(sessions)
+		if err != nil {
+			http.Error(w, "Failed to marshal sessions", http.StatusInternalServerError)
+			return
+		}
+
+		w.Header().Set("Content-Type", "application/json")
+		w.Write(responseData)
+	})
+
 	mux.HandleFunc("GET /api/pageviews", func(w http.ResponseWriter, r *http.Request) {
+		start := time.Now()
 		rows, err := db.Query("SELECT * FROM pageviews")
+		fmt.Println(time.Since(start), "fetched pageviews")
 		if err != nil {
 			http.Error(w, "Failed to fetch pageviews", http.StatusInternalServerError)
 			log.Fatal(err)
@@ -110,7 +161,7 @@ func migrateDuckDB(db *sql.DB) error {
 		`CREATE TABLE IF NOT EXISTS pageviews (
 			user_id INT64,
 			site_id VARCHAR,
-			session_id VARCHAR,
+			session_id UINTEGER,
 			timestamp TIMESTAMP,
 			pathname VARCHAR,
 			hostname VARCHAR,
@@ -130,6 +181,7 @@ func migrateDuckDB(db *sql.DB) error {
 			utm_term VARCHAR
 		)`,
 		`CREATE TABLE IF NOT EXISTS sessions (
+			session_id UINTEGER,
 			hostname VARCHAR,
 			duration INTEGER,
 			pageviews INTEGER,
@@ -137,8 +189,7 @@ func migrateDuckDB(db *sql.DB) error {
 			entry_page VARCHAR,
 			exit_page VARCHAR,
 			site_id VARCHAR,
-			user_id VARCHAR,
-			language VARCHAR,
+			user_id INT64,
 			country VARCHAR,
 			city VARCHAR,
 			screen_type VARCHAR,
