@@ -2,6 +2,7 @@ package models
 
 import (
 	"errors"
+	"net"
 	"net/http"
 	"net/url"
 	"time"
@@ -61,6 +62,14 @@ func parseHost(uri string) (string, string) {
 	return parsedURL.Hostname(), parsedURL.Path
 }
 
+func parseIP(ip string) string {
+	ip, _, err := net.SplitHostPort(ip)
+	if err != nil {
+		return ip
+	}
+	return ip
+}
+
 func NewRequest(r *http.Request, body map[string]any) (*Request, error) {
 
 	err := validateUserAgent(r.UserAgent())
@@ -80,7 +89,7 @@ func NewRequest(r *http.Request, body map[string]any) (*Request, error) {
 	return &Request{
 		SiteID:           siteID,
 		UserAgent:        r.UserAgent(),
-		IP:               r.RemoteAddr,
+		IP:               parseIP(r.RemoteAddr),
 		Hostname:         hostName,
 		Pathname:         pathName,
 		QueryParams:      queryParams,

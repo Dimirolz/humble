@@ -11,10 +11,17 @@ import (
 
 	"github.com/Dimirolz/humble/buffer"
 	"github.com/Dimirolz/humble/models"
+	badger "github.com/dgraph-io/badger/v4"
 	"github.com/marcboeker/go-duckdb"
 )
 
 func main() {
+	cacheDB, err := badger.Open(badger.DefaultOptions("cache"))
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer cacheDB.Close()
+
 	connector, err := duckdb.NewConnector("", nil)
 	if err != nil {
 		panic(err)

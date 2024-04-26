@@ -1,6 +1,11 @@
 package models
 
-import "math/rand"
+import (
+	"math/rand"
+	"time"
+
+	badger "github.com/dgraph-io/badger/v4"
+)
 
 // @TODO: should we move shared fields (between pageview/sessions/events) to another struct?
 
@@ -61,16 +66,30 @@ func createSectionFromPageview(pageview *Pageview) (*Session, error) {
 	}, nil
 }
 
-func searchSessionInCache(sessionID uint32) *Session {
-	// @TODO: continue there
+func searchSessionInCache(userID int64, cache *badger.DB) *Session {
+	err := cache.View(func(txn *badger.Txn) error {
+		item, err := txn.Get([]byte(userID))
+		if err != nil {
+			return nil, err
+		}
+		return item
+	})
+	if err != nil {
+		return nil, err
+	}
 	return nil
 }
 
-func updateOrCreateSession(pageview *Pageview) (*Session, error) {
-	session := searchSessionInCache(pageview.SessionID)
+func updateOrCreateSession(pageview *Pageview, cache *badger.DB) (*Session, error) {
+	session := searchSessionInCache(pageview.UserID, cache)
 	if session == nil {
 		var err error
 		session, err = createSectionFromPageview(pageview)
+		err = cache.Update(func(txn *badger.Txn) error {
+			e := badger.NewEntry([]byte("answer"), []byte("42")).WithTTL(time.Hour)
+			err := txn.SetEntry(e)
+			return err
+		})
 		if err != nil {
 			return nil, err
 		}

@@ -3,7 +3,6 @@ package buffer
 import (
 	"context"
 	"database/sql/driver"
-	"fmt"
 	"time"
 
 	"github.com/Dimirolz/humble/models"
@@ -74,7 +73,6 @@ func (b *Buffer) worker() {
 // @TODO: we should use fast appender for new sessions
 // and slow transaction+update for older sessions
 func (b *Buffer) flushSessions() {
-	start := time.Now()
 	appender, err := duckdb.NewAppenderFromConn(b.conn, "", "sessions")
 	if err != nil {
 		panic(err)
@@ -99,14 +97,12 @@ func (b *Buffer) flushSessions() {
 		panic(err)
 	}
 
-	fmt.Println(time.Since(start), len(b.sessions), "flushed sessions")
 	b.sessions = []*models.Session{}
 }
 
 // @TODO: should return error
 // @NOTE: should we use those props? we probably can save data inside struct?
 func (b *Buffer) flushPageviews() {
-	start := time.Now()
 
 	appender, err := duckdb.NewAppenderFromConn(b.conn, "", "pageviews")
 	if err != nil {
@@ -131,7 +127,6 @@ func (b *Buffer) flushPageviews() {
 		panic(err)
 	}
 
-	fmt.Println(time.Since(start), len(b.pageviews), "flushed pageviews")
 	b.pageviews = []*models.Pageview{}
 }
 

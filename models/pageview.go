@@ -1,12 +1,17 @@
 package models
 
 import (
+	"math/rand"
 	"net/url"
 	"time"
 
 	"github.com/dchest/siphash"
 	"github.com/mileusna/useragent"
 )
+
+// @TODO: we should get those from config. They should be static during the day.
+var key0 = rand.Uint64()
+var key1 = rand.Uint64()
 
 type Pageview struct {
 	UserID    int64
@@ -69,9 +74,6 @@ func parseUTM(query url.Values) (string, string, string, string, string) {
 }
 
 func generateUserId(request *Request) uint64 {
-	// @TODO: we should get key0 and key1 from somewhere
-	key0 := uint64(0)
-	key1 := uint64(0)
 	return siphash.Hash(key0, key1, []byte(request.UserAgent+request.IP+"salt"+time.Now().Format("01.02.2006")))
 }
 
