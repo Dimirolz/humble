@@ -1,17 +1,17 @@
 <script setup lang="ts">
 import { Bar, Line } from 'vue-chartjs'
-import total from '@/mocks/total.json'
-import mainGraph from '@/mocks/mainGraph.json'
 import { Chart as ChartJS, Title, Tooltip, Legend, BarElement, CategoryScale, LinearScale, PointElement, LineElement } from 'chart.js'
 ChartJS.register(Title, Tooltip, Legend, BarElement, CategoryScale, LinearScale, PointElement, LineElement)
 const totals: any = ref(null)
 const mainGraphs: any = ref(null)
-const fetchTotal = async (): Promise<void> => {
-  totals.value = await new Promise(res => setTimeout(() => res(total), 200))
+const fetchTotal = async (path = 'total'): Promise<void> => {
+  const module = (await import(`@/mocks/${path}.json`)).default
+  totals.value = module
 }
 
-const fetchMainGraph = async (): Promise<void> => {
-  mainGraphs.value = await new Promise(res => setTimeout(() => res(mainGraph), 200))
+const fetchMainGraph = async (path = 'mainGraph'): Promise<void> => {
+  const module = (await import(`@/mocks/${path}.json`)).default
+  mainGraphs.value = module
 }
 
 const isLine = ref(false)
@@ -19,11 +19,11 @@ const chartComponent = computed(() => {
   return isLine.value ? Line : Bar
 })
 const chartData = ref({
-  labels: [ 'January', 'February', 'March', 'CHEL' ],
+  labels: [],
   datasets: [
     {
       backgroundColor: '#0000002a',
-      data: [40, 20, 12],
+      data: [],
       borderRadius: 1,
       borderWidth: 2,
       borderColor: '#0000005a'
