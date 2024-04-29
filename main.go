@@ -41,7 +41,7 @@ func main() {
 		panic(err)
 	}
 
-	buffer := buffer.NewBuffer(conn)
+	buffer := buffer.NewBuffer(conn, db)
 	mux := http.NewServeMux()
 
 	// @TODO: move to separate controller
@@ -61,7 +61,7 @@ func main() {
 			return
 		}
 
-		session, pageview, err := models.NewPageview(request)
+		session, pageview, err := models.NewPageview(request, cacheDB)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
@@ -190,7 +190,7 @@ func migrateDuckDB(db *sql.DB) error {
 		`CREATE TABLE IF NOT EXISTS sessions (
 			session_id UINTEGER,
 			hostname VARCHAR,
-			duration INTEGER,
+			duration INT64,
 			pageviews INTEGER,
 			is_bounce BOOLEAN,
 			entry_page VARCHAR,

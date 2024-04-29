@@ -1,6 +1,8 @@
 package models
 
 import (
+	"bytes"
+	"encoding/binary"
 	"math/rand"
 	"time"
 
@@ -10,10 +12,11 @@ import (
 // @TODO: should we move shared fields (between pageview/sessions/events) to another struct?
 
 type Session struct {
+	IsUpdated bool
 	Hostname  string
 	SessionID uint32
 	// @NOTE: how we are calculating duration?
-	Duration int32
+	Duration int64
 	// @NOTE: do we need counting pageviews inside session?
 	Pageviews      int32
 	IsBounce       bool
@@ -35,13 +38,26 @@ type Session struct {
 	BrowserVersion string
 }
 
-func createSectionFromPageview(pageview *Pageview) (*Session, error) {
+func createUpdatedSession(sessionID uint32, pageview *Pageview) (*Session, error) {
+	// @TODO: which other fields do we need to have there?
+	return &Session{
+		IsUpdated: true,
+		SessionID: sessionID,
+		// @TODO: bad thing currently. we just transport timestamp to SQL this way.
+		// than we will calculate duration in SQL
+		Duration: pageview.Timestamp.Unix(),
+		ExitPage: pageview.Pathname,
+	}, nil
+}
+
+func createSessionFromPageview(pageview *Pageview) (*Session, error) {
 	// @NOTE: btw duckdb supports UUIDs, so we can use them
 	sessionID := rand.Uint32()
 
 	// @TODO: should we add to the buffer there. or bubble it to the pageview?
 	// nah. not there
 	return &Session{
+		IsUpdated:      false,
 		Hostname:       pageview.Hostname,
 		SessionID:      sessionID,
 		Duration:       0,
@@ -66,32 +82,77 @@ func createSectionFromPageview(pageview *Pageview) (*Session, error) {
 	}, nil
 }
 
-func searchSessionInCache(userID int64, cache *badger.DB) *Session {
-	err := cache.View(func(txn *badger.Txn) error {
-		item, err := txn.Get([]byte(userID))
-		if err != nil {
-			return nil, err
-		}
-		return item
-	})
+func int64ToBytes(num int64) []byte {
+	buf := new(bytes.Buffer)
+	err := binary.Write(buf, binary.LittleEndian, num)
 	if err != nil {
-		return nil, err
+		panic(err) // @TODO: handle error appropriately in production code
 	}
-	return nil
+	return buf.Bytes()
+}
+
+func uint32ToBytes(num uint32) []byte {
+	buf := new(bytes.Buffer)
+	err := binary.Write(buf, binary.LittleEndian, num)
+	if err != nil {
+		panic(err) // handle error appropriately in production code
+	}
+	return buf.Bytes()
+}
+
+func searchSessionInCache(userID int64, cache *badger.DB) (uint32, error) {
+	var sessionID uint32
+	err := cache.View(func(txn *badger.Txn) error {
+		item, err := txn.Get(int64ToBytes(userID))
+		if err != nil {
+			return err
+		}
+		buffer, err := item.ValueCopy(nil)
+		if err != nil {
+			return err
+		}
+		sessionID = binary.LittleEndian.Uint32(buffer)
+		return nil
+	})
+
+	if err != nil {
+		return 0, err
+	}
+
+	return sessionID, nil
 }
 
 func updateOrCreateSession(pageview *Pageview, cache *badger.DB) (*Session, error) {
-	session := searchSessionInCache(pageview.UserID, cache)
-	if session == nil {
-		var err error
-		session, err = createSectionFromPageview(pageview)
-		err = cache.Update(func(txn *badger.Txn) error {
-			e := badger.NewEntry([]byte("answer"), []byte("42")).WithTTL(time.Hour)
+	sessionID, err := searchSessionInCache(pageview.UserID, cache)
+	var session *Session
+	if err != nil {
+		session, err = createSessionFromPageview(pageview)
+		if err != nil {
+			return nil, err
+		}
+		err := cache.Update(func(txn *badger.Txn) error {
+			e := badger.NewEntry(int64ToBytes(pageview.UserID), uint32ToBytes(session.SessionID)).WithTTL(time.Minute * 30)
 			err := txn.SetEntry(e)
 			return err
 		})
+
+		if err != nil {
+			panic(err)
+		}
+	} else {
+		session, err = createUpdatedSession(sessionID, pageview)
 		if err != nil {
 			return nil, err
+		}
+
+		err := cache.Update(func(txn *badger.Txn) error {
+			e := badger.NewEntry(int64ToBytes(pageview.UserID), uint32ToBytes(sessionID)).WithTTL(time.Minute * 30)
+			err := txn.SetEntry(e)
+			return err
+		})
+
+		if err != nil {
+			panic(err)
 		}
 	}
 
