@@ -1,22 +1,50 @@
 <script setup lang="ts">
 
+interface Conversation {
+  name: string;
+  events: number;
+  visitors: number;
+  conversion_rate: number;
+}
+
+interface Devices {
+  name: string;
+  percentage: number;
+  visitors: number;
+}
+
+interface Locations {
+  name: string;
+  visitors: number;
+}
+
+interface Pages {
+  name: string;
+  visitors: number;
+}
+
+interface Sources {
+  name: string;
+  visitors: number;
+}
+
+type DataList = Conversation | Devices | Locations | Pages | Sources
+
 interface Props {
   title?: string,
-  path?: string,
   time?: number,
   dataList?: string[],
 }
 
 const {
   title = 'default title',
-  path = '',
   time = 0,
   dataList = []
 } = defineProps<Props>()
 
 const fetchData = async (path = 'total'): Promise<void> => {
   try {
-    const module = (await import(`@/mocks/dashboards/${path}.json`))?.default || []
+    const module: Promise<DataList[]> = (await import(`@/mocks/dashboards/${path}.json`))?.default || []
     await new Promise((resolve) => setTimeout(resolve, time))
     listDataPages.value = module
   } catch (e) {
@@ -24,7 +52,7 @@ const fetchData = async (path = 'total'): Promise<void> => {
   }
 }
 
-const selectedPage = ref(-1)
+const selectedPage: Ref<number> = ref(-1)
 
 watch(selectedPage, () => {
   if (!dataList.length) return
@@ -53,9 +81,9 @@ const allUsers = computed(() => {
   return listDataPages.value.reduce((acc, i) => acc + i.visitors, 0)
 })
 
-const listDataPages: any = ref([])
+const listDataPages: Ref<DataList[]>  = ref([])
 
-const checkWidth = (countPageUsers: any) => {
+const checkWidthLineByPercent = (countPageUsers: number): string => {
   const onePercent = allUsers.value / 100
   const percent = countPageUsers / onePercent
   return Math.round(percent) + '%'
@@ -99,7 +127,7 @@ const checkWidth = (countPageUsers: any) => {
             <span
                 class="text-gray-text opacity-0 group-hover:opacity-100 transition duration-300 ease-in-out"
             >
-              {{ checkWidth(i.visitors) }}
+              {{ checkWidthLineByPercent(i.visitors) }}
             </span>
           <span>{{ i.visitors }}</span>
         </div>
@@ -107,7 +135,7 @@ const checkWidth = (countPageUsers: any) => {
       <div
           class="division h-[2px] bg-green-400"
           :style="{
-              width: checkWidth(i.visitors)
+              width: checkWidthLineByPercent(i.visitors)
             }"
       />
     </div>

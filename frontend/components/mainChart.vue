@@ -1,16 +1,61 @@
 <script setup lang="ts">
 import { Bar, Line } from 'vue-chartjs'
-import { Chart as ChartJS, Title, Tooltip, Legend, BarElement, CategoryScale, LinearScale, PointElement, LineElement } from 'chart.js'
+import {
+  Chart as ChartJS,
+  Title,
+  Tooltip,
+  Legend,
+  BarElement,
+  CategoryScale,
+  LinearScale,
+  PointElement,
+  LineElement,
+  type ChartData, type ChartOptions
+} from 'chart.js'
 ChartJS.register(Title, Tooltip, Legend, BarElement, CategoryScale, LinearScale, PointElement, LineElement)
-const totals: any = ref(null)
-const mainGraphs: any = ref(null)
+
+interface MainGraph {
+  interval: string;
+  labels: string[];
+  metric: string;
+  comparison_labels: string[] | null;
+  comparison_plot: number[] | null;
+  full_intervals: any[] | null;
+  imports_exist: boolean;
+  plot: number[];
+  present_index: number;
+  with_imported: boolean;
+}
+
+interface Total {
+  from: string;
+  interval: string;
+  to: string;
+  sample_percent: number;
+  imports_exist: boolean;
+  with_imported: boolean;
+  top_stats: TopStat[];
+  comparing_from: string;
+  comparing_to: string;
+}
+
+interface TopStat {
+  name: string;
+  value: number;
+  change: number;
+  graph_metric: string;
+  comparison_value: number;
+}
+
+const totals: Ref<Total | null> = ref(null)
+const mainGraphs: Ref<MainGraph | null> = ref(null)
 const fetchTotal = async (path = 'total'): Promise<void> => {
-  const module = (await import(`@/mocks/${path}.json`)).default
+  const module: Promise<Total> = (await import(`@/mocks/${path}.json`)).default
   totals.value = module
 }
 
 const fetchMainGraph = async (path = 'mainGraph'): Promise<void> => {
-  const module = (await import(`@/mocks/${path}.json`)).default
+  const module: Promise<MainGraph> = (await import(`@/mocks/${path}.json`)).default
   mainGraphs.value = module
 }
 
@@ -18,7 +63,7 @@ const isLine = ref(false)
 const chartComponent = computed(() => {
   return isLine.value ? Line : Bar
 })
-const chartData = ref({
+const chartData: Ref<ChartData> = ref({
   labels: [],
   datasets: [
     {
@@ -30,7 +75,7 @@ const chartData = ref({
     }
   ]
 })
-const chartOptions = ref({
+const chartOptions: Ref<ChartOptions> = ref({
   responsive: true,
   maintainAspectRatio: false,
   plugins: {
