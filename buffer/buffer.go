@@ -2,6 +2,7 @@ package buffer
 
 import (
 	"context"
+	"database/sql"
 	"database/sql/driver"
 	"fmt"
 	"time"
@@ -17,21 +18,24 @@ type data struct {
 
 // @TODO: should I name it BufferStore?
 type Buffer struct {
-	conn      driver.Conn
-	workerCh  chan data
-	pageviews []*models.Pageview
-	sessions  []*models.Session
+	conn            driver.Conn
+	db              *sql.DB
+	workerCh        chan data
+	pageviews       []*models.Pageview
+	newSessions     []*models.Session
+	updatedSessions []*models.Session
 	// @TODO: implement gracefull shutdown. we should carefully flush all data
 	ctx context.Context
 }
 
-func NewBuffer(conn driver.Conn) *Buffer {
+func NewBuffer(conn driver.Conn, db *sql.DB) *Buffer {
 	// @TODO: should we make channel buffered? what is the size of the buffer?
 	// @NOTE: buffer helps a lot. but how much memory it's eating?
 	workerCh := make(chan data, 10_000)
 	ctx := context.Background()
 	store := Buffer{
 		conn:     conn,
+		db:       db,
 		workerCh: workerCh,
 		ctx:      ctx,
 	}
@@ -53,17 +57,27 @@ func (b *Buffer) worker() {
 			if len(b.pageviews) > 0 {
 				b.flushPageviews()
 			}
-			if len(b.sessions) > 0 {
-				b.flushSessions()
+			if len(b.newSessions) > 0 {
+				b.flushNewSessions()
+			}
+			if len(b.updatedSessions) > 0 {
+				b.flushUpdatedSessions()
 			}
 		case data := <-b.workerCh:
 			b.pageviews = append(b.pageviews, data.pageview)
-			b.sessions = append(b.sessions, data.session)
+			if data.session.IsUpdated {
+				b.updatedSessions = append(b.updatedSessions, data.session)
+			} else {
+				b.newSessions = append(b.newSessions, data.session)
+			}
 			if len(b.pageviews) > 1_000 {
 				b.flushPageviews()
 			}
-			if len(b.sessions) > 1_000 {
-				b.flushSessions()
+			if len(b.newSessions) > 1_000 {
+				b.flushNewSessions()
+			}
+			if len(b.updatedSessions) > 1_000 {
+				b.flushUpdatedSessions()
 			}
 		case <-b.ctx.Done():
 			return
@@ -71,16 +85,55 @@ func (b *Buffer) worker() {
 	}
 }
 
+func (b *Buffer) flushUpdatedSessions() {
+	start := time.Now()
+
+	tx, err := b.db.BeginTx(b.ctx, nil)
+	if err != nil {
+		panic(err) // @TODO: handle error appropriately in production code
+	}
+
+	// @TODO: currently duration calculated incorrectly
+	stmt, err := tx.PrepareContext(b.ctx, `UPDATE sessions SET 
+		pageviews = pageviews + 1, exit_page = ?, duration = ? - duration
+		WHERE session_id = ?`)
+	if err != nil {
+		tx.Rollback()
+		panic(err) // @TODO: handle error appropriately in production code
+	}
+	defer stmt.Close()
+
+	for _, session := range b.updatedSessions {
+		_, err := stmt.ExecContext(b.ctx,
+			session.ExitPage, session.Duration, session.SessionID,
+		)
+		if err != nil {
+			tx.Rollback()
+			panic(err) // @TODO: handle error appropriately in production code
+		}
+	}
+
+	err = tx.Commit()
+	if err != nil {
+		tx.Rollback()
+		panic(err) // @TODO: handle error appropriately in production code
+	}
+
+	fmt.Println("flushUpdatedSessions", len(b.updatedSessions), time.Since(start))
+	b.updatedSessions = []*models.Session{}
+}
+
 // @TODO: we should use fast appender for new sessions
 // and slow transaction+update for older sessions
-func (b *Buffer) flushSessions() {
+func (b *Buffer) flushNewSessions() {
 	start := time.Now()
+
 	appender, err := duckdb.NewAppenderFromConn(b.conn, "", "sessions")
 	if err != nil {
 		panic(err)
 	}
 
-	for _, session := range b.sessions {
+	for _, session := range b.newSessions {
 		err := appender.AppendRow(
 			session.SessionID, session.Hostname, session.Duration, session.Pageviews, session.IsBounce, session.EntryPage, session.ExitPage,
 			session.SiteID, session.UserID, session.Country, session.City, session.ScreenType, session.UTMMedium, session.UTMSource,
@@ -92,20 +145,19 @@ func (b *Buffer) flushSessions() {
 		}
 	}
 
-	// @NOTE: maybe better to call .Close than Flush?
 	// @NOTE: should move it to defer? But currently I need bench it
 	err = appender.Close()
 	if err != nil {
 		panic(err)
 	}
 
-	fmt.Println(time.Since(start), len(b.sessions), "flushed sessions")
-	b.sessions = []*models.Session{}
+	fmt.Println("flushNewSessions", len(b.newSessions), time.Since(start))
+	b.newSessions = []*models.Session{}
 }
 
 // @TODO: should return error
-// @NOTE: should we use those props? we probably can save data inside struct?
 func (b *Buffer) flushPageviews() {
+
 	start := time.Now()
 
 	appender, err := duckdb.NewAppenderFromConn(b.conn, "", "pageviews")
@@ -131,8 +183,9 @@ func (b *Buffer) flushPageviews() {
 		panic(err)
 	}
 
-	fmt.Println(time.Since(start), len(b.pageviews), "flushed pageviews")
+	fmt.Println("flushPageviews", len(b.pageviews), time.Since(start))
 	b.pageviews = []*models.Pageview{}
+
 }
 
 func (b *Buffer) AddData(pageview *models.Pageview, session *models.Session) {

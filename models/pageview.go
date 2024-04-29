@@ -1,12 +1,18 @@
 package models
 
 import (
+	"math/rand"
 	"net/url"
 	"time"
 
 	"github.com/dchest/siphash"
+	badger "github.com/dgraph-io/badger/v4"
 	"github.com/mileusna/useragent"
 )
+
+// @TODO: we should get those from config. They should be static during the day.
+var key0 = rand.Uint64()
+var key1 = rand.Uint64()
 
 type Pageview struct {
 	UserID    int64
@@ -69,14 +75,11 @@ func parseUTM(query url.Values) (string, string, string, string, string) {
 }
 
 func generateUserId(request *Request) uint64 {
-	// @TODO: we should get key0 and key1 from somewhere
-	key0 := uint64(0)
-	key1 := uint64(0)
 	return siphash.Hash(key0, key1, []byte(request.UserAgent+request.IP+"salt"+time.Now().Format("01.02.2006")))
 }
 
 // @TODO: I'm pretty sure that NewPageview shouldn't return session. smells bad, but ok for now
-func NewPageview(request *Request) (*Session, *Pageview, error) {
+func NewPageview(request *Request, cache *badger.DB) (*Session, *Pageview, error) {
 
 	os, osVersion, browser, browserVersion, device := parseUserAgent(request.UserAgent)
 
@@ -84,7 +87,8 @@ func NewPageview(request *Request) (*Session, *Pageview, error) {
 
 	// @TODO: there should be two steps
 	// 1. We are getting hash
-	// 2. By hash we are searching in cache map
+	// 2. By hash we are searching in cache map (badger)
+	// 3. If we didn't find it, we are creating it
 	userId := generateUserId(request)
 
 	// {"hash": "random_user_id"}
@@ -114,7 +118,12 @@ func NewPageview(request *Request) (*Session, *Pageview, error) {
 		UTMTerm:          utmTerm,
 	}
 
-	session, err := updateOrCreateSession(pageview)
+	// @TODO: i have no idea currently how to refactor it
+	// it can result with updatedSession or createdSession
+	// what is the best design for such things?
+	// newSession, oldSession
+	// session, isUpdated - as a field?
+	session, err := updateOrCreateSession(pageview, cache)
 
 	if err != nil {
 		return nil, nil, err
