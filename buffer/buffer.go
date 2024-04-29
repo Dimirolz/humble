@@ -93,9 +93,8 @@ func (b *Buffer) flushUpdatedSessions() {
 		panic(err) // @TODO: handle error appropriately in production code
 	}
 
-	// @TODO: currently duration calculated incorrectly
 	stmt, err := tx.PrepareContext(b.ctx, `UPDATE sessions SET 
-		pageviews = pageviews + 1, exit_page = ?, duration = ? - duration
+		pageviews = pageviews + 1, exit_page = ?, duration = epoch(? - start), is_bounce = ?
 		WHERE session_id = ?`)
 	if err != nil {
 		tx.Rollback()
@@ -105,7 +104,7 @@ func (b *Buffer) flushUpdatedSessions() {
 
 	for _, session := range b.updatedSessions {
 		_, err := stmt.ExecContext(b.ctx,
-			session.ExitPage, session.Duration, session.SessionID,
+			session.ExitPage, session.PageviewTimestamp, session.IsBounce, session.SessionID,
 		)
 		if err != nil {
 			tx.Rollback()
@@ -123,8 +122,6 @@ func (b *Buffer) flushUpdatedSessions() {
 	b.updatedSessions = []*models.Session{}
 }
 
-// @TODO: we should use fast appender for new sessions
-// and slow transaction+update for older sessions
 func (b *Buffer) flushNewSessions() {
 	start := time.Now()
 
@@ -135,7 +132,7 @@ func (b *Buffer) flushNewSessions() {
 
 	for _, session := range b.newSessions {
 		err := appender.AppendRow(
-			session.SessionID, session.Hostname, session.Duration, session.Pageviews, session.IsBounce, session.EntryPage, session.ExitPage,
+			session.SessionID, session.Hostname, session.Duration, session.Start, session.Pageviews, session.IsBounce, session.EntryPage, session.ExitPage,
 			session.SiteID, session.UserID, session.Country, session.City, session.ScreenType, session.UTMMedium, session.UTMSource,
 			session.UTMCampaign, session.UTMContent, session.UTMTerm, session.OS, session.OSVersion, session.Browser, session.BrowserVersion,
 		)

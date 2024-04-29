@@ -16,7 +16,10 @@ type Session struct {
 	Hostname  string
 	SessionID uint32
 	// @NOTE: how we are calculating duration?
-	Duration int64
+	Duration uint32
+	// @TODO: not sure where it should be. i want to calc duration in db, not in code
+	PageviewTimestamp time.Time
+	Start             time.Time
 	// @NOTE: do we need counting pageviews inside session?
 	Pageviews      int32
 	IsBounce       bool
@@ -40,18 +43,19 @@ type Session struct {
 
 func createUpdatedSession(sessionID uint32, pageview *Pageview) (*Session, error) {
 	// @TODO: which other fields do we need to have there?
+	// feels like it should be another struct, to not merge the data
 	return &Session{
-		IsUpdated: true,
-		SessionID: sessionID,
-		// @TODO: bad thing currently. we just transport timestamp to SQL this way.
-		// than we will calculate duration in SQL
-		Duration: pageview.Timestamp.Unix(),
-		ExitPage: pageview.Pathname,
+		IsUpdated:         true,
+		SessionID:         sessionID,
+		PageviewTimestamp: pageview.Timestamp,
+		IsBounce:          false,
+		ExitPage:          pageview.Pathname,
 	}, nil
 }
 
 func createSessionFromPageview(pageview *Pageview) (*Session, error) {
 	// @NOTE: btw duckdb supports UUIDs, so we can use them
+	// it can be better for randomness
 	sessionID := rand.Uint32()
 
 	// @TODO: should we add to the buffer there. or bubble it to the pageview?
@@ -62,6 +66,7 @@ func createSessionFromPageview(pageview *Pageview) (*Session, error) {
 		SessionID:      sessionID,
 		Duration:       0,
 		Pageviews:      1,
+		Start:          pageview.Timestamp,
 		IsBounce:       true,
 		EntryPage:      pageview.Pathname,
 		ExitPage:       pageview.Pathname,

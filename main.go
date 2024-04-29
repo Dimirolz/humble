@@ -92,7 +92,7 @@ func main() {
 		var sessions []models.Session
 		for rows.Next() {
 			var s models.Session
-			err = rows.Scan(&s.SessionID, &s.Hostname, &s.Duration, &s.Pageviews, &s.IsBounce, &s.EntryPage, &s.ExitPage,
+			err = rows.Scan(&s.SessionID, &s.Hostname, &s.Duration, &s.Start, &s.Pageviews, &s.IsBounce, &s.EntryPage, &s.ExitPage,
 				&s.SiteID, &s.UserID, &s.Country, &s.City, &s.ScreenType, &s.UTMMedium, &s.UTMSource,
 				&s.UTMCampaign, &s.UTMContent, &s.UTMTerm, &s.OS, &s.OSVersion, &s.Browser, &s.BrowserVersion)
 			if err != nil {
@@ -190,7 +190,8 @@ func migrateDuckDB(db *sql.DB) error {
 		`CREATE TABLE IF NOT EXISTS sessions (
 			session_id UINTEGER,
 			hostname VARCHAR,
-			duration INT64,
+			duration UINTEGER,
+			start TIMESTAMP,
 			pageviews INTEGER,
 			is_bounce BOOLEAN,
 			entry_page VARCHAR,
