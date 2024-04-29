@@ -1,18 +1,13 @@
-import { defineStore } from 'pinia'
+import {defineStore} from 'pinia'
+import actions from '~/stores/general/actions'
+import getters from '~/stores/general/getters'
+import {NAME_STORE} from '~/stores/general/constants'
+import state from '~/stores/general/state'
 
-export const useGeneralStore = defineStore('general', {
-  state: () => (
-    {
-      count: 0,
-      name: 'Eduardo'
-    }
-  ),
-  getters: {
-    doubleCount: (state) => state.count * 2,
-  },
-  actions: {
-    increment() {
-      this.count++
-    },
-  },
+const useGeneralStore = defineStore(NAME_STORE, {
+  state,
+  getters,
+  actions
 })
+
+export default useGeneralStore

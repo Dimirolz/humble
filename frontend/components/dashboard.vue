@@ -1,31 +1,31 @@
 <script setup lang="ts">
 
 interface Conversation {
-  name: string;
-  events: number;
-  visitors: number;
-  conversion_rate: number;
+  name: string
+  events: number
+  visitors: number
+  conversion_rate: number
 }
 
 interface Devices {
-  name: string;
-  percentage: number;
-  visitors: number;
+  name: string
+  percentage: number
+  visitors: number
 }
 
 interface Locations {
-  name: string;
-  visitors: number;
+  name: string
+  visitors: number
 }
 
 interface Pages {
-  name: string;
-  visitors: number;
+  name: string
+  visitors: number
 }
 
 interface Sources {
-  name: string;
-  visitors: number;
+  name: string
+  visitors: number
 }
 
 type DataList = Conversation | Devices | Locations | Pages | Sources
@@ -44,7 +44,7 @@ const {
 
 const fetchData = async (path = 'total'): Promise<void> => {
   try {
-    const module: Promise<DataList[]> = (await import(`@/mocks/dashboards/${path}.json`))?.default || []
+    const module: Promise<DataList[]> = (await import(`~/mocks/dashboards/${path}.json`))?.default || []
     await new Promise((resolve) => setTimeout(resolve, time))
     listDataPages.value = module
   } catch (e) {

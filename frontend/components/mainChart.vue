@@ -12,52 +12,18 @@ import {
   LineElement,
   type ChartData, type ChartOptions
 } from 'chart.js'
+import useGeneralStore from '~/stores/general'
 ChartJS.register(Title, Tooltip, Legend, BarElement, CategoryScale, LinearScale, PointElement, LineElement)
 
-interface MainGraph {
-  interval: string;
-  labels: string[];
-  metric: string;
-  comparison_labels: string[] | null;
-  comparison_plot: number[] | null;
-  full_intervals: any[] | null;
-  imports_exist: boolean;
-  plot: number[];
-  present_index: number;
-  with_imported: boolean;
-}
+const generalStore = useGeneralStore()
 
-interface Total {
-  from: string;
-  interval: string;
-  to: string;
-  sample_percent: number;
-  imports_exist: boolean;
-  with_imported: boolean;
-  top_stats: TopStat[];
-  comparing_from: string;
-  comparing_to: string;
-}
+const total = computed(() => {
+  return generalStore?.topStats || null
+})
 
-interface TopStat {
-  name: string;
-  value: number;
-  change: number;
-  graph_metric: string;
-  comparison_value: number;
-}
-
-const totals: Ref<Total | null> = ref(null)
-const mainGraphs: Ref<MainGraph | null> = ref(null)
-const fetchTotal = async (path = 'total'): Promise<void> => {
-  const module: Promise<Total> = (await import(`@/mocks/${path}.json`)).default
-  totals.value = module
-}
-
-const fetchMainGraph = async (path = 'mainGraph'): Promise<void> => {
-  const module: Promise<MainGraph> = (await import(`@/mocks/${path}.json`)).default
-  mainGraphs.value = module
-}
+const mainGraph = computed(() => {
+  return generalStore?.mainGraph || null
+})
 
 const isLine = ref(false)
 const chartComponent = computed(() => {
@@ -86,18 +52,16 @@ const chartOptions: Ref<ChartOptions> = ref({
 })
 
 onMounted(async () => {
-  await Promise.all([
-    fetchTotal(),
-    fetchMainGraph()
-  ])
+  generalStore.fetchTopStats()
+  generalStore.fetchMainGraph()
 
   chartData.value = {
     ...chartData.value,
-    labels: mainGraphs.value.labels,
+    labels: mainGraph?.value?.labels || [],
     datasets: [
       {
         ...chartData.value.datasets[0],
-        data: mainGraphs.value.plot
+        data: mainGraph?.value?.plot || []
       }
     ]
   }
@@ -111,8 +75,8 @@ onMounted(async () => {
       <div class="data-metrics flex flex-col gap-y-3">
         <div class="metrics flex gap-3 flex-wrap ">
           <total-stats
-              v-if="totals"
-              :totals="totals"
+              v-if="total"
+              :total="total"
           />
           <div class="ml-auto flex gap-x-2">
             <UButton
@@ -135,7 +99,10 @@ onMounted(async () => {
         </div>
         <div class="flex flex-col gap-y-3">
 
-          <div class="main-data h-[300px] w-full">
+          <div
+              v-if="!mainGraph?.length"
+              class="main-data h-[300px] w-full"
+          >
             <component
                 :is="chartComponent"
                 :options="chartOptions"

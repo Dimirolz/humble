@@ -14,10 +14,6 @@
           </span>
       </div>
     </div>
-    <div class="flex gap-x-2">
-      <UButton color="gray" class="text-black">Log In</UButton>
-      <UButton color="emerald" class="text-black">Sign Up</UButton>
-    </div>
   </header>
 </template>
 
