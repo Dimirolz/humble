@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import type {Total} from '~/stores/general/interfaces'
+
 const CLASS_ACTIVE = "text-black bg-[rgba(0,0,0,0.04)] [&:before]:content-[''] [&:before]:w-[1px] [&:before]:h-[77px] [&:before]:absolute [&:before]:bg-black [&:before]:top-[3px] [&:before]:bottom-0 [&:before]:left-0 [&:before]:right-[8px] [&:before]:z-[1] [&:before]:transition-[width,background-color,border-radius] [&:before]:duration-[150ms,100ms,100ms] [&:before]:ease-in-out"
 const CLASS_INACTIVE = "text-gray-text"
 const classesBlock = (index: number) => {
@@ -17,9 +19,8 @@ function formatNumber(num: number) {
   }
 }
 function formatTime(seconds: number) {
-  const totalSeconds = parseInt(seconds, 10);
-  const minutes = Math.floor(totalSeconds / 60);
-  const remainingSeconds = totalSeconds % 60;
+  const minutes = Math.floor(seconds / 60)
+  const remainingSeconds = seconds % 60
   return `${minutes}m ${remainingSeconds}s`
 }
 const processedValue = (item: any) => {
@@ -32,14 +33,14 @@ const selectCurrentIndex = (index: number) => {
   currentIndex.value = index
 }
 defineProps<{
-  totals: any
+  total: Total
 }>()
 </script>
 <template>
   <div
-      v-for="(item, index) in totals.top_stats"
+      v-for="(item, index) in total.top_stats"
       :key="item.name"
-      class="metric group flex flex-col gap-y-1 min-h-[85px] min-w-[140px] py-3 pl-2 pr-3 relative rounded-md cursor-pointer transition-all duration-150 ease-in-out"
+      class="group flex flex-col gap-y-1 min-h-[85px] min-w-[140px] py-3 pl-2 pr-3 relative rounded-md cursor-pointer transition-all duration-150 ease-in-out"
       :class="classesBlock(+index)"
       @click="selectCurrentIndex(+index)"
   >
