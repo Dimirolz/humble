@@ -95,7 +95,7 @@ const checkWidthLineByPercent = (countPageUsers: number): string => {
     <div class="flex mb-2 justify-between">
       <div>{{ title }}</div>
       <div
-          v-if="dataList.length && listDataPages.length"
+          v-if="dataList.length"
           class="flex gap-x-4"
       >
           <span
