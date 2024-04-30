@@ -1,6 +1,14 @@
 <script setup lang="ts">
+import useGeneralStore from '~/stores/general'
+
 useSeoMeta({
   title: 'Humble'
+})
+
+const generalStore = useGeneralStore()
+
+const saltForUpdateData = computed(() => {
+  return generalStore?.saltForUpdateData
 })
 </script>
 <template>
@@ -13,10 +21,7 @@ useSeoMeta({
 
     <main-chart />
 
-    <dashboard-container />
+    <dashboard-container :key="saltForUpdateData"/>
 
   </div>
 </template>
-<style lang="scss" scoped>
-
-</style>

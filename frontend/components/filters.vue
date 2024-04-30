@@ -1,11 +1,14 @@
 <script setup lang="ts">
 
+import useGeneralStore from '~/stores/general'
+
 const CLASS_SHADOW = "[&:before]:absolute [&:before]:top-[50px] [&:before]:right-[10px] [&:before]:left-[16px] [&:before]:bottom-0] [&:before]:z-[-2] [&:before]:shadow-[2px_2px_20px_1px_black] [&:before]:transition-shadow] [&:before]:duration-200] [&:before]:ease-in-out] [&:before]:content-['']"
 const CLASS_ROTATE = "rotate-180"
 const periodLabel = ref('1')
 const filterLabel = ref('Filter')
 const isOpenPeriod = ref(false)
 const isOpenFilter = ref(false)
+const generalStore = useGeneralStore()
 
 const itemsFilter = []
 
@@ -81,6 +84,10 @@ onMounted(() => {
   el = null
 })
 
+const refreshData = () => {
+  generalStore.forceUpdateData()
+}
+
 onBeforeUnmount(() => {
   observer && observer.disconnect()
   observer = null
@@ -106,6 +113,7 @@ const nextSlide = () => {
   const selectedLabelIndex = firstEl.findIndex(item => item.label === periodLabel.value)
   const nextEl = firstEl[selectedLabelIndex + 1]
   selectPeriod(nextEl.label)
+  isOpenPeriod.value = false
 }
 
 const previousSlide = () => {
@@ -116,6 +124,7 @@ const previousSlide = () => {
   const selectedLabelIndex = firstEl.findIndex(item => item.label === periodLabel.value)
   const previousEl = firstEl[selectedLabelIndex - 1]
   selectPeriod(previousEl.label)
+  isOpenPeriod.value = false
 }
 
 const classElement = computed(() => {
@@ -135,6 +144,7 @@ const classElement = computed(() => {
       <UIcon
           name="i-jam-refresh"
           class="hover:opacity-60 transition duration-300 ease-in-out cursor-pointer"
+          @click="refreshData"
       />
       <div class="flex items-center gap-x-2">
         <UIcon name="i-heroicons-magnifying-glass" />

@@ -1,12 +1,19 @@
 <script setup lang="ts">
-import type {Total} from '~/stores/general/interfaces'
+import type {TopStat, Total} from '~/stores/general/interfaces'
+import useGeneralStore from '~/stores/general'
 
 const CLASS_ACTIVE = "text-black bg-[rgba(0,0,0,0.04)] [&:before]:content-[''] [&:before]:w-[1px] [&:before]:h-[77px] [&:before]:absolute [&:before]:bg-black [&:before]:top-[3px] [&:before]:bottom-0 [&:before]:left-0 [&:before]:right-[8px] [&:before]:z-[1] [&:before]:transition-[width,background-color,border-radius] [&:before]:duration-[150ms,100ms,100ms] [&:before]:ease-in-out"
 const CLASS_INACTIVE = "text-gray-text"
-const classesBlock = (index: number) => {
+const generalStore = useGeneralStore()
+
+defineProps<{
+  total: Total
+}>()
+
+const classesBlock = (itemName: string) => {
   return {
-    [CLASS_ACTIVE] : index === currentIndex.value,
-    [CLASS_INACTIVE]: index !== currentIndex.value
+    [CLASS_ACTIVE] : itemName === selectedName.value,
+    [CLASS_INACTIVE]: itemName !== selectedName.value
   }
 }
 function formatNumber(num: number) {
@@ -23,43 +30,47 @@ function formatTime(seconds: number) {
   const remainingSeconds = seconds % 60
   return `${minutes}m ${remainingSeconds}s`
 }
-const processedValue = (item: any) => {
+const processedValue = (item: TopStat) => {
   if (!item) return ''
-  if (item.name === 'Visit duration') return formatTime(item.value)
+
+  if (item.graph_metric === 'visit_duration') return formatTime(item.value)
+
   return formatNumber(item.value)
 }
-const currentIndex = ref(0)
-const selectCurrentIndex = (index: number) => {
-  currentIndex.value = index
+
+const selectedName = computed(() => {
+  return generalStore?.selectedTopStats || ''
+})
+
+const selectCurrentItem = (itemName: string) => {
+  generalStore.selectTopStats(itemName)
 }
-defineProps<{
-  total: Total
-}>()
+
 </script>
 <template>
   <div
-      v-for="(item, index) in total.top_stats"
-      :key="item.name"
+      v-for="(value, key) in total.top_stats"
+      :key="key"
       class="group flex flex-col gap-y-1 min-h-[85px] min-w-[140px] py-3 pl-2 pr-3 relative rounded-md cursor-pointer transition-all duration-150 ease-in-out"
-      :class="classesBlock(+index)"
-      @click="selectCurrentIndex(+index)"
+      :class="classesBlock(key)"
+      @click="selectCurrentItem(key)"
   >
     <div
         class="title transition duration-300 ease-in-out text-lg font-medium text-nowrap"
-        :class="{ 'group-hover:opacity-60': index }"
+        :class="{ 'group-hover:opacity-60': key !== selectedName  }"
     >
-      {{ item.name }}
+      {{ value.name }}
     </div>
     <div class="flex gap-x-2">
       <div class="text-2xl text-black">
-        {{ processedValue(item) }}
+        {{ processedValue(value) }}
       </div>
       <div class="flex items-center">
         <div
             class="border-t-4 border-t-black w-0 h-0 mr-4 border-l-4 border-l-transparent border-r-4 border-r-transparent"
-            :class="[item.change ? 'rotate-180' : (item.change === 0 ? 'hidden' : '')]"
+            :class="[value.change ? 'rotate-180' : (value.change === 0 ? 'hidden' : '')]"
         />
-        <div class="text-sm" >{{ item.change }}%</div>
+        <div class="text-sm" >{{ value.change }}%</div>
       </div>
     </div>
   </div>

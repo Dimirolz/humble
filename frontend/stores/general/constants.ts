@@ -1,1 +1,1 @@
-export const NAME_STORE: string = 'general'
+export const NAME_STORE = 'general'

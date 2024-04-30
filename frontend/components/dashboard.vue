@@ -95,7 +95,7 @@ const checkWidthLineByPercent = (countPageUsers: number): string => {
     <div class="flex mb-2 justify-between">
       <div>{{ title }}</div>
       <div
-          v-if="dataList.length"
+          v-if="dataList.length && listDataPages.length"
           class="flex gap-x-4"
       >
           <span
@@ -111,33 +111,37 @@ const checkWidthLineByPercent = (countPageUsers: number): string => {
           {{ i }}
         </span>
       </div>
-<!--      <UIcon-->
-<!--          name="i-heroicons-light-bulb"-->
-<!--          class="cursor-pointer hover:opacity-60 transition duration-300 ease-in-out"-->
-<!--      />-->
     </div>
-    <div
+    <template v-if="listDataPages.length">
+      <div
         v-for="i in listDataPages"
         :key="i.name"
         class="flex flex-col p-1 rounded-md gap-y-2 group cursor-pointer hover:bg-amber-100 transition duration-300 ease-in-out"
-    >
-      <div class="flex justify-between">
-        <span>{{ i.name }}</span>
-        <div class="flex gap-x-4">
+      >
+        <div class="flex justify-between">
+          <span>{{ i.name }}</span>
+          <div class="flex gap-x-4">
             <span
-                class="text-gray-text opacity-0 group-hover:opacity-100 transition duration-300 ease-in-out"
+              class="text-gray-text opacity-0 group-hover:opacity-100 transition duration-300 ease-in-out"
             >
               {{ checkWidthLineByPercent(i.visitors) }}
             </span>
-          <span>{{ i.visitors }}</span>
+            <span>{{ i.visitors }}</span>
+          </div>
         </div>
-      </div>
-      <div
+        <div
           class="division h-[2px] bg-green-400"
           :style="{
               width: checkWidthLineByPercent(i.visitors)
             }"
-      />
+        />
+      </div>
+    </template>
+    <div
+      v-else
+      class="w-full h-[200px] flex justify-center items-center"
+    >
+      <h3 class="text-2xl font-semibold text-gray-700">Loading...</h3>
     </div>
   </div>
 </template>

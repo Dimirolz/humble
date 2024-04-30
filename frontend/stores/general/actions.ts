@@ -1,6 +1,5 @@
-import type { Store } from 'pinia'
-import type {MainGraph, Total} from '~/stores/general/interfaces'
-import type {State, Actions, Getters} from '~/stores/general/typesStore'
+import type {Store} from 'pinia'
+import type {Actions, Getters, State} from '~/stores/general/typesStore'
 import type {NAME_STORE} from '~/stores/general/constants'
 
 const actions: Actions = {
@@ -8,12 +7,20 @@ const actions: Actions = {
     this.count++
   },
   async fetchTopStats (this: Store<typeof NAME_STORE, State, Getters, Actions>): Promise<void> {
-    const module: Total = (await import('~/mocks/top_stats.json')).default
-    this.topStats = module
+    try {
+      await new Promise(resolve => setTimeout(resolve, 1000))
+      this.topStats = (await import('~/mocks/top_stats.json')).default
+
+      if (!this.selectedTopStats) this.selectTopStats(Object.keys(this.topStats?.top_stats)?.[0] || '')
+    } catch (e) {
+      console.error('error in fetch topStats', e)
+    }
   },
-  async fetchMainGraph (this: Store<typeof NAME_STORE, State, Getters, Actions>): Promise<void> {
-    const module: MainGraph = (await import('~/mocks/mainGraph.json')).default
-    this.mainGraph = module
+  selectTopStats (this: Store<typeof NAME_STORE, State, Getters, Actions>, key: string): void {
+    this.selectedTopStats = key
+  },
+  forceUpdateData (this: Store<typeof NAME_STORE, State, Getters, Actions>): void {
+    this.saltForUpdateData = Math.random()
   }
 }
 

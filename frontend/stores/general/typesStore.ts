@@ -1,10 +1,11 @@
-import type {MainGraph, Total} from '~/stores/general/interfaces'
+import type {Total} from '~/stores/general/interfaces'
 
 export interface State {
   topStats: Total | null
-  name: string
-  mainGraph: MainGraph | null
+  saltForUpdateData: number
+  selectedTopStats: string
   count: number
+  name: string
 }
 
 export interface Getters {
@@ -14,5 +15,6 @@ export interface Getters {
 export interface Actions {
   increment: () => void
   fetchTopStats: () => Promise<void>
-  fetchMainGraph: () => Promise<void>)
+  forceUpdateData: () => void
+  selectTopStats: (key: string) => void
 }
