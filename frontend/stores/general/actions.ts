@@ -18,16 +18,17 @@ const actions: Actions = {
 			console.error('error in fetch topStats', e)
 		}
 	},
-	async fetchDataDashboard(this: Store<typeof NAME_STORE, State, Getters, Actions>, path: string, delay: number): Promise<DataList[]> {
-		if (!path) return []
-
+	async fetchDashboard(this: Store<typeof NAME_STORE, State, Getters, Actions>, path: string, delay: number): Promise<DataList[]> {
 		try {
-			const module = (await import(`~/mocks/dashboards/${path}.json`))?.default || []
+			if (!path) throw new Error('path not found')
+
 			await new Promise(resolve => setTimeout(resolve, delay))
+			const module = (await import(/* @vite-ignore */ `../../mocks/dashboards/${path}.json`))?.default || []
+
 			return module
 		}
 		catch (e) {
-			return []
+			throw new Error('error in fetch data dashboard')
 		}
 	},
 	selectTopStats(this: Store<typeof NAME_STORE, State, Getters, Actions>, key: string): void {
@@ -35,7 +36,7 @@ const actions: Actions = {
 	},
 	forceUpdateData(this: Store<typeof NAME_STORE, State, Getters, Actions>): void {
 		this.saltForUpdateData = Math.random()
-	},
+	}
 }
 
 export default actions

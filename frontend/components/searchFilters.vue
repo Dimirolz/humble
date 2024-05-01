@@ -22,39 +22,39 @@ const itemsPeriod = [
 			label: '1',
 			icon: 'i-heroicons-pencil-square-20-solid',
 			shortcuts: ['Q'],
-			click: () => selectPeriod('1'),
+			click: () => selectPeriod('1')
 		},
 		{
 			label: '2',
 			icon: 'i-heroicons-pencil-square-20-solid',
 			shortcuts: ['W'],
-			click: () => selectPeriod('2'),
+			click: () => selectPeriod('2')
 		},
 		{
 			label: '3',
 			icon: 'i-heroicons-pencil-square-20-solid',
 			shortcuts: ['E'],
-			click: () => selectPeriod('3'),
+			click: () => selectPeriod('3')
 		},
 		{
 			label: '4',
 			icon: 'i-heroicons-pencil-square-20-solid',
 			shortcuts: ['R'],
-			click: () => selectPeriod('4'),
+			click: () => selectPeriod('4')
 		},
 		{
 			label: '5',
 			icon: 'i-heroicons-pencil-square-20-solid',
 			shortcuts: ['T'],
-			click: () => selectPeriod('5'),
+			click: () => selectPeriod('5')
 		},
 		{
 			label: '6',
 			icon: 'i-heroicons-pencil-square-20-solid',
 			shortcuts: ['Y'],
-			click: () => selectPeriod('6'),
-		},
-	],
+			click: () => selectPeriod('6')
+		}
+	]
 ]
 
 defineShortcuts({
@@ -63,7 +63,7 @@ defineShortcuts({
 	e: () => selectPeriod('3'),
 	r: () => selectPeriod('4'),
 	t: () => selectPeriod('5'),
-	y: () => selectPeriod('6'),
+	y: () => selectPeriod('6')
 })
 
 const isVisible = ref(true)
@@ -127,7 +127,7 @@ const previousSlide = () => {
 
 const classElement = computed(() => {
 	return {
-		[CLASS_SHADOW]: !isVisible.value,
+		[CLASS_SHADOW]: !isVisible.value
 	}
 })
 </script>
@@ -166,7 +166,7 @@ const classElement = computed(() => {
 					size="2em"
 					:class="{
 						'opacity-30': isDisabledArrow('left'),
-						'cursor-pointer': !isDisabledArrow('left'),
+						'cursor-pointer': !isDisabledArrow('left')
 					}"
 					@click="previousSlide"
 				/>
@@ -175,7 +175,7 @@ const classElement = computed(() => {
 					size="2em"
 					:class="{
 						'opacity-30': isDisabledArrow('right'),
-						'cursor-pointer': !isDisabledArrow('right'),
+						'cursor-pointer': !isDisabledArrow('right')
 					}"
 					@click="nextSlide"
 				/>

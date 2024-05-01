@@ -4,32 +4,32 @@ const dashboards = ref([
 		title: 'Top sources',
 		data: 'sources',
 		dataList: ['pages', 'pages-1', 'pages-2'],
-		time: 4000,
+		time: 4000
 	},
 	{
 		title: 'Top pages',
 		data: 'pages',
 		dataList: ['pages', 'pages-1', 'pages-2'],
-		time: 1000,
+		time: 1000
 	},
 	{
 		title: 'Locations',
 		data: 'locations',
 		dataList: ['pages', 'pages-1', 'pages-2'],
-		time: 2000,
+		time: 2000
 	},
 	{
 		title: 'Devices',
 		data: 'devices',
 		dataList: ['pages', 'pages-1', 'pages-2'],
-		time: 5000,
+		time: 5000
 	},
 	{
 		title: 'Goal conversions',
 		data: 'conversions',
 		dataList: ['pages', 'pages-1', 'pages-2'],
-		time: 2000,
-	},
+		time: 2000
+	}
 ])
 </script>
 

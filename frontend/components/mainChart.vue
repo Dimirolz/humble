@@ -11,7 +11,7 @@ import {
 	PointElement,
 	LineElement,
 	type ChartData,
-	type ChartOptions,
+	type ChartOptions
 } from 'chart.js'
 import type { ComputedRef } from 'vue'
 import useGeneralStore from '~/stores/general'
@@ -52,9 +52,9 @@ const chartData: ComputedRef<ChartData> = computed(() => {
 				data: topStats.value?.top_stats[selectedTopStats.value]?.plot || [],
 				borderRadius: 1,
 				borderWidth: 2,
-				borderColor: '#0000005a',
-			},
-		],
+				borderColor: '#0000005a'
+			}
+		]
 	}
 })
 
@@ -63,9 +63,9 @@ const chartOptions: Ref<ChartOptions> = ref({
 	maintainAspectRatio: false,
 	plugins: {
 		legend: {
-			display: false,
-		},
-	},
+			display: false
+		}
+	}
 })
 
 const fetchTopStats = async () => {

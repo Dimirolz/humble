@@ -7,17 +7,44 @@ const generalStore = useGeneralStore()
 interface Props {
 	title?: string
 	time?: number
+	path?: string
 	dataList?: string[]
 }
 
 const {
 	title = 'default title',
 	time = 0,
-	dataList = [],
+	path = '',
+	dataList = []
 } = defineProps<Props>()
 
-const fetchDataDashboard = async (path: string): Promise<void> => {
-	listDataPages.value = await generalStore.fetchDataDashboard(path, time)
+const isLoading = ref(false)
+const isError = ref(false)
+
+const saltForUpdateData = computed(() => {
+	return generalStore?.saltForUpdateData
+})
+
+const fetchDataDashboard = async (partPath: string): Promise<void> => {
+	try {
+		isLoading.value = true
+		isError.value = false
+		if (!path) return
+
+		const fullPath = `${partPath}/${path}`
+
+		const data = await generalStore.fetchDashboard(fullPath, time)
+		if (!data) return
+
+		listDataPages.value = data
+	}
+	catch (e) {
+		isError.value = true
+		listDataPages.value = []
+	}
+	finally {
+		isLoading.value = false
+	}
 }
 
 const selectedPage: Ref<number> = ref(0)
@@ -27,6 +54,12 @@ watch(selectedPage, () => {
 
 	fetchDataDashboard(dataList[selectedPage.value])
 }, { immediate: true })
+
+watch(saltForUpdateData, () => {
+	if (!dataList.length || !dataList[selectedPage.value]) return
+
+	fetchDataDashboard(dataList[selectedPage.value])
+})
 
 const selectPage = (index: number) => {
 	selectedPage.value = index
@@ -71,7 +104,7 @@ const checkWidthLineByPercent = (countPageUsers: number): string => {
 					class="cursor-pointer"
 					:class="{
 						'active text-black': isSelectedPage(index),
-						'text-gray-text hover:opacity-60 transition duration-300 ease-in-out': !isSelectedPage(index),
+						'text-gray-text hover:opacity-60 transition duration-300 ease-in-out': !isSelectedPage(index)
 					}"
 					@click="selectPage(index)"
 				>
@@ -79,7 +112,7 @@ const checkWidthLineByPercent = (countPageUsers: number): string => {
 				</span>
 			</div>
 		</div>
-		<template v-if="listDataPages.length">
+		<template v-if="listDataPages.length && !isLoading">
 			<div
 				v-for="i in listDataPages"
 				:key="i.name"
@@ -99,17 +132,25 @@ const checkWidthLineByPercent = (countPageUsers: number): string => {
 				<div
 					class="division h-[2px] bg-green-400"
 					:style="{
-						width: checkWidthLineByPercent(i.visitors),
+						width: checkWidthLineByPercent(i.visitors)
 					}"
 				/>
 			</div>
 		</template>
 		<div
-			v-else
+			v-else-if="isLoading && !isError"
 			class="w-full h-[200px] flex justify-center items-center"
 		>
 			<h3 class="text-2xl font-semibold text-gray-700">
 				Loading...
+			</h3>
+		</div>
+		<div
+			v-else
+			class="w-full h-[200px] flex justify-center items-center"
+		>
+			<h3 class="text-2xl font-semibold text-gray-700">
+				An error occurred while loading the chart. Please try again later
 			</h3>
 		</div>
 	</div>

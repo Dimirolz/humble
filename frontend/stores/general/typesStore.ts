@@ -17,5 +17,5 @@ export interface Actions {
 	fetchTopStats: () => Promise<void>
 	forceUpdateData: () => void
 	selectTopStats: (key: string) => void
-	fetchDataDashboard: (path: string, delay: number) => Promise<DataList[]>
+	fetchDashboard: (path: string, delay: number) => Promise<DataList[]>
 }

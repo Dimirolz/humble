@@ -8,8 +8,8 @@ const useGeneralStore = defineStore(NAME_STORE, {
 	getters,
 	actions,
 	persist: {
-		paths: ['selectedTopStats'],
-	},
+		paths: ['selectedTopStats']
+	}
 })
 
 export default useGeneralStore

@@ -8,28 +8,28 @@ export default <Partial<Config>>{
 		'./plugins/**/*.{js,ts}',
 		'./app.vue',
 		'./error.vue',
-		'./nuxt.config.ts',
+		'./nuxt.config.ts'
 	],
 	theme: {
 		container: {
 			center: true,
 			padding: {
 				DEFAULT: '2rem',
-				md: '2rem',
+				md: '2rem'
 			},
 			screens: {
 				sm: '100%',
 				md: '100%',
 				lg: '1200px',
-				xl: '1200px',
-			},
+				xl: '1200px'
+			}
 		},
 		extend: {
 			colors: {
 				'light-primary': '#f8f5ed',
-				'gray-text': '#707070',
-			},
-		},
+				'gray-text': '#707070'
+			}
+		}
 	},
-	plugins: [],
+	plugins: []
 }

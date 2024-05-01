@@ -5,16 +5,16 @@ export default defineNuxtConfig({
 			isProduction: false,
 			script: {
 				defineModel: true,
-				propsDestructure: true,
-			},
-		},
+				propsDestructure: true
+			}
+		}
 	},
 	app: {
 		head: {
 			bodyAttrs: {
-				class: 'bg-light-primary dark:bg-black',
-			},
-		},
+				class: 'bg-light-primary dark:bg-black'
+			}
+		}
 	},
 	devtools: { enabled: true },
 	ssr: false,
@@ -24,7 +24,7 @@ export default defineNuxtConfig({
 		'@nuxt/ui',
 		'@pinia/nuxt',
 		'@pinia-plugin-persistedstate/nuxt',
-		'@nuxt/eslint',
+		'@nuxt/eslint'
 	],
 	eslint: {
 		config: {
@@ -32,13 +32,13 @@ export default defineNuxtConfig({
 				indent: 'tab',
 				semi: false,
 				commaDangle: 'never'
-			},
-		},
+			}
+		}
 	},
 	postcss: {
 		plugins: {
 			tailwindcss: {},
-			autoprefixer: {},
-		},
-	},
+			autoprefixer: {}
+		}
+	}
 })

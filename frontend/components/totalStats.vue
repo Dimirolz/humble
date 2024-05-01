@@ -13,7 +13,7 @@ defineProps<{
 const classesBlock = (itemName: string) => {
 	return {
 		[CLASS_ACTIVE]: itemName === selectedName.value,
-		[CLASS_INACTIVE]: itemName !== selectedName.value,
+		[CLASS_INACTIVE]: itemName !== selectedName.value
 	}
 }
 function formatNumber(num: number) {

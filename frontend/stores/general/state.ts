@@ -5,7 +5,7 @@ const state = (): State => ({
 	saltForUpdateData: 0,
 	selectedTopStats: '',
 	name: 'Eduardo',
-	count: 0,
+	count: 0
 })
 
 export default state
