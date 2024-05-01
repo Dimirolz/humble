@@ -6,7 +6,7 @@ useSeoMeta({
 
 <template>
 	<div class="container">
-		<main-header сlass="mb-5" :class="{ true: 'mb-35', false: '' }" />
+		<main-header />
 
 		<extra-filters />
 
