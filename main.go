@@ -17,6 +17,109 @@ import (
 	"github.com/marcboeker/go-duckdb"
 )
 
+func sum(slice []int) int {
+	total := 0
+	for _, v := range slice {
+		total += v
+	}
+	return total
+}
+
+func getTotalPageviews(fromDate, toDate time.Time, db *sql.DB) ([]int, error) {
+	rows, err := db.Query(`
+		SELECT 
+			COUNT(*) 
+		FROM 
+			pageviews 
+		WHERE 
+			timestamp >= $1 AND 
+			timestamp <= $2
+		GROUP BY
+			date_trunc('day', timestamp)
+		ORDER BY
+			date_trunc('day', timestamp)
+	`, fromDate, toDate)
+
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var totalPageviews []int
+	for rows.Next() {
+		var count int
+		if err := rows.Scan(&count); err != nil {
+			return nil, err
+		}
+		totalPageviews = append(totalPageviews, count)
+	}
+	return totalPageviews, nil
+}
+
+func getTotalVisits(fromDate, toDate time.Time, db *sql.DB) ([]int, error) {
+	rows, err := db.Query(`
+		SELECT 
+			COUNT(*) 
+		FROM 
+			sessions 
+		WHERE 
+			start >= $1 AND 
+			start <= $2 
+		GROUP BY
+			date_trunc('day', start)
+		ORDER BY
+			date_trunc('day', start)
+	`, fromDate, toDate)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var totalVisits []int
+	for rows.Next() {
+		var count int
+		if err := rows.Scan(&count); err != nil {
+			return nil, err
+		}
+		totalVisits = append(totalVisits, count)
+	}
+	return totalVisits, nil
+}
+
+func getUniqueVisitors(fromDate, toDate time.Time, db *sql.DB) ([]int, error) {
+	// @TODO: there can be holes between dates. We should handle it with 0 value. Right?
+	// COUNT(DISTINCT user_id) vs approx_count_distinct => approx two times faster
+	// @TODO: should check if approx_count_distinct is good enough in accuracy
+	rows, err := db.Query(`
+		SELECT 
+			approx_count_distinct(user_id)
+		FROM 
+			pageviews 
+		WHERE 
+			timestamp >= $1 AND 
+			timestamp <= $2 
+		GROUP BY 
+			date_trunc('day', timestamp)
+		ORDER BY
+			date_trunc('day', timestamp)
+	`, fromDate, toDate)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var uniqueVisitorCounts []int
+	for rows.Next() {
+		var count int
+		if err := rows.Scan(&count); err != nil {
+			return nil, err
+		}
+		uniqueVisitorCounts = append(uniqueVisitorCounts, count)
+	}
+	return uniqueVisitorCounts, nil
+}
+
+// @TODO: api versioning think about it
 func main() {
 	cacheDB, err := badger.Open(badger.DefaultOptions("cache"))
 	if err != nil {
@@ -86,7 +189,7 @@ func main() {
 		w.Write([]byte("Hello, world!"))
 	})
 
-	mux.HandleFunc("GET /api/sessions", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("GET /api/top-stats", func(w http.ResponseWriter, r *http.Request) {
 		from := r.URL.Query().Get("from")
 		to := r.URL.Query().Get("to")
 
@@ -101,7 +204,7 @@ func main() {
 			http.Error(w, "Invalid 'from' date format. Use YYYY-MM-DD.", http.StatusBadRequest)
 			return
 		}
-		toDate, err := time.Parse("2006-01-02", to)
+		toDate, err := time.Parse("2006-01-02T15:04:05", to+"T23:59:59")
 		if err != nil {
 			http.Error(w, "Invalid 'to' date format. Use YYYY-MM-DD.", http.StatusBadRequest)
 			return
@@ -113,43 +216,107 @@ func main() {
 			return
 		}
 
-		start := time.Now()
-		rows, err := db.Query("SELECT * FROM sessions WHERE start >= $1 AND start <= $2 limit 1", fromDate, toDate)
-		if err != nil {
-			http.Error(w, "Failed to fetch sessions", http.StatusInternalServerError)
-			log.Fatal(err)
-			return
+		var dateLabels []string
+		for d := fromDate; !d.After(toDate); d = d.AddDate(0, 0, 1) {
+			dateLabels = append(dateLabels, d.Format("2006-01-02"))
 		}
-		defer rows.Close()
 
-		var sessions []models.Session
-		for rows.Next() {
-			var s models.Session
-			err = rows.Scan(&s.SessionID, &s.Hostname, &s.Duration, &s.Start, &s.Pageviews, &s.IsBounce, &s.EntryPage, &s.ExitPage,
-				&s.SiteID, &s.UserID, &s.Country, &s.City, &s.ScreenType, &s.UTMMedium, &s.UTMSource,
-				&s.UTMCampaign, &s.UTMContent, &s.UTMTerm, &s.OS, &s.OSVersion, &s.Browser, &s.BrowserVersion)
+		startAll := time.Now()
+
+		type result struct {
+			uniqueVisitors []int
+			totalVisits    []int
+			totalPageviews []int
+		}
+
+		// Create channels to receive the results from goroutines
+		uniqueVisitorsChan := make(chan []int)
+		totalVisitsChan := make(chan []int)
+		totalPageviewsChan := make(chan []int)
+		errorChan := make(chan error)
+
+		// Run each query in its own goroutine
+		go func() {
+			start := time.Now()
+			visitors, err := getUniqueVisitors(fromDate, toDate, db)
+			fmt.Println(time.Since(start), "fetched unique visitors")
 			if err != nil {
-				http.Error(w, "Failed to parse sessions", http.StatusInternalServerError)
-				log.Fatal(err)
+				errorChan <- err
 				return
 			}
-			sessions = append(sessions, s)
-		}
-		fmt.Println(time.Since(start), "fetched sessions")
+			uniqueVisitorsChan <- visitors
+		}()
 
-		if err = rows.Err(); err != nil {
-			http.Error(w, "Failed during rows iteration", http.StatusInternalServerError)
-			return
+		go func() {
+			start := time.Now()
+			visits, err := getTotalVisits(fromDate, toDate, db)
+			fmt.Println(time.Since(start), "fetched total visits")
+			if err != nil {
+				errorChan <- err
+				return
+			}
+			totalVisitsChan <- visits
+		}()
+
+		go func() {
+			start := time.Now()
+			pageviews, err := getTotalPageviews(fromDate, toDate, db)
+			fmt.Println(time.Since(start), "fetched total pageviews")
+			if err != nil {
+				errorChan <- err
+				return
+			}
+			totalPageviewsChan <- pageviews
+		}()
+
+		// Collect results
+		var res result
+		for i := 0; i < 3; i++ {
+			select {
+			case err := <-errorChan:
+				http.Error(w, "Failed to fetch data", http.StatusInternalServerError)
+				log.Fatal(err)
+				return
+			case visitors := <-uniqueVisitorsChan:
+				res.uniqueVisitors = visitors
+			case visits := <-totalVisitsChan:
+				res.totalVisits = visits
+			case pageviews := <-totalPageviewsChan:
+				res.totalPageviews = pageviews
+			}
 		}
 
-		responseData, err := json.Marshal(sessions)
+		// Now res contains all the results and you can proceed with using them
+
+		fmt.Println(time.Since(startAll), "all")
+		// viewsPerVisit := getViewsPerVisit(fromDate, toDate)
+		// averageVisitDuration := getAverageVisitDuration(fromDate, toDate)
+		// bounceRate := getBounceRate(fromDate, toDate)
+
+		data, err := json.Marshal(map[string]interface{}{
+			"from":   from,
+			"to":     to,
+			"labels": dateLabels,
+			"top_stats": map[string]any{
+				"visitors": map[string]any{
+					"value": sum(res.uniqueVisitors),
+					"plot":  res.uniqueVisitors,
+				},
+				"total_visits": map[string]any{
+					"value": sum(res.totalVisits),
+					"plot":  res.totalVisits,
+				},
+				"total_pageviews": map[string]any{
+					"value": sum(res.totalPageviews),
+					"plot":  res.totalPageviews,
+				},
+			},
+		})
 		if err != nil {
-			http.Error(w, "Failed to marshal sessions", http.StatusInternalServerError)
+			http.Error(w, "Failed to marshal data", http.StatusInternalServerError)
 			return
 		}
-
-		w.Header().Set("Content-Type", "application/json")
-		w.Write(responseData)
+		w.Write(data)
 	})
 
 	mux.HandleFunc("GET /api/pageviews", func(w http.ResponseWriter, r *http.Request) {
@@ -198,7 +365,7 @@ func main() {
 }
 
 func migrateDuckDB(db *sql.DB) error {
-	tables := []string{
+	queries := []string{
 		`CREATE TABLE IF NOT EXISTS pageviews (
 			user_id INT64,
 			site_id VARCHAR,
@@ -221,7 +388,15 @@ func migrateDuckDB(db *sql.DB) error {
 			utm_content VARCHAR,
 			utm_term VARCHAR
 		)`,
+		// @TODO: i should bench it somehow
+		// size of db
+		// query speedup
+		// @NOTE: do not feel any difference. should debug with EXPLAIN
+		// `CREATE INDEX IF NOT EXISTS pageviews_user_ids ON pageviews (user_id)`,
+		// `CREATE INDEX IF NOT EXISTS pageviews_timestamp ON pageviews (timestamp)`,
+		// @NOTE2: Can't win anything with those indexes. Feels like default zonemaps are good enough already
 		// @TODO: start => created_at
+		// `CREATE INDEX idx_date_trunc_day_timestamp ON pageviews (date_trunc('day', timestamp))`,
 		`CREATE TABLE IF NOT EXISTS sessions (
 			session_id UINTEGER,
 			hostname VARCHAR,
@@ -248,8 +423,8 @@ func migrateDuckDB(db *sql.DB) error {
 		)`,
 	}
 
-	for _, table := range tables {
-		if _, err := db.Exec(table); err != nil {
+	for _, query := range queries {
+		if _, err := db.Exec(query); err != nil {
 			return err
 		}
 	}
@@ -266,11 +441,16 @@ func seedPageviews() []*models.Pageview {
 
 	days := 30
 
+	var uniqueUserIDs []int64
+	for i := 0; i < 1000*days; i++ {
+		uniqueUserIDs = append(uniqueUserIDs, int64(i))
+	}
+
 	for i := 0; i < days; i++ {
-		randInt := rand.Intn(1000) + 300
+		randInt := rand.Intn(1_000) + 300
 		for j := 0; j < randInt; j++ {
 			pageviews = append(pageviews, &models.Pageview{
-				UserID:           int64(j),
+				UserID:           uniqueUserIDs[rand.Intn(len(uniqueUserIDs))],
 				SiteID:           "site_id",
 				Timestamp:        time.Now().Add(-time.Duration(i) * 24 * time.Hour),
 				Pathname:         pathnames[rand.Intn(len(pathnames))],
@@ -299,6 +479,7 @@ func seedPageviews() []*models.Pageview {
 func seedSessions(pageviews []*models.Pageview) []*models.Session {
 	var sessions []*models.Session
 
+	// @TODO: there should be better logic for handling longer sessions
 	for _, pageview := range pageviews {
 		session := &models.Session{
 			SessionID:      rand.Uint32(),
