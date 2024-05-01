@@ -10,7 +10,8 @@
     "postinstall": "nuxt prepare",
     "share": "ssh -R 80:localhost:3000 localhost.run",
     "lint": "eslint .",
-    "lint:fix": "eslint . --fix"
+    "lint:fix": "eslint . --fix",
+    "precommit": "npm run lint"
   },
   "dependencies": {
     "@nuxt/eslint": "^0.3.10",
