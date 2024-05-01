@@ -1,8 +1,8 @@
 export default defineAppConfig({
-  theme: {},
-  ui: {
-    icons: {
-      dynamic: true
-    }
-  }
+	theme: {},
+	ui: {
+		icons: {
+			dynamic: true,
+		},
+	},
 })

@@ -2,26 +2,26 @@
 import useGeneralStore from '~/stores/general'
 
 useSeoMeta({
-  title: 'Humble'
+	title: 'Humble',
 })
 
 const generalStore = useGeneralStore()
 
 const saltForUpdateData = computed(() => {
-  return generalStore?.saltForUpdateData
+	return generalStore?.saltForUpdateData
 })
 </script>
+
 <template>
-  <div class="container">
-    <main-header />
+	<div class="container">
+		<main-header />
 
-    <extra-filters />
+		<extra-filters />
 
-    <filters />
+		<search-filters />
 
-    <main-chart />
+		<main-chart />
 
-    <dashboard-container :key="saltForUpdateData"/>
-
-  </div>
+		<dashboard-container :key="saltForUpdateData" />
+	</div>
 </template>

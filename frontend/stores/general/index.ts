@@ -4,12 +4,12 @@ import { NAME_STORE } from '~/stores/general/constants'
 import state from '~/stores/general/state'
 
 const useGeneralStore = defineStore(NAME_STORE, {
-  state,
-  getters,
-  actions,
-  persist: {
-    paths: ['selectedTopStats']
-  }
+	state,
+	getters,
+	actions,
+	persist: {
+		paths: ['selectedTopStats'],
+	},
 })
 
 export default useGeneralStore

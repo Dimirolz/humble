@@ -8,11 +8,15 @@
     "generate": "nuxt generate",
     "preview": "nuxt preview",
     "postinstall": "nuxt prepare",
-    "share": "ssh -R 80:localhost:3000 localhost.run"
+    "share": "ssh -R 80:localhost:3000 localhost.run",
+    "lint": "eslint .",
+    "lint:fix": "eslint . --fix"
   },
   "dependencies": {
+    "@nuxt/eslint": "^0.3.10",
     "@nuxt/ui": "^2.15.1",
     "@pinia/nuxt": "^0.5.1",
+    "@typescript-eslint/parser": "^7.8.0",
     "axios": "^1.6.8",
     "chart.js": "^4.4.2",
     "nuxt": "^3.11.2",
@@ -25,8 +29,10 @@
     "@nuxt/devtools": "npm:@nuxt/devtools-edge@latest",
     "@pinia-plugin-persistedstate/nuxt": "^1.2.0",
     "autoprefixer": "^10.4.19",
+    "eslint": "^9.1.1",
     "postcss": "^8.4.38",
     "sass": "^1.74.1",
-    "tailwindcss": "^3.4.3"
+    "tailwindcss": "^3.4.3",
+    "typescript": "^5.4.5"
   }
 }
