@@ -223,32 +223,70 @@ func main() {
 
 		startAll := time.Now()
 
-		start := time.Now()
-		uniqueVisitors, err := getUniqueVisitors(fromDate, toDate, db)
-		if err != nil {
-			http.Error(w, "Failed to fetch unique visitors", http.StatusInternalServerError)
-			log.Fatal(err)
-			return
+		type result struct {
+			uniqueVisitors []int
+			totalVisits    []int
+			totalPageviews []int
 		}
-		fmt.Println(time.Since(start), "fetched unique visitors")
 
-		start = time.Now()
-		totalVisits, err := getTotalVisits(fromDate, toDate, db)
-		if err != nil {
-			http.Error(w, "Failed to fetch total visits", http.StatusInternalServerError)
-			log.Fatal(err)
-			return
-		}
-		fmt.Println(time.Since(start), "fetched total visits")
+		// Create channels to receive the results from goroutines
+		uniqueVisitorsChan := make(chan []int)
+		totalVisitsChan := make(chan []int)
+		totalPageviewsChan := make(chan []int)
+		errorChan := make(chan error)
 
-		start = time.Now()
-		totalPageviews, err := getTotalPageviews(fromDate, toDate, db)
-		if err != nil {
-			http.Error(w, "Failed to fetch total pageviews", http.StatusInternalServerError)
-			log.Fatal(err)
-			return
+		// Run each query in its own goroutine
+		go func() {
+			start := time.Now()
+			visitors, err := getUniqueVisitors(fromDate, toDate, db)
+			fmt.Println(time.Since(start), "fetched unique visitors")
+			if err != nil {
+				errorChan <- err
+				return
+			}
+			uniqueVisitorsChan <- visitors
+		}()
+
+		go func() {
+			start := time.Now()
+			visits, err := getTotalVisits(fromDate, toDate, db)
+			fmt.Println(time.Since(start), "fetched total visits")
+			if err != nil {
+				errorChan <- err
+				return
+			}
+			totalVisitsChan <- visits
+		}()
+
+		go func() {
+			start := time.Now()
+			pageviews, err := getTotalPageviews(fromDate, toDate, db)
+			fmt.Println(time.Since(start), "fetched total pageviews")
+			if err != nil {
+				errorChan <- err
+				return
+			}
+			totalPageviewsChan <- pageviews
+		}()
+
+		// Collect results
+		var res result
+		for i := 0; i < 3; i++ {
+			select {
+			case err := <-errorChan:
+				http.Error(w, "Failed to fetch data", http.StatusInternalServerError)
+				log.Fatal(err)
+				return
+			case visitors := <-uniqueVisitorsChan:
+				res.uniqueVisitors = visitors
+			case visits := <-totalVisitsChan:
+				res.totalVisits = visits
+			case pageviews := <-totalPageviewsChan:
+				res.totalPageviews = pageviews
+			}
 		}
-		fmt.Println(time.Since(start), "fetched total pageviews")
+
+		// Now res contains all the results and you can proceed with using them
 
 		fmt.Println(time.Since(startAll), "all")
 		// viewsPerVisit := getViewsPerVisit(fromDate, toDate)
@@ -261,16 +299,16 @@ func main() {
 			"labels": dateLabels,
 			"top_stats": map[string]any{
 				"visitors": map[string]any{
-					"value": sum(uniqueVisitors),
-					"plot":  uniqueVisitors,
+					"value": sum(res.uniqueVisitors),
+					"plot":  res.uniqueVisitors,
 				},
 				"total_visits": map[string]any{
-					"value": sum(totalVisits),
-					"plot":  totalVisits,
+					"value": sum(res.totalVisits),
+					"plot":  res.totalVisits,
 				},
 				"total_pageviews": map[string]any{
-					"value": sum(totalPageviews),
-					"plot":  totalPageviews,
+					"value": sum(res.totalPageviews),
+					"plot":  res.totalPageviews,
 				},
 			},
 		})
@@ -355,8 +393,10 @@ func migrateDuckDB(db *sql.DB) error {
 		// query speedup
 		// @NOTE: do not feel any difference. should debug with EXPLAIN
 		// `CREATE INDEX IF NOT EXISTS pageviews_user_ids ON pageviews (user_id)`,
-		// `CREATE INDEX idx_timestamp_user_id ON pageviews (timestamp, user_id)`,
+		// `CREATE INDEX IF NOT EXISTS pageviews_timestamp ON pageviews (timestamp)`,
+		// @NOTE2: Can't win anything with those indexes. Feels like default zonemaps are good enough already
 		// @TODO: start => created_at
+		// `CREATE INDEX idx_date_trunc_day_timestamp ON pageviews (date_trunc('day', timestamp))`,
 		`CREATE TABLE IF NOT EXISTS sessions (
 			session_id UINTEGER,
 			hostname VARCHAR,
