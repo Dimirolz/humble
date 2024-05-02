@@ -286,6 +286,11 @@ func main() {
 	})
 
 	mux.HandleFunc("GET /api/top-stats", func(w http.ResponseWriter, r *http.Request) {
+		// @TODO: make better CORS later
+		w.Header().Set("Access-Control-Allow-Origin", "*")
+		w.Header().Set("Access-Control-Allow-Methods", "POST, GET, OPTIONS, PUT, DELETE")
+		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization")
+
 		from := r.URL.Query().Get("from")
 		to := r.URL.Query().Get("to")
 
