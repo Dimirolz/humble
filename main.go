@@ -9,6 +9,7 @@ import (
 	"log"
 	"math/rand"
 	"net/http"
+	"runtime"
 	"time"
 
 	"github.com/Dimirolz/humble/buffer"
@@ -17,12 +18,118 @@ import (
 	"github.com/marcboeker/go-duckdb"
 )
 
-func sum(slice []int) int {
-	total := 0
+// @TODO: remove after tests
+func bToMb(b uint64) uint64 {
+	return b / 1024 / 1024
+}
+
+func avg(slice []float32) float32 {
+	return sum(slice) / float32(len(slice))
+}
+
+func sum[T int | float32](slice []T) T {
+	var total T
 	for _, v := range slice {
 		total += v
 	}
 	return total
+}
+
+func scanRows[T int | float32](rows *sql.Rows) ([]T, error) {
+	var results []T
+	for rows.Next() {
+		var result T
+		if err := rows.Scan(&result); err != nil {
+			return nil, err
+		}
+		results = append(results, result)
+	}
+	return results, nil
+}
+
+func getBounceRate(fromDate, toDate time.Time, db *sql.DB) ([]float32, error) {
+	rows, err := db.Query(`
+		SELECT 
+			avg(cast(is_bounce as integer))
+		FROM 
+			sessions
+		WHERE 
+			start >= $1 AND 
+			start <= $2
+		GROUP BY
+			date_trunc('day', start)
+		ORDER BY
+			date_trunc('day', start)
+	`, fromDate, toDate)
+
+	if err != nil {
+		return nil, err
+	}
+
+	defer rows.Close()
+
+	bounceRate, err := scanRows[float32](rows)
+	if err != nil {
+		return nil, err
+	}
+
+	return bounceRate, nil
+}
+
+func getAverageVisitDuration(fromDate, toDate time.Time, db *sql.DB) ([]float32, error) {
+	rows, err := db.Query(`
+		SELECT 
+			avg(duration)
+		FROM 
+			sessions
+		WHERE 
+			start >= $1 AND 
+			start <= $2
+		GROUP BY
+			date_trunc('day', start)
+		ORDER BY
+			date_trunc('day', start)
+	`, fromDate, toDate)
+
+	if err != nil {
+		return nil, err
+	}
+
+	defer rows.Close()
+
+	averageVisitDuration, err := scanRows[float32](rows)
+	if err != nil {
+		return nil, err
+	}
+	return averageVisitDuration, nil
+}
+
+func getViewsPerVisit(fromDate, toDate time.Time, db *sql.DB) ([]float32, error) {
+	rows, err := db.Query(`
+		SELECT 
+			avg(pageviews)
+		FROM 
+			sessions
+		WHERE 
+			start >= $1 AND 
+			start <= $2
+		GROUP BY
+			date_trunc('day', start)
+		ORDER BY
+			date_trunc('day', start)
+	`, fromDate, toDate)
+
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	viewsPerVisit, err := scanRows[float32](rows)
+	if err != nil {
+		return nil, err
+	}
+
+	return viewsPerVisit, nil
 }
 
 func getTotalPageviews(fromDate, toDate time.Time, db *sql.DB) ([]int, error) {
@@ -45,14 +152,11 @@ func getTotalPageviews(fromDate, toDate time.Time, db *sql.DB) ([]int, error) {
 	}
 	defer rows.Close()
 
-	var totalPageviews []int
-	for rows.Next() {
-		var count int
-		if err := rows.Scan(&count); err != nil {
-			return nil, err
-		}
-		totalPageviews = append(totalPageviews, count)
+	totalPageviews, err := scanRows[int](rows)
+	if err != nil {
+		return nil, err
 	}
+
 	return totalPageviews, nil
 }
 
@@ -75,13 +179,9 @@ func getTotalVisits(fromDate, toDate time.Time, db *sql.DB) ([]int, error) {
 	}
 	defer rows.Close()
 
-	var totalVisits []int
-	for rows.Next() {
-		var count int
-		if err := rows.Scan(&count); err != nil {
-			return nil, err
-		}
-		totalVisits = append(totalVisits, count)
+	totalVisits, err := scanRows[int](rows)
+	if err != nil {
+		return nil, err
 	}
 	return totalVisits, nil
 }
@@ -108,13 +208,9 @@ func getUniqueVisitors(fromDate, toDate time.Time, db *sql.DB) ([]int, error) {
 	}
 	defer rows.Close()
 
-	var uniqueVisitorCounts []int
-	for rows.Next() {
-		var count int
-		if err := rows.Scan(&count); err != nil {
-			return nil, err
-		}
-		uniqueVisitorCounts = append(uniqueVisitorCounts, count)
+	uniqueVisitorCounts, err := scanRows[int](rows)
+	if err != nil {
+		return nil, err
 	}
 	return uniqueVisitorCounts, nil
 }
@@ -224,15 +320,21 @@ func main() {
 		startAll := time.Now()
 
 		type result struct {
-			uniqueVisitors []int
-			totalVisits    []int
-			totalPageviews []int
+			uniqueVisitors       []int
+			totalVisits          []int
+			totalPageviews       []int
+			viewsPerVisit        []float32
+			averageVisitDuration []float32
+			bounceRate           []float32
 		}
 
 		// Create channels to receive the results from goroutines
 		uniqueVisitorsChan := make(chan []int)
 		totalVisitsChan := make(chan []int)
 		totalPageviewsChan := make(chan []int)
+		viewsPerVisitChan := make(chan []float32)
+		averageVisitDurationChan := make(chan []float32)
+		bounceRateChan := make(chan []float32)
 		errorChan := make(chan error)
 
 		// Run each query in its own goroutine
@@ -269,9 +371,42 @@ func main() {
 			totalPageviewsChan <- pageviews
 		}()
 
+		go func() {
+			start := time.Now()
+			viewsPerVisit, err := getViewsPerVisit(fromDate, toDate, db)
+			fmt.Println(time.Since(start), "fetched views per visit")
+			if err != nil {
+				errorChan <- err
+				return
+			}
+			viewsPerVisitChan <- viewsPerVisit
+		}()
+
+		go func() {
+			start := time.Now()
+			averageVisitDuration, err := getAverageVisitDuration(fromDate, toDate, db)
+			fmt.Println(time.Since(start), "fetched average visit duration")
+			if err != nil {
+				errorChan <- err
+				return
+			}
+			averageVisitDurationChan <- averageVisitDuration
+		}()
+
+		go func() {
+			start := time.Now()
+			bounceRate, err := getBounceRate(fromDate, toDate, db)
+			fmt.Println(time.Since(start), "fetched bounce rate")
+			if err != nil {
+				errorChan <- err
+				return
+			}
+			bounceRateChan <- bounceRate
+		}()
+
 		// Collect results
 		var res result
-		for i := 0; i < 3; i++ {
+		for i := 0; i < 6; i++ {
 			select {
 			case err := <-errorChan:
 				http.Error(w, "Failed to fetch data", http.StatusInternalServerError)
@@ -283,15 +418,28 @@ func main() {
 				res.totalVisits = visits
 			case pageviews := <-totalPageviewsChan:
 				res.totalPageviews = pageviews
+			case viewsPerVisit := <-viewsPerVisitChan:
+				res.viewsPerVisit = viewsPerVisit
+			case averageVisitDuration := <-averageVisitDurationChan:
+				res.averageVisitDuration = averageVisitDuration
+			case bounceRate := <-bounceRateChan:
+				res.bounceRate = bounceRate
 			}
 		}
 
-		// Now res contains all the results and you can proceed with using them
-
 		fmt.Println(time.Since(startAll), "all")
-		// viewsPerVisit := getViewsPerVisit(fromDate, toDate)
-		// averageVisitDuration := getAverageVisitDuration(fromDate, toDate)
-		// bounceRate := getBounceRate(fromDate, toDate)
+
+		// @NOTE: dev info
+		var mem runtime.MemStats
+		runtime.ReadMemStats(&mem)
+
+		memData := map[string]any{
+			"alloc":       bToMb(mem.Alloc),
+			"total_alloc": bToMb(mem.TotalAlloc),
+			"sys":         bToMb(mem.Sys),
+			"num_gc":      mem.NumGC,
+		}
+		fmt.Println(memData)
 
 		data, err := json.Marshal(map[string]interface{}{
 			"from":   from,
@@ -310,6 +458,18 @@ func main() {
 					"value": sum(res.totalPageviews),
 					"plot":  res.totalPageviews,
 				},
+				"views_per_visit": map[string]any{
+					"value": avg(res.viewsPerVisit),
+					"plot":  res.viewsPerVisit,
+				},
+				"average_visit_duration": map[string]any{
+					"value": avg(res.averageVisitDuration),
+					"plot":  res.averageVisitDuration,
+				},
+				"bounce_rate": map[string]any{
+					"value": avg(res.bounceRate),
+					"plot":  res.bounceRate,
+				},
 			},
 		})
 		if err != nil {
@@ -317,47 +477,6 @@ func main() {
 			return
 		}
 		w.Write(data)
-	})
-
-	mux.HandleFunc("GET /api/pageviews", func(w http.ResponseWriter, r *http.Request) {
-		start := time.Now()
-		rows, err := db.Query("SELECT * FROM pageviews")
-		fmt.Println(time.Since(start), "fetched pageviews")
-		if err != nil {
-			http.Error(w, "Failed to fetch pageviews", http.StatusInternalServerError)
-			log.Fatal(err)
-			return
-		}
-		defer rows.Close()
-
-		var pageviews []models.Pageview
-		for rows.Next() {
-			var pv models.Pageview
-			err = rows.Scan(&pv.UserID, &pv.SiteID, &pv.SessionID, &pv.Timestamp, &pv.Pathname, &pv.Hostname,
-				&pv.Country, &pv.City, &pv.ReferrerHostname, &pv.ReferrerPathname, &pv.OS, &pv.OSVersion,
-				&pv.Browser, &pv.BrowserVersion, &pv.ScreenType, &pv.UTMMedium, &pv.UTMSource,
-				&pv.UTMCampaign, &pv.UTMContent, &pv.UTMTerm)
-			if err != nil {
-				http.Error(w, "Failed to parse pageviews", http.StatusInternalServerError)
-				log.Fatal(err)
-				return
-			}
-			pageviews = append(pageviews, pv)
-		}
-
-		if err = rows.Err(); err != nil {
-			http.Error(w, "Failed during rows iteration", http.StatusInternalServerError)
-			return
-		}
-
-		responseData, err := json.Marshal(pageviews)
-		if err != nil {
-			http.Error(w, "Failed to marshal pageviews", http.StatusInternalServerError)
-			return
-		}
-
-		w.Header().Set("Content-Type", "application/json")
-		w.Write(responseData)
 	})
 
 	fmt.Println("Server is running on port 8080")
@@ -402,7 +521,7 @@ func migrateDuckDB(db *sql.DB) error {
 			hostname VARCHAR,
 			duration UINTEGER,
 			start TIMESTAMP,
-			pageviews INTEGER,
+			pageviews UINTEGER,
 			is_bounce BOOLEAN,
 			entry_page VARCHAR,
 			exit_page VARCHAR,
@@ -479,15 +598,14 @@ func seedPageviews() []*models.Pageview {
 func seedSessions(pageviews []*models.Pageview) []*models.Session {
 	var sessions []*models.Session
 
-	// @TODO: there should be better logic for handling longer sessions
 	for _, pageview := range pageviews {
 		session := &models.Session{
 			SessionID:      rand.Uint32(),
 			Hostname:       pageview.Hostname,
-			Duration:       0,
+			Duration:       uint32(rand.Intn(10)),
 			Start:          pageview.Timestamp,
-			Pageviews:      1,
-			IsBounce:       true,
+			Pageviews:      uint32(rand.Intn(10)),
+			IsBounce:       rand.Intn(10) > 3,
 			EntryPage:      pageview.Pathname,
 			ExitPage:       pageview.Pathname,
 			SiteID:         pageview.SiteID,

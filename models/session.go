@@ -21,7 +21,7 @@ type Session struct {
 	PageviewTimestamp time.Time
 	Start             time.Time
 	// @NOTE: do we need counting pageviews inside session?
-	Pageviews      int32
+	Pageviews      uint32
 	IsBounce       bool
 	EntryPage      string
 	ExitPage       string
