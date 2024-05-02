@@ -34,6 +34,10 @@ const actions: Actions = {
 	selectTopStats(this: Store<typeof NAME_STORE, State, Getters, Actions>, key: string): void {
 		this.selectedTopStats = key
 	},
+	selectDashboardPath(this: Store<typeof NAME_STORE, State, Getters, Actions>, key: string, path: string): void {
+		// @ts-ignore
+		this.dashboards[key].selectedData = path
+	},
 	forceUpdateData(this: Store<typeof NAME_STORE, State, Getters, Actions>): void {
 		this.saltForUpdateData = Math.random()
 	}

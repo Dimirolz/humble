@@ -12,7 +12,7 @@ const generalStore = useGeneralStore()
 const itemsFilter = []
 
 const selectPeriod = (key: string) => {
-	isOpenPeriod.value = !isOpenPeriod.value
+	isOpenPeriod.value = false
 	periodLabel.value = key
 }
 
@@ -111,7 +111,7 @@ const nextSlide = () => {
 	const selectedLabelIndex = firstEl.findIndex(item => item.label === periodLabel.value)
 	const nextEl = firstEl[selectedLabelIndex + 1]
 	selectPeriod(nextEl.label)
-	isOpenPeriod.value = false
+	// isOpenPeriod.value = false
 }
 
 const previousSlide = () => {
@@ -122,7 +122,7 @@ const previousSlide = () => {
 	const selectedLabelIndex = firstEl.findIndex(item => item.label === periodLabel.value)
 	const previousEl = firstEl[selectedLabelIndex - 1]
 	selectPeriod(previousEl.label)
-	isOpenPeriod.value = false
+	// isOpenPeriod.value = false
 }
 
 const classElement = computed(() => {

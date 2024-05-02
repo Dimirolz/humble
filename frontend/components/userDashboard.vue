@@ -8,14 +8,14 @@ interface Props {
 	title?: string
 	time?: number
 	path?: string
-	dataList?: string[]
+	dataList?: Record<string, string>
 }
 
 const {
 	title = 'default title',
 	time = 0,
 	path = '',
-	dataList = []
+	dataList = {}
 } = defineProps<Props>()
 
 const isLoading = ref(false)
@@ -25,15 +25,13 @@ const saltForUpdateData = computed(() => {
 	return generalStore?.saltForUpdateData
 })
 
-const fetchDataDashboard = async (partPath: string): Promise<void> => {
+const fetchDataDashboard = async (): Promise<void> => {
 	try {
 		isLoading.value = true
 		isError.value = false
 		if (!path) return
 
-		const fullPath = `${partPath}/${path}`
-
-		const data = await generalStore.fetchDashboard(fullPath, time)
+		const data = await generalStore.fetchDashboard(path, time)
 		if (!data) return
 
 		listDataPages.value = data
@@ -47,33 +45,21 @@ const fetchDataDashboard = async (partPath: string): Promise<void> => {
 	}
 }
 
-const selectedPage: Ref<number> = ref(0)
-
-watch(selectedPage, () => {
-	if (!dataList.length || !dataList[selectedPage.value]) return
-
-	fetchDataDashboard(dataList[selectedPage.value])
+watch(() => path, () => {
+	fetchDataDashboard()
 }, { immediate: true })
 
 watch(saltForUpdateData, () => {
-	if (!dataList.length || !dataList[selectedPage.value]) return
-
-	fetchDataDashboard(dataList[selectedPage.value])
+	fetchDataDashboard()
 })
 
-const selectPage = (index: number) => {
-	selectedPage.value = index
+const selectPage = (key: string) => {
+	generalStore.selectDashboardPath(title, key)
 }
 
-const isSelectedPage = (index: number) => {
-	return selectedPage.value === index
+const isSelectedPage = (key: string) => {
+	return path === key
 }
-
-onMounted(() => {
-	if (!dataList?.length) return
-
-	selectPage(0)
-})
 
 const allUsers = computed(() => {
 	if (!listDataPages.value?.length) return 0
@@ -95,20 +81,20 @@ const checkWidthLineByPercent = (countPageUsers: number): string => {
 		<div class="flex mb-2 justify-between">
 			<div>{{ title }}</div>
 			<div
-				v-if="dataList.length"
+				v-if="dataList"
 				class="flex gap-x-4"
 			>
 				<span
-					v-for="(i, index) in dataList"
-					:key="i"
+					v-for="(value, key) in dataList"
+					:key="key"
 					class="cursor-pointer"
 					:class="{
-						'active text-black': isSelectedPage(index),
-						'text-gray-text hover:opacity-60 transition duration-300 ease-in-out': !isSelectedPage(index)
+						'active text-black': isSelectedPage(value),
+						'text-gray-text hover:opacity-60 transition duration-300 ease-in-out': !isSelectedPage(value)
 					}"
-					@click="selectPage(index)"
+					@click="selectPage(value)"
 				>
-					{{ i }}
+					{{ key }}
 				</span>
 			</div>
 		</div>

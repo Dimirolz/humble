@@ -1,4 +1,5 @@
 import type { DataList, Total } from '~/stores/general/interfaces'
+import type { Dashboards } from '~/stores/general/data'
 
 export interface State {
 	topStats: Total | null
@@ -6,6 +7,7 @@ export interface State {
 	selectedTopStats: string
 	count: number
 	name: string
+	dashboards: Dashboards
 }
 
 export interface Getters {
@@ -17,5 +19,6 @@ export interface Actions {
 	fetchTopStats: () => Promise<void>
 	forceUpdateData: () => void
 	selectTopStats: (key: string) => void
+	selectDashboardPath: (key: string, path: string) => void
 	fetchDashboard: (path: string, delay: number) => Promise<DataList[]>
 }
