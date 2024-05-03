@@ -2,12 +2,14 @@ package models
 
 import (
 	"math/rand"
+	"net"
 	"net/url"
 	"time"
 
 	"github.com/dchest/siphash"
 	badger "github.com/dgraph-io/badger/v4"
 	"github.com/mileusna/useragent"
+	"github.com/oschwald/geoip2-golang"
 )
 
 // @TODO: we should get those from config. They should be static during the day.
@@ -79,7 +81,7 @@ func generateUserId(request *Request) uint64 {
 }
 
 // @TODO: I'm pretty sure that NewPageview shouldn't return session. smells bad, but ok for now
-func NewPageview(request *Request, cache *badger.DB) (*Session, *Pageview, error) {
+func NewPageview(request *Request, cache *badger.DB, geoDB *geoip2.Reader) (*Session, *Pageview, error) {
 
 	os, osVersion, browser, browserVersion, device := parseUserAgent(request.UserAgent)
 
@@ -91,19 +93,23 @@ func NewPageview(request *Request, cache *badger.DB) (*Session, *Pageview, error
 	// 3. If we didn't find it, we are creating it
 	userId := generateUserId(request)
 
+	record, err := geoDB.City(net.ParseIP(request.IP))
+	if err != nil {
+		return nil, nil, err
+	}
+
 	// {"hash": "random_user_id"}
 	// userMap[hash] => random_user_id
 
 	// @TODO: this is the problem in go/sql do not support uint64 with high bit
 	pageview := &Pageview{
-		UserID:    int64(userId),
-		SiteID:    request.SiteID,
-		Timestamp: request.Timestamp,
-		Pathname:  request.Pathname,
-		Hostname:  request.Hostname,
-		// @TODO: get this data later
-		// Country:          request.Country,
-		// City:             request.City,
+		UserID:           int64(userId),
+		SiteID:           request.SiteID,
+		Timestamp:        request.Timestamp,
+		Pathname:         request.Pathname,
+		Hostname:         request.Hostname,
+		Country:          record.Country.Names["en"],
+		City:             record.City.Names["en"],
 		ReferrerHostname: request.ReferrerHostname,
 		ReferrerPathname: request.ReferrerPathname,
 		OS:               os,
