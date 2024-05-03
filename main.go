@@ -16,6 +16,7 @@ import (
 	"github.com/Dimirolz/humble/models"
 	badger "github.com/dgraph-io/badger/v4"
 	"github.com/marcboeker/go-duckdb"
+	"github.com/oschwald/geoip2-golang"
 )
 
 // @TODO: remove after tests
@@ -224,6 +225,13 @@ func getUniqueVisitors(fromDate, toDate time.Time, db *sql.DB) ([]int, error) {
 
 // @TODO: api versioning think about it
 func main() {
+	// @TODO: continue there. fly fails to run the file
+	geoDB, err := geoip2.Open("/usr/local/share/dbip-city.mmdb")
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer geoDB.Close()
+
 	cacheDB, err := badger.Open(badger.DefaultOptions("cache"))
 	if err != nil {
 		log.Fatal(err)
@@ -275,11 +283,15 @@ func main() {
 			return
 		}
 
-		session, pageview, err := models.NewPageview(request, cacheDB)
+		session, pageview, err := models.NewPageview(request, cacheDB, geoDB)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
+
+		// @TODO: currently for debug purpose
+		// for some reason I don't see this in logs in flyio
+		fmt.Println(pageview.City, pageview.Country)
 
 		buffer.AddData(pageview, session)
 

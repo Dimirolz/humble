@@ -1,3 +1,4 @@
 /cache
 fly.toml
 .dockerignore
+*.mmdb
