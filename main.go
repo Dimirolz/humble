@@ -23,8 +23,9 @@ func bToMb(b uint64) uint64 {
 	return b / 1024 / 1024
 }
 
-func avg(slice []float32) float32 {
-	return sum(slice) / float32(len(slice))
+func avg[T int | float32](slice []T) float32 {
+	total := sum(slice)
+	return float32(total) / float32(len(slice))
 }
 
 func sum[T int | float32](slice []T) T {
@@ -76,7 +77,7 @@ func getBounceRate(fromDate, toDate time.Time, db *sql.DB) ([]float32, error) {
 	return bounceRate, nil
 }
 
-func getAverageVisitDuration(fromDate, toDate time.Time, db *sql.DB) ([]float32, error) {
+func getAverageVisitDuration(fromDate, toDate time.Time, db *sql.DB) ([]int, error) {
 	rows, err := db.Query(`
 		SELECT 
 			avg(duration)
@@ -98,10 +99,16 @@ func getAverageVisitDuration(fromDate, toDate time.Time, db *sql.DB) ([]float32,
 	defer rows.Close()
 
 	averageVisitDuration, err := scanRows[float32](rows)
+
+	var averageVisitDurationInts []int
+	for _, v := range averageVisitDuration {
+		averageVisitDurationInts = append(averageVisitDurationInts, int(v))
+	}
+
 	if err != nil {
 		return nil, err
 	}
-	return averageVisitDuration, nil
+	return averageVisitDurationInts, nil
 }
 
 func getViewsPerVisit(fromDate, toDate time.Time, db *sql.DB) ([]float32, error) {
@@ -329,7 +336,7 @@ func main() {
 			totalVisits          []int
 			totalPageviews       []int
 			viewsPerVisit        []float32
-			averageVisitDuration []float32
+			averageVisitDuration []int
 			bounceRate           []float32
 		}
 
@@ -338,7 +345,7 @@ func main() {
 		totalVisitsChan := make(chan []int)
 		totalPageviewsChan := make(chan []int)
 		viewsPerVisitChan := make(chan []float32)
-		averageVisitDurationChan := make(chan []float32)
+		averageVisitDurationChan := make(chan []int)
 		bounceRateChan := make(chan []float32)
 		errorChan := make(chan error)
 
@@ -446,34 +453,66 @@ func main() {
 		}
 		fmt.Println(memData)
 
-		data, err := json.Marshal(map[string]interface{}{
+		// @TODO: make better value preparation
+		// @TODO: move top_stats to array. for determenistic order
+		data, err := json.Marshal(map[string]any{
 			"from":   from,
 			"to":     to,
 			"labels": dateLabels,
 			"top_stats": map[string]any{
 				"visitors": map[string]any{
-					"value": sum(res.uniqueVisitors),
-					"plot":  res.uniqueVisitors,
+					"change":       0,
+					"name":         "Unique visitors",
+					"value":        sum(res.uniqueVisitors),
+					"graph_metric": "visitors",
+					"plot":         res.uniqueVisitors,
 				},
-				"total_visits": map[string]any{
-					"value": sum(res.totalVisits),
-					"plot":  res.totalVisits,
+				"visits": map[string]any{
+					"change":       0,
+					"name":         "Total visits",
+					"value":        sum(res.totalVisits),
+					"graph_metric": "visits",
+					"plot":         res.totalVisits,
 				},
-				"total_pageviews": map[string]any{
-					"value": sum(res.totalPageviews),
-					"plot":  res.totalPageviews,
+				"pageviews": map[string]any{
+					"value":        sum(res.totalPageviews),
+					"name":         "Total pageviews",
+					"change":       0,
+					"graph_metric": "pageviews",
+					"plot":         res.totalPageviews,
 				},
 				"views_per_visit": map[string]any{
-					"value": avg(res.viewsPerVisit),
-					"plot":  res.viewsPerVisit,
+					"value":        float32(int(avg(res.viewsPerVisit)*100)) / float32(100),
+					"change":       0,
+					"name":         "Views per visit",
+					"graph_metric": "views_per_visit",
+					"plot": func(res []float32) []float32 {
+						var resInts []float32
+						for _, v := range res {
+							resInts = append(resInts, float32(int(v*100))/float32(100))
+						}
+						return resInts
+					}(res.viewsPerVisit),
 				},
-				"average_visit_duration": map[string]any{
-					"value": avg(res.averageVisitDuration),
-					"plot":  res.averageVisitDuration,
+				"visit_duration": map[string]any{
+					"value":        int(avg(res.averageVisitDuration)),
+					"change":       0,
+					"name":         "Visit duration",
+					"graph_metric": "visit_duration",
+					"plot":         res.averageVisitDuration,
 				},
 				"bounce_rate": map[string]any{
-					"value": avg(res.bounceRate),
-					"plot":  res.bounceRate,
+					"value":        int(avg(res.bounceRate) * 100),
+					"change":       0,
+					"name":         "Bounce rate",
+					"graph_metric": "bounce_rate",
+					"plot": func(res []float32) []int {
+						var resInts []int
+						for _, v := range res {
+							resInts = append(resInts, int(v*100))
+						}
+						return resInts
+					}(res.bounceRate),
 				},
 			},
 		})
@@ -607,7 +646,7 @@ func seedSessions(pageviews []*models.Pageview) []*models.Session {
 		session := &models.Session{
 			SessionID:      rand.Uint32(),
 			Hostname:       pageview.Hostname,
-			Duration:       uint32(rand.Intn(10)),
+			Duration:       uint32(rand.Intn(500)),
 			Start:          pageview.Timestamp,
 			Pageviews:      uint32(rand.Intn(10)),
 			IsBounce:       rand.Intn(10) > 3,
