@@ -1,4 +1,5 @@
 import type { Store } from 'pinia'
+import axios from 'axios'
 import type { Actions, Getters, State } from '~/stores/general/typesStore'
 import type { NAME_STORE } from '~/stores/general/constants'
 import type { DataList } from '~/stores/general/interfaces'
@@ -9,10 +10,15 @@ const actions: Actions = {
 	},
 	async fetchTopStats(this: Store<typeof NAME_STORE, State, Getters, Actions>): Promise<void> {
 		try {
-			await new Promise(resolve => setTimeout(resolve, 1000))
-			this.topStats = (await import('~/mocks/top_stats.json')).default
+			// TODO: url in ENV
+			const { data } = await axios.get(`https://humble.fly.dev/api/top-stats?from=${this.periodData.from}&to=${this.periodData.to}`)
+			// await new Promise(resolve => setTimeout(resolve, 1000))
+			this.topStats = data
 
-			if (!this.selectedTopStats) this.selectTopStats(Object.keys(this.topStats?.top_stats)?.[0] || '')
+			if (!this.selectedTopStats) {
+				const topStatsKeys = this.topStats && this.topStats.top_stats ? Object.keys(this.topStats.top_stats) : []
+				this.selectTopStats(topStatsKeys[0] || '')
+			}
 		}
 		catch (e) {
 			console.error('error in fetch topStats', e)
@@ -34,8 +40,11 @@ const actions: Actions = {
 	selectTopStats(this: Store<typeof NAME_STORE, State, Getters, Actions>, key: string): void {
 		this.selectedTopStats = key
 	},
+	selectPeriod(this: Store<typeof NAME_STORE, State, Getters, Actions>, { from, to, id, label }: { from: string, to: string, id: string, label: string }): void {
+		this.periodData = { from, to, id, label }
+	},
 	selectDashboardPath(this: Store<typeof NAME_STORE, State, Getters, Actions>, key: string, path: string): void {
-		// @ts-ignore
+		// @ts-expect-error TS2345: some text
 		this.dashboards[key].selectedData = path
 	},
 	forceUpdateData(this: Store<typeof NAME_STORE, State, Getters, Actions>): void {

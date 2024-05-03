@@ -34,6 +34,14 @@ const selectedTopStats = computed(() => {
 
 const isLoading = ref(false)
 
+const periodData = computed(() => {
+	return generalStore.periodData
+})
+
+watch(periodData, () => {
+	fetchTopStats()
+})
+
 watch(saltForUpdateData, () => {
 	fetchTopStats()
 })
@@ -80,18 +88,17 @@ const fetchTopStats = async () => {
 		isLoading.value = false
 	}
 }
-
 onMounted(async () => {
-	fetchTopStats()
+	// fetchTopStats()
 })
 </script>
 
 <template>
 	<div
 		v-if="isLoading || (topStats || chartData?.labels.length)"
-		class="mt-6 rounded-md overflow-hidden"
+		class="mt-6 rounded-md overflow-hidden h-[447px]"
 	>
-		<div class="p-6 bg-white">
+		<div class="p-6 bg-white h-full">
 			<div
 				v-if="!isLoading"
 				class="flex flex-col gap-y-3"

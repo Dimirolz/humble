@@ -7,7 +7,13 @@ const state = (): State => ({
 	selectedTopStats: '',
 	name: 'Eduardo',
 	count: 0,
-	dashboards: dashboardsData
+	dashboards: dashboardsData,
+	periodData: {
+		from: '',
+		to: '',
+		id: '',
+		label: 'Period'
+	}
 })
 
 export default state

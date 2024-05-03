@@ -8,6 +8,14 @@ export interface State {
 	count: number
 	name: string
 	dashboards: Dashboards
+	periodData: PeriodData
+}
+
+interface PeriodData {
+	from: string
+	to: string
+	id: string
+	label: string
 }
 
 export interface Getters {
@@ -21,4 +29,5 @@ export interface Actions {
 	selectTopStats: (key: string) => void
 	selectDashboardPath: (key: string, path: string) => void
 	fetchDashboard: (path: string, delay: number) => Promise<DataList[]>
+	selectPeriod: ({ from, to, id, label }: { from: string, to: string, id: string, label: string }) => void
 }
