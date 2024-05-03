@@ -131,7 +131,7 @@ onMounted(async () => {
 						v-if="chartData?.labels.length"
 						class="h-[300px] w-full flex items-center justify-center"
 					>
-						<Bar
+						<component
 							:is="chartComponent"
 							:options="chartOptions"
 							:data="chartData"
