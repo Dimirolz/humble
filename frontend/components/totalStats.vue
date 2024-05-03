@@ -37,6 +37,8 @@ const processedValue = (item: TopStat) => {
 
 	if (item.graph_metric === 'visit_duration') return formatTime(item.value)
 
+	if (item.graph_metric === 'bounce_rate') return formatNumber(item.value) + '%'
+
 	return formatNumber(item.value)
 }
 
