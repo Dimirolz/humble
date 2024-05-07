@@ -6,7 +6,7 @@ export interface Total {
 	imports_exist: boolean
 	with_imported: boolean
 	labels: string[]
-	top_stats: Record<string, TopStat>
+	top_stats: TopStat[]
 	comparing_from: string
 	comparing_to: string
 }

@@ -57,7 +57,7 @@ const chartData: ComputedRef<ChartData> = computed(() => {
 		datasets: [
 			{
 				backgroundColor: '#0000002a',
-				data: topStats.value?.top_stats[selectedTopStats.value]?.plot || [],
+				data: topStats.value?.top_stats.find(item => item.name === selectedTopStats.value)?.plot || [],
 				borderRadius: 1,
 				borderWidth: 2,
 				borderColor: '#0000005a'
