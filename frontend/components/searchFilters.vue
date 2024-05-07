@@ -208,37 +208,34 @@ onBeforeUnmount(() => {
 })
 
 const isDisabledArrow = (directionArrow: string) => {
-	const firstEl = itemsPeriod[0]
-	if (directionArrow === 'left') {
-		if (periodData.value.label === firstEl[0].label) return true
-	}
+  const flatItems = itemsPeriod.flat()
+  const currentPeriodIndex = flatItems.findIndex(item => item.label === periodData.value.label)
 
-	if (directionArrow === 'right') {
-		if (periodData.value.label === firstEl[firstEl.length - 1].label) return true
-	}
+  if (directionArrow === 'left') {
+    return currentPeriodIndex === 0
+  }
 
-	return false
+  if (directionArrow === 'right') {
+    return currentPeriodIndex === flatItems.length - 1
+  }
+
+  return false
 }
 
 const nextSlide = () => {
-	if (isDisabledArrow('right')) return
+  const currentPeriodIndex = itemsPeriod.flat().findIndex(item => item.label === periodData.value.label)
+  if (currentPeriodIndex === -1 || currentPeriodIndex === itemsPeriod.flat().length - 1) return
 
-	const firstEl = itemsPeriod[0]
-	const selectedLabelIndex = firstEl.findIndex(item => item.label === periodData.value.label)
-	const nextEl = firstEl[selectedLabelIndex + 1]
-	selectPeriod(nextEl.label)
-	// isOpenPeriod.value = false
+  const nextPeriodKey = Object.keys(dates)[currentPeriodIndex + 1]
+  selectPeriod(nextPeriodKey)
 }
 
 const previousSlide = () => {
-	if (isDisabledArrow('left')) return
+  const currentPeriodIndex = itemsPeriod.flat().findIndex(item => item.label === periodData.value.label)
+  if (currentPeriodIndex <= 0) return
 
-	const firstEl = itemsPeriod[0]
-
-	const selectedLabelIndex = firstEl.findIndex(item => item.label === periodData.value.label)
-	const previousEl = firstEl[selectedLabelIndex - 1]
-	selectPeriod(previousEl.label)
-	// isOpenPeriod.value = false
+  const prevPeriodKey = Object.keys(dates)[currentPeriodIndex - 1]
+  selectPeriod(prevPeriodKey)
 }
 
 const classElement = computed(() => {
@@ -277,26 +274,18 @@ const classElement = computed(() => {
 		</div>
 		<div class="flex gap-x-4 items-center">
 			<div>
-				<UIcon
-					name="i-heroicons-chevron-left-20-solid"
-					size="2em"
-					:class="{
-						'opacity-30': isDisabledArrow('left'),
-						'cursor-pointer': !isDisabledArrow('left')
+        <UIcon
+          v-for="(_, index) in 2"
+          :name="`i-heroicons-chevron-${!index ? 'left' : 'right'}-20-solid`"
+          size="2em"
+          :class="{
+						'opacity-30': isDisabledArrow(!index ? 'left' : 'right'),
+						'cursor-pointer': !isDisabledArrow(!index ? 'left' : 'right')
 					}"
-					@click="previousSlide"
-				/>
-				<UIcon
-					name="i-heroicons-chevron-right-20-solid"
-					size="2em"
-					:class="{
-						'opacity-30': isDisabledArrow('right'),
-						'cursor-pointer': !isDisabledArrow('right')
-					}"
-					@click="nextSlide"
-				/>
+          @click="!index ? previousSlide() : nextSlide()"
+        />
 			</div>
-			<div class="flex items-center gap-x-2">
+			<div class="flex items-center gap-x-2 w-40 justify-end">
 				<UIcon name="fa-solid:align-left" />
 				<UDropdown
 					v-model:open="isOpenPeriod"

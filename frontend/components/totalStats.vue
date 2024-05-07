@@ -50,34 +50,31 @@ const selectCurrentItem = (itemName: string) => {
 	generalStore.selectTopStats(itemName)
 }
 </script>
-
 <template>
-	<div
-		v-for="(value, key) in total.top_stats"
-		:key="key"
-		class="group flex flex-col gap-y-1 min-h-[85px] min-w-[140px] py-3 pl-2 pr-3 relative rounded-md cursor-pointer transition-all duration-150 ease-in-out"
-		:class="classesBlock(key)"
-		@click="selectCurrentItem(key)"
-	>
-		<div
-			class="title transition duration-300 ease-in-out text-lg font-medium text-nowrap"
-			:class="{ 'group-hover:opacity-60': key !== selectedName }"
-		>
-			{{ value.name }}
-		</div>
-		<div class="flex gap-x-2">
-			<div class="text-2xl text-black">
-				{{ processedValue(value) }}
-			</div>
-			<div class="flex items-center">
-				<div
-					class="border-t-4 border-t-black w-0 h-0 mr-4 border-l-4 border-l-transparent border-r-4 border-r-transparent"
-					:class="[value.change ? 'rotate-180' : (value.change === 0 ? 'hidden' : '')]"
-				/>
-				<div class="text-sm">
-					{{ value.change }}%
-				</div>
-			</div>
-		</div>
-	</div>
+  <div
+    v-for="(item, index) in total.top_stats"
+    :key="item.name"
+    class="group flex flex-col gap-y-1 min-h-[85px] min-w-[140px] py-3 pl-2 pr-3 relative rounded-md cursor-pointer transition-all duration-150 ease-in-out"
+    :class="classesBlock(item.name)"
+    @click="selectCurrentItem(item.name)"
+  >
+    <div
+      class="title transition duration-300 ease-in-out text-lg font-medium text-nowrap"
+      :class="{ 'group-hover:opacity-60': item.name !== selectedName }"
+    >
+      {{ item.name }}
+    </div>
+    <div class="flex gap-x-2">
+      <div class="text-2xl text-black">
+        {{ processedValue(item) }}
+      </div>
+      <div class="flex items-center">
+        <div
+          class="border-t-4 border-t-black w-0 h-0 mr-4 border-l-4 border-l-transparent border-r-4 border-r-transparent"
+          :class="[item.change ? 'rotate-180' : (item.change === 0 ? 'hidden' : '')]"
+        />
+        <div class="text-sm" >{{ item.change }}%</div>
+      </div>
+    </div>
+  </div>
 </template>
