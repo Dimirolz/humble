@@ -62,10 +62,10 @@ func parseHost(uri string) (string, string) {
 	return parsedURL.Hostname(), parsedURL.Path
 }
 
-func parseIP(ip string) string {
-	ip, _, err := net.SplitHostPort(ip)
+func parseIP(userIP string) string {
+	ip, _, err := net.SplitHostPort(userIP)
 	if err != nil {
-		return ip
+		return userIP
 	}
 	return ip
 }
@@ -80,6 +80,12 @@ func NewRequest(r *http.Request, body map[string]any) (*Request, error) {
 	queryParams := parseQuery(body["u"].(string))
 	hostName, pathName := parseHost(body["u"].(string))
 
+	// @TODO: fix this hack for fly.io for something more general
+	ipStr := r.Header.Get("Fly-Client-Ip")
+	if ipStr == "" {
+		ipStr = r.RemoteAddr
+	}
+
 	referrerHostname, referrerPathname := parseReferrer(body["r"].(string))
 	siteID, err := parseSiteID(body["d"].(string))
 	if err != nil {
@@ -89,7 +95,7 @@ func NewRequest(r *http.Request, body map[string]any) (*Request, error) {
 	return &Request{
 		SiteID:           siteID,
 		UserAgent:        r.UserAgent(),
-		IP:               parseIP(r.RemoteAddr),
+		IP:               parseIP(ipStr),
 		Hostname:         hostName,
 		Pathname:         pathName,
 		QueryParams:      queryParams,

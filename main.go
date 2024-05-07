@@ -16,8 +16,23 @@ import (
 	"github.com/Dimirolz/humble/models"
 	badger "github.com/dgraph-io/badger/v4"
 	"github.com/marcboeker/go-duckdb"
+	_ "github.com/mattn/go-sqlite3"
 	"github.com/oschwald/geoip2-golang"
+	"golang.org/x/crypto/bcrypt"
 )
+
+func printMemUsage() {
+	var mem runtime.MemStats
+	runtime.ReadMemStats(&mem)
+
+	memData := map[string]any{
+		"alloc":       bToMb(mem.Alloc),
+		"total_alloc": bToMb(mem.TotalAlloc),
+		"sys":         bToMb(mem.Sys),
+		"num_gc":      mem.NumGC,
+	}
+	fmt.Println(memData)
+}
 
 // @TODO: remove after tests
 func bToMb(b uint64) uint64 {
@@ -225,6 +240,16 @@ func getUniqueVisitors(fromDate, toDate time.Time, db *sql.DB) ([]int, error) {
 
 // @TODO: api versioning think about it
 func main() {
+	sqliteDB, err := sql.Open("sqlite3", "sqlite.db")
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	err = migrateSQLiteDB(sqliteDB)
+	if err != nil {
+		log.Fatal(err)
+	}
+
 	// @TODO: continue there. fly fails to run the file
 	geoDB, err := geoip2.Open("/usr/local/share/dbip-city.mmdb")
 	if err != nil {
@@ -238,7 +263,7 @@ func main() {
 	}
 	defer cacheDB.Close()
 
-	connector, err := duckdb.NewConnector("", nil)
+	connector, err := duckdb.NewConnector("duckdb.db", nil)
 	if err != nil {
 		panic(err)
 	}
@@ -291,7 +316,7 @@ func main() {
 
 		// @TODO: currently for debug purpose
 		// for some reason I don't see this in logs in flyio
-		fmt.Println(pageview.City, pageview.Country)
+		fmt.Println("GEO DATA", pageview.City, pageview.Country, request.IP)
 
 		buffer.AddData(pageview, session)
 
@@ -302,6 +327,94 @@ func main() {
 		// 2.2. We put Session to the buffer
 		// 3. We put Pageview to the buffer -
 		w.Write([]byte("Hello, world!"))
+	})
+
+	mux.HandleFunc("GET /api/users", func(w http.ResponseWriter, r *http.Request) {
+		users := []string{}
+		start := time.Now()
+		rows, err := sqliteDB.Query("SELECT username FROM users")
+		fmt.Println(time.Since(start), "sqlite users select query")
+		if err != nil {
+			http.Error(w, "Error querying database", http.StatusInternalServerError)
+			return
+		}
+		defer rows.Close()
+
+		for rows.Next() {
+			var username string
+			if err := rows.Scan(&username); err != nil {
+				http.Error(w, "Error reading usernames", http.StatusInternalServerError)
+				return
+			}
+			users = append(users, username)
+		}
+
+		if err := rows.Err(); err != nil {
+			http.Error(w, "Error iterating over rows", http.StatusInternalServerError)
+			return
+		}
+
+		response, err := json.Marshal(users)
+		if err != nil {
+			http.Error(w, "Error marshaling usernames", http.StatusInternalServerError)
+			return
+		}
+
+		w.Header().Set("Content-Type", "application/json")
+		w.Write(response)
+	})
+
+	mux.HandleFunc("POST /api/users", func(w http.ResponseWriter, r *http.Request) {
+		var userData map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&userData); err != nil {
+			http.Error(w, "error decoding request body", http.StatusNotFound)
+			return
+		}
+		username, ok := userData["username"].(string)
+		if !ok || username == "" {
+			http.Error(w, "Username is required", http.StatusBadRequest)
+			return
+		}
+
+		email, ok := userData["email"].(string)
+		if !ok || email == "" {
+			http.Error(w, "Email is required", http.StatusBadRequest)
+			return
+		}
+
+		password, ok := userData["password"].(string)
+		if !ok || password == "" {
+			http.Error(w, "Password is required", http.StatusBadRequest)
+			return
+		}
+
+		// Hash the password
+		hashedPassword, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
+		if err != nil {
+			http.Error(w, "Error hashing password", http.StatusInternalServerError)
+			return
+		}
+
+		start := time.Now()
+		// Insert into SQLite DB
+		stmt, err := sqliteDB.PrepareContext(context.Background(), "INSERT INTO users(username, email, password) VALUES(?, ?, ?)")
+		if err != nil {
+			http.Error(w, "Error preparing SQL statement", http.StatusInternalServerError)
+			return
+		}
+		defer stmt.Close()
+
+		_, err = stmt.ExecContext(context.Background(), username, email, hashedPassword)
+		if err != nil {
+			http.Error(w, "Error executing SQL statement", http.StatusInternalServerError)
+			return
+		}
+
+		fmt.Println(time.Since(start), "sqlite users insert query")
+		printMemUsage()
+
+		w.WriteHeader(http.StatusCreated)
+		w.Write([]byte("User created successfully"))
 	})
 
 	mux.HandleFunc("GET /api/top-stats", func(w http.ResponseWriter, r *http.Request) {
@@ -454,16 +567,7 @@ func main() {
 		fmt.Println(time.Since(startAll), "all")
 
 		// @NOTE: dev info
-		var mem runtime.MemStats
-		runtime.ReadMemStats(&mem)
-
-		memData := map[string]any{
-			"alloc":       bToMb(mem.Alloc),
-			"total_alloc": bToMb(mem.TotalAlloc),
-			"sys":         bToMb(mem.Sys),
-			"num_gc":      mem.NumGC,
-		}
-		fmt.Println(memData)
+		printMemUsage()
 
 		// @TODO: make better value preparation
 		// @TODO: move top_stats to array. for determenistic order
@@ -537,6 +641,25 @@ func main() {
 
 	fmt.Println("Server is running on port 8080")
 	http.ListenAndServe(":8080", mux)
+}
+
+func migrateSQLiteDB(db *sql.DB) error {
+	queries := []string{
+		`CREATE TABLE IF NOT EXISTS users (
+			id INTEGER PRIMARY KEY,
+			username TEXT NOT NULL,
+			email TEXT NOT NULL UNIQUE,
+			password TEXT NOT NULL
+		)`,
+	}
+
+	for _, query := range queries {
+		if _, err := db.Exec(query); err != nil {
+			return err
+		}
+	}
+
+	return nil
 }
 
 func migrateDuckDB(db *sql.DB) error {
