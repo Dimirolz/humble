@@ -314,10 +314,6 @@ func main() {
 			return
 		}
 
-		// @TODO: currently for debug purpose
-		// for some reason I don't see this in logs in flyio
-		fmt.Println("GEO DATA", pageview.City, pageview.Country, request.IP)
-
 		buffer.AddData(pageview, session)
 
 		// Steps:
@@ -575,29 +571,29 @@ func main() {
 			"from":   from,
 			"to":     to,
 			"labels": dateLabels,
-			"top_stats": map[string]any{
-				"visitors": map[string]any{
+			"top_stats": []map[string]any{
+				{
 					"change":       0,
 					"name":         "Unique visitors",
 					"value":        sum(res.uniqueVisitors),
 					"graph_metric": "visitors",
 					"plot":         res.uniqueVisitors,
 				},
-				"visits": map[string]any{
+				{
 					"change":       0,
 					"name":         "Total visits",
 					"value":        sum(res.totalVisits),
 					"graph_metric": "visits",
 					"plot":         res.totalVisits,
 				},
-				"pageviews": map[string]any{
+				{
 					"value":        sum(res.totalPageviews),
 					"name":         "Total pageviews",
 					"change":       0,
 					"graph_metric": "pageviews",
 					"plot":         res.totalPageviews,
 				},
-				"views_per_visit": map[string]any{
+				{
 					"value":        float32(int(avg(res.viewsPerVisit)*100)) / float32(100),
 					"change":       0,
 					"name":         "Views per visit",
@@ -610,14 +606,14 @@ func main() {
 						return resInts
 					}(res.viewsPerVisit),
 				},
-				"visit_duration": map[string]any{
+				{
 					"value":        int(avg(res.averageVisitDuration)),
 					"change":       0,
 					"name":         "Visit duration",
 					"graph_metric": "visit_duration",
 					"plot":         res.averageVisitDuration,
 				},
-				"bounce_rate": map[string]any{
+				{
 					"value":        int(avg(res.bounceRate) * 100),
 					"change":       0,
 					"name":         "Bounce rate",
