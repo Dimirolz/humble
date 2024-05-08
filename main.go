@@ -10,6 +10,7 @@ import (
 	"math/rand"
 	"net/http"
 	"runtime"
+	"sort"
 	"time"
 
 	"github.com/Dimirolz/humble/buffer"
@@ -62,6 +63,126 @@ func scanRows[T int | float32](rows *sql.Rows) ([]T, error) {
 		results = append(results, result)
 	}
 	return results, nil
+}
+
+type Page struct {
+	Pathname string
+	Count    int
+}
+
+// @TODO: refactor duplication
+func getExitPages(fromDate, toDate time.Time, db *sql.DB) ([]Page, error) {
+	rows, err := db.Query(`
+		SELECT 
+			exit_page,
+			COUNT(*)
+		FROM 
+			sessions
+		WHERE 
+			start >= $1 AND 
+			start <= $2
+		GROUP BY
+			exit_page
+	`, fromDate, toDate)
+
+	if err != nil {
+		return nil, err
+	}
+
+	defer rows.Close()
+
+	var exitPages []Page
+
+	for rows.Next() {
+		var exitPage string
+		var exitPageCount int
+		if err := rows.Scan(&exitPage, &exitPageCount); err != nil {
+			return nil, err
+		}
+		exitPages = append(exitPages, Page{Pathname: exitPage, Count: exitPageCount})
+	}
+
+	sort.Slice(exitPages, func(i, j int) bool {
+		return exitPages[i].Count > exitPages[j].Count
+	})
+
+	return exitPages, nil
+}
+
+func getTopPages(fromDate, toDate time.Time, db *sql.DB) ([]Page, error) {
+	rows, err := db.Query(`
+		SELECT 
+			pathname,
+			COUNT(*)
+		FROM 
+			pageviews
+		WHERE 
+			timestamp >= $1 AND 
+			timestamp <= $2
+		GROUP BY
+			pathname
+	`, fromDate, toDate)
+
+	if err != nil {
+		return nil, err
+	}
+
+	defer rows.Close()
+
+	var topPages []Page
+
+	for rows.Next() {
+		var topPage string
+		var topPageCount int
+		if err := rows.Scan(&topPage, &topPageCount); err != nil {
+			return nil, err
+		}
+		topPages = append(topPages, Page{Pathname: topPage, Count: topPageCount})
+	}
+
+	sort.Slice(topPages, func(i, j int) bool {
+		return topPages[i].Count > topPages[j].Count
+	})
+
+	return topPages, nil
+}
+
+func getEntryPages(fromDate, toDate time.Time, db *sql.DB) ([]Page, error) {
+	rows, err := db.Query(`
+		SELECT 
+			entry_page,
+			COUNT(*)
+		FROM 
+			sessions
+		WHERE 
+			start >= $1 AND 
+			start <= $2
+		GROUP BY
+			entry_page
+	`, fromDate, toDate)
+
+	if err != nil {
+		return nil, err
+	}
+
+	defer rows.Close()
+
+	var entryPages []Page
+
+	for rows.Next() {
+		var entryPage string
+		var entryPageCount int
+		if err := rows.Scan(&entryPage, &entryPageCount); err != nil {
+			return nil, err
+		}
+		entryPages = append(entryPages, Page{Pathname: entryPage, Count: entryPageCount})
+	}
+
+	sort.Slice(entryPages, func(i, j int) bool {
+		return entryPages[i].Count > entryPages[j].Count
+	})
+
+	return entryPages, nil
 }
 
 func getBounceRate(fromDate, toDate time.Time, db *sql.DB) ([]float32, error) {
@@ -251,7 +372,10 @@ func main() {
 	}
 
 	// @TODO: continue there. fly fails to run the file
-	geoDB, err := geoip2.Open("/usr/local/share/dbip-city.mmdb")
+
+	pathToGeoDB := "/usr/local/share/dbip-city.mmdb"
+	// pathToGeoDB := "dbip-city.mmdb"
+	geoDB, err := geoip2.Open(pathToGeoDB)
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -411,6 +535,119 @@ func main() {
 
 		w.WriteHeader(http.StatusCreated)
 		w.Write([]byte("User created successfully"))
+	})
+
+	mux.HandleFunc("GET /api/pages", func(w http.ResponseWriter, r *http.Request) {
+		// @TODO: make better CORS later
+		w.Header().Set("Access-Control-Allow-Origin", "*")
+		w.Header().Set("Access-Control-Allow-Methods", "POST, GET, OPTIONS, PUT, DELETE")
+		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization")
+
+		from := r.URL.Query().Get("from")
+		to := r.URL.Query().Get("to")
+
+		if from == "" || to == "" {
+			http.Error(w, "Both 'from' and 'to' query parameters are required", http.StatusBadRequest)
+			return
+		}
+
+		// Parse the 'from' and 'to' query parameters as dates
+		fromDate, err := time.Parse("2006-01-02", from)
+		if err != nil {
+			http.Error(w, "Invalid 'from' date format. Use YYYY-MM-DD.", http.StatusBadRequest)
+			return
+		}
+		toDate, err := time.Parse("2006-01-02T15:04:05", to+"T23:59:59")
+		if err != nil {
+			http.Error(w, "Invalid 'to' date format. Use YYYY-MM-DD.", http.StatusBadRequest)
+			return
+		}
+
+		// Ensure 'from' date is before 'to' date
+		if fromDate.After(toDate) {
+			http.Error(w, "'from' date must be before 'to' date.", http.StatusBadRequest)
+			return
+		}
+
+		startAll := time.Now()
+
+		type pageData struct {
+			entryPages []Page
+			topPages   []Page
+			exitPages  []Page
+		}
+
+		results := make(chan pageData)
+		errors := make(chan error)
+
+		go func() {
+			start := time.Now()
+			pages, err := getEntryPages(fromDate, toDate, db)
+			if err != nil {
+				errors <- err
+				return
+			}
+			fmt.Println(time.Since(start), "entry pages query")
+			results <- pageData{entryPages: pages}
+		}()
+
+		go func() {
+			start := time.Now()
+			pages, err := getTopPages(fromDate, toDate, db)
+			fmt.Println(time.Since(start), "top pages query")
+			if err != nil {
+				errors <- err
+				return
+			}
+			results <- pageData{topPages: pages}
+		}()
+
+		go func() {
+			start := time.Now()
+			pages, err := getExitPages(fromDate, toDate, db)
+			fmt.Println(time.Since(start), "exit pages query")
+			if err != nil {
+				errors <- err
+				return
+			}
+			results <- pageData{exitPages: pages}
+		}()
+
+		var data pageData
+		for i := 0; i < 3; i++ {
+			select {
+			case err := <-errors:
+				http.Error(w, "Failed to fetch page data", http.StatusInternalServerError)
+				log.Fatal(err)
+				return
+			case result := <-results:
+				if result.entryPages != nil {
+					data.entryPages = result.entryPages
+				}
+				if result.topPages != nil {
+					data.topPages = result.topPages
+				}
+				if result.exitPages != nil {
+					data.exitPages = result.exitPages
+				}
+			}
+		}
+
+		fmt.Println(time.Since(startAll), "all pages")
+		printMemUsage()
+
+		resp := map[string][]Page{
+			"entry_pages": data.entryPages,
+			"top_pages":   data.topPages,
+			"exit_pages":  data.exitPages,
+		}
+
+		response, err := json.Marshal(resp)
+		if err != nil {
+			http.Error(w, "Error marshaling entry pages", http.StatusInternalServerError)
+			return
+		}
+		w.Write(response)
 	})
 
 	mux.HandleFunc("GET /api/top-stats", func(w http.ResponseWriter, r *http.Request) {

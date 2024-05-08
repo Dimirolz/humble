@@ -22,6 +22,8 @@ type Pageview struct {
 	SessionID uint32
 	Timestamp time.Time
 	// @NOTE: do we need duration for each Pageview, or session data is enough?
+	// @TODO: what is there reasoning behind Pathname and Hostname in Pageview?
+	// currenlty looks like data duplication with EntryPage in sessions
 	Pathname         string
 	Hostname         string
 	Country          string
