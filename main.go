@@ -70,6 +70,147 @@ type Page struct {
 	Count    int
 }
 
+type Browser struct {
+	Browser string
+	Count   int
+}
+
+type OperatingSystem struct {
+	OperatingSystem string
+	Count           int
+}
+
+type DeviceSize struct {
+	DeviceSize string
+	Count      int
+}
+
+func getDeviceSizes(fromDate, toDate time.Time, db *sql.DB) ([]DeviceSize, error) {
+	// @TODO: should we use sessions or pageviews for browsers?
+	// let's make sessions for now. should dig deeper later.
+	// seems like it should be unique visitors
+	// distinct? no?
+	rows, err := db.Query(`
+		SELECT 
+			screen_type,
+			COUNT(*)
+		FROM 
+			sessions
+		WHERE 
+			start >= $1 AND 
+			start <= $2
+		GROUP BY
+			screen_type
+	`, fromDate, toDate)
+
+	if err != nil {
+		return nil, err
+	}
+
+	defer rows.Close()
+
+	var deviceSizes []DeviceSize
+
+	for rows.Next() {
+		var deviceSize string
+		var deviceSizeCount int
+		if err := rows.Scan(&deviceSize, &deviceSizeCount); err != nil {
+			return nil, err
+		}
+		deviceSizes = append(deviceSizes, DeviceSize{DeviceSize: deviceSize, Count: deviceSizeCount})
+	}
+
+	sort.Slice(deviceSizes, func(i, j int) bool {
+		return deviceSizes[i].Count > deviceSizes[j].Count
+	})
+
+	return deviceSizes, nil
+}
+
+func getOperatingSystems(fromDate, toDate time.Time, db *sql.DB) ([]OperatingSystem, error) {
+	// @TODO: should we use sessions or pageviews for browsers?
+	// let's make sessions for now. should dig deeper later.
+	// seems like it should be unique visitors
+	// distinct? no?
+	rows, err := db.Query(`
+		SELECT 
+			OS,
+			COUNT(*)
+		FROM 
+			sessions
+		WHERE 
+			start >= $1 AND 
+			start <= $2
+		GROUP BY
+			OS
+	`, fromDate, toDate)
+
+	if err != nil {
+		return nil, err
+	}
+
+	defer rows.Close()
+
+	var operatingSystems []OperatingSystem
+
+	for rows.Next() {
+		var operatingSystem string
+		var operatingSystemCount int
+		if err := rows.Scan(&operatingSystem, &operatingSystemCount); err != nil {
+			return nil, err
+		}
+		operatingSystems = append(operatingSystems, OperatingSystem{OperatingSystem: operatingSystem, Count: operatingSystemCount})
+	}
+
+	sort.Slice(operatingSystems, func(i, j int) bool {
+		return operatingSystems[i].Count > operatingSystems[j].Count
+	})
+
+	return operatingSystems, nil
+}
+
+func getBrowsers(fromDate, toDate time.Time, db *sql.DB) ([]Browser, error) {
+	// @TODO: should we use sessions or pageviews for browsers?
+	// let's make sessions for now. should dig deeper later.
+	// seems like it should be unique visitors
+	// distinct? no?
+	rows, err := db.Query(`
+		SELECT 
+			browser,
+			COUNT(*)
+		FROM 
+			sessions
+		WHERE 
+			start >= $1 AND 
+			start <= $2
+		GROUP BY
+			browser
+	`, fromDate, toDate)
+
+	if err != nil {
+		return nil, err
+	}
+
+	defer rows.Close()
+
+	var browsers []Browser
+
+	for rows.Next() {
+		var browser string
+		var browserCount int
+		if err := rows.Scan(&browser, &browserCount); err != nil {
+			return nil, err
+		}
+		browsers = append(browsers, Browser{Browser: browser, Count: browserCount})
+	}
+
+	sort.Slice(browsers, func(i, j int) bool {
+		return browsers[i].Count > browsers[j].Count
+	})
+
+	return browsers, nil
+}
+
 // @TODO: refactor duplication
 func getExitPages(fromDate, toDate time.Time, db *sql.DB) ([]Page, error) {
 	rows, err := db.Query(`
@@ -373,8 +514,8 @@ func main() {
 
 	// @TODO: continue there. fly fails to run the file
 
-	pathToGeoDB := "/usr/local/share/dbip-city.mmdb"
-	// pathToGeoDB := "dbip-city.mmdb"
+	// pathToGeoDB := "/usr/local/share/dbip-city.mmdb"
+	pathToGeoDB := "dbip-city.mmdb"
 	geoDB, err := geoip2.Open(pathToGeoDB)
 	if err != nil {
 		log.Fatal(err)
@@ -640,6 +781,120 @@ func main() {
 			"entry_pages": data.entryPages,
 			"top_pages":   data.topPages,
 			"exit_pages":  data.exitPages,
+		}
+
+		response, err := json.Marshal(resp)
+		if err != nil {
+			http.Error(w, "Error marshaling entry pages", http.StatusInternalServerError)
+			return
+		}
+		w.Write(response)
+	})
+
+	mux.HandleFunc("GET /api/devices", func(w http.ResponseWriter, r *http.Request) {
+		// @TODO: make better CORS later
+		w.Header().Set("Access-Control-Allow-Origin", "*")
+		w.Header().Set("Access-Control-Allow-Methods", "POST, GET, OPTIONS, PUT, DELETE")
+		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization")
+
+		from := r.URL.Query().Get("from")
+		to := r.URL.Query().Get("to")
+
+		if from == "" || to == "" {
+			http.Error(w, "Both 'from' and 'to' query parameters are required", http.StatusBadRequest)
+			return
+		}
+
+		// Parse the 'from' and 'to' query parameters as dates
+		fromDate, err := time.Parse("2006-01-02", from)
+		if err != nil {
+			http.Error(w, "Invalid 'from' date format. Use YYYY-MM-DD.", http.StatusBadRequest)
+			return
+		}
+		toDate, err := time.Parse("2006-01-02T15:04:05", to+"T23:59:59")
+		if err != nil {
+			http.Error(w, "Invalid 'to' date format. Use YYYY-MM-DD.", http.StatusBadRequest)
+			return
+		}
+
+		// Ensure 'from' date is before 'to' date
+		if fromDate.After(toDate) {
+			http.Error(w, "'from' date must be before 'to' date.", http.StatusBadRequest)
+			return
+		}
+
+		startAll := time.Now()
+
+		type deviceData struct {
+			browsers         []Browser
+			operatingSystems []OperatingSystem
+			deviceSizes      []DeviceSize
+		}
+
+		results := make(chan deviceData)
+		errors := make(chan error)
+
+		go func() {
+			start := time.Now()
+			pages, err := getBrowsers(fromDate, toDate, db)
+			if err != nil {
+				errors <- err
+				return
+			}
+			fmt.Println(time.Since(start), "browsers query")
+			results <- deviceData{browsers: pages}
+		}()
+
+		go func() {
+			start := time.Now()
+			pages, err := getOperatingSystems(fromDate, toDate, db)
+			fmt.Println(time.Since(start), "operating systems query")
+			if err != nil {
+				errors <- err
+				return
+			}
+			results <- deviceData{operatingSystems: pages}
+		}()
+
+		go func() {
+			start := time.Now()
+			pages, err := getDeviceSizes(fromDate, toDate, db)
+			fmt.Println(time.Since(start), "device sizes query")
+			if err != nil {
+				errors <- err
+				return
+			}
+			results <- deviceData{deviceSizes: pages}
+		}()
+
+		var data deviceData
+		for i := 0; i < 3; i++ {
+			select {
+			case err := <-errors:
+				http.Error(w, "Failed to fetch page data", http.StatusInternalServerError)
+				log.Fatal(err)
+				return
+			case result := <-results:
+				if result.browsers != nil {
+					data.browsers = result.browsers
+				}
+				if result.operatingSystems != nil {
+					data.operatingSystems = result.operatingSystems
+				}
+				if result.deviceSizes != nil {
+					data.deviceSizes = result.deviceSizes
+				}
+			}
+		}
+
+		fmt.Println(time.Since(startAll), "all pages")
+		printMemUsage()
+
+		// @TODO: better type for response
+		resp := map[string]any{
+			"browsers":         data.browsers,
+			"operating_system": data.operatingSystems,
+			"device_sizes":     data.deviceSizes,
 		}
 
 		response, err := json.Marshal(resp)

@@ -29,12 +29,12 @@ type Session struct {
 	UserID         int64
 	Country        string
 	City           string
-	ScreenType     string
 	UTMMedium      string
 	UTMSource      string
 	UTMCampaign    string
 	UTMContent     string
 	UTMTerm        string
+	ScreenType     string
 	OS             string
 	OSVersion      string
 	Browser        string
