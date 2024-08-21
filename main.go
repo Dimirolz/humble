@@ -85,6 +85,94 @@ type DeviceSize struct {
 	Count      int
 }
 
+type Country struct {
+	Country string
+	Count   int
+}
+
+type City struct {
+	City  string
+	Count int
+}
+
+func getCities(fromDate, toDate time.Time, db *sql.DB) ([]City, error) {
+	// @TODO: write tests for checking correctness of this
+	rows, err := db.Query(`
+		SELECT 
+			city,
+			COUNT(*)
+		FROM 
+			sessions
+		WHERE 
+			start >= $1 AND 
+			start <= $2
+		GROUP BY
+			city
+	`, fromDate, toDate)
+
+	if err != nil {
+		return nil, err
+	}
+
+	defer rows.Close()
+
+	var cities []City
+
+	for rows.Next() {
+		var city string
+		var cityCount int
+		if err := rows.Scan(&city, &cityCount); err != nil {
+			return nil, err
+		}
+		cities = append(cities, City{City: city, Count: cityCount})
+	}
+
+	sort.Slice(cities, func(i, j int) bool {
+		return cities[i].Count > cities[j].Count
+	})
+
+	return cities, nil
+}
+
+func getCountries(fromDate, toDate time.Time, db *sql.DB) ([]Country, error) {
+	// @TODO: write tests for checking correctness of this
+	rows, err := db.Query(`
+		SELECT 
+			country,
+			COUNT(*)
+		FROM 
+			sessions
+		WHERE 
+			start >= $1 AND 
+			start <= $2
+		GROUP BY
+			country
+	`, fromDate, toDate)
+
+	if err != nil {
+		return nil, err
+	}
+
+	defer rows.Close()
+
+	var countries []Country
+
+	for rows.Next() {
+		var country string
+		var countryCount int
+		if err := rows.Scan(&country, &countryCount); err != nil {
+			return nil, err
+		}
+		countries = append(countries, Country{Country: country, Count: countryCount})
+	}
+
+	sort.Slice(countries, func(i, j int) bool {
+		return countries[i].Count > countries[j].Count
+	})
+
+	return countries, nil
+}
+
 func getDeviceSizes(fromDate, toDate time.Time, db *sql.DB) ([]DeviceSize, error) {
 	// @TODO: should we use sessions or pageviews for browsers?
 	// let's make sessions for now. should dig deeper later.
@@ -781,6 +869,104 @@ func main() {
 			"entry_pages": data.entryPages,
 			"top_pages":   data.topPages,
 			"exit_pages":  data.exitPages,
+		}
+
+		response, err := json.Marshal(resp)
+		if err != nil {
+			http.Error(w, "Error marshaling entry pages", http.StatusInternalServerError)
+			return
+		}
+		w.Write(response)
+	})
+
+	mux.HandleFunc("GET /api/locations", func(w http.ResponseWriter, r *http.Request) {
+		// @TODO: make better CORS later
+		w.Header().Set("Access-Control-Allow-Origin", "*")
+		w.Header().Set("Access-Control-Allow-Methods", "POST, GET, OPTIONS, PUT, DELETE")
+		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization")
+
+		from := r.URL.Query().Get("from")
+		to := r.URL.Query().Get("to")
+
+		if from == "" || to == "" {
+			http.Error(w, "Both 'from' and 'to' query parameters are required", http.StatusBadRequest)
+			return
+		}
+
+		// Parse the 'from' and 'to' query parameters as dates
+		fromDate, err := time.Parse("2006-01-02", from)
+		if err != nil {
+			http.Error(w, "Invalid 'from' date format. Use YYYY-MM-DD.", http.StatusBadRequest)
+			return
+		}
+		toDate, err := time.Parse("2006-01-02T15:04:05", to+"T23:59:59")
+		if err != nil {
+			http.Error(w, "Invalid 'to' date format. Use YYYY-MM-DD.", http.StatusBadRequest)
+			return
+		}
+
+		// Ensure 'from' date is before 'to' date
+		if fromDate.After(toDate) {
+			http.Error(w, "'from' date must be before 'to' date.", http.StatusBadRequest)
+			return
+		}
+
+		startAll := time.Now()
+
+		type locationData struct {
+			cities    []City
+			countries []Country
+		}
+
+		results := make(chan locationData)
+		errors := make(chan error)
+
+		go func() {
+			start := time.Now()
+			cities, err := getCities(fromDate, toDate, db)
+			if err != nil {
+				errors <- err
+				return
+			}
+			fmt.Println(time.Since(start), "browsers query")
+			results <- locationData{cities: cities}
+		}()
+
+		go func() {
+			start := time.Now()
+			countries, err := getCountries(fromDate, toDate, db)
+			fmt.Println(time.Since(start), "operating systems query")
+			if err != nil {
+				errors <- err
+				return
+			}
+			results <- locationData{countries: countries}
+		}()
+
+		var data locationData
+		for i := 0; i < 2; i++ {
+			select {
+			case err := <-errors:
+				http.Error(w, "Failed to fetch page data", http.StatusInternalServerError)
+				log.Fatal(err)
+				return
+			case result := <-results:
+				if result.cities != nil {
+					data.cities = result.cities
+				}
+				if result.countries != nil {
+					data.countries = result.countries
+				}
+			}
+		}
+
+		fmt.Println(time.Since(startAll), "all pages")
+		printMemUsage()
+
+		// @TODO: better type for response
+		resp := map[string]any{
+			"cities":    data.cities,
+			"countries": data.countries,
 		}
 
 		response, err := json.Marshal(resp)
