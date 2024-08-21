@@ -15,6 +15,7 @@ import (
 
 	"github.com/Dimirolz/humble/buffer"
 	"github.com/Dimirolz/humble/models"
+	"github.com/a-h/templ"
 	badger "github.com/dgraph-io/badger/v4"
 	"github.com/marcboeker/go-duckdb"
 	_ "github.com/mattn/go-sqlite3"
@@ -636,10 +637,10 @@ func main() {
 	}
 
 	// @NOTE: for dev
-	err = seedDuckDB(conn)
-	if err != nil {
-		panic(err)
-	}
+	// err = seedDuckDB(conn)
+	// if err != nil {
+	// 	panic(err)
+	// }
 
 	buffer := buffer.NewBuffer(conn, db)
 	mux := http.NewServeMux()
@@ -1312,6 +1313,9 @@ func main() {
 		}
 		w.Write(data)
 	})
+
+	component := hello("John")
+	mux.Handle("GET /", templ.Handler(component))
 
 	fmt.Println("Server is running on port 8080")
 	http.ListenAndServe(":8080", mux)
