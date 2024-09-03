@@ -1314,7 +1314,11 @@ func main() {
 		w.Write(data)
 	})
 
-	component := hello("John")
+	mux.HandleFunc("GET /public/styles.css", func(w http.ResponseWriter, r *http.Request) {
+		http.ServeFile(w, r, "public/styles.css")
+	})
+
+	component := hello("Dima")
 	mux.Handle("GET /", templ.Handler(component))
 
 	fmt.Println("Server is running on port 8080")

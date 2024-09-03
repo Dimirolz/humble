@@ -1,5 +1,9 @@
 package main
 
 templ hello(name string) {
-	<div>Hello my old friend, { name }</div>
+	<head>
+		<link href="/public/styles.css" rel="stylesheet" />
+	</head>
+	<div class="text-red-800">Should be fast and fast</div>
+	<div class="text-3xl">{name}</div>
 }

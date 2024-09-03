@@ -3,3 +3,5 @@ fly.toml
 .dockerignore
 *.mmdb
 *.db*
+
+tailwind
