@@ -26,18 +26,7 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
 function RootComponent() {
   return (
     <>
-      <div className="p-2 flex gap-2">
-        <Link to="/" className="[&.active]:font-bold">
-          Home
-        </Link>{' '}
-        <Link to="/about" className="[&.active]:font-bold">
-          About
-        </Link>
-      </div>
-      <hr />
-      <main className="w-full mx-auto">
-        <Outlet />
-      </main>
+      <Outlet />
       <Suspense>
         <TanStackRouterDevtools />
       </Suspense>

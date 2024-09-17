@@ -2,11 +2,10 @@ package models
 
 import (
 	"bytes"
+	"database/sql"
 	"encoding/binary"
 	"math/rand"
 	"time"
-
-	badger "github.com/dgraph-io/badger/v4"
 )
 
 // @TODO: should we move shared fields (between pageview/sessions/events) to another struct?
@@ -105,61 +104,61 @@ func uint32ToBytes(num uint32) []byte {
 	return buf.Bytes()
 }
 
-func searchSessionInCache(userID int64, cache *badger.DB) (uint32, error) {
+func searchSessionInCache(userID int64, cache *sql.DB) (uint32, error) {
 	var sessionID uint32
-	err := cache.View(func(txn *badger.Txn) error {
-		item, err := txn.Get(int64ToBytes(userID))
-		if err != nil {
-			return err
-		}
-		buffer, err := item.ValueCopy(nil)
-		if err != nil {
-			return err
-		}
-		sessionID = binary.LittleEndian.Uint32(buffer)
-		return nil
-	})
+	// err := cache.View(func(txn *badger.Txn) error {
+	// 	item, err := txn.Get(int64ToBytes(userID))
+	// 	if err != nil {
+	// 		return err
+	// 	}
+	// 	buffer, err := item.ValueCopy(nil)
+	// 	if err != nil {
+	// 		return err
+	// 	}
+	// 	sessionID = binary.LittleEndian.Uint32(buffer)
+	// 	return nil
+	// })
 
-	if err != nil {
-		return 0, err
-	}
+	// if err != nil {
+	// 	return 0, err
+	// }
 
 	return sessionID, nil
 }
 
-func updateOrCreateSession(pageview *Pageview, cache *badger.DB) (*Session, error) {
-	sessionID, err := searchSessionInCache(pageview.UserID, cache)
+func updateOrCreateSession(pageview *Pageview, cache *sql.DB) (*Session, error) {
+	// sessionID, err := searchSessionInCache(pageview.UserID, cache)
 	var session *Session
-	if err != nil {
-		session, err = createSessionFromPageview(pageview)
-		if err != nil {
-			return nil, err
-		}
-		err := cache.Update(func(txn *badger.Txn) error {
-			e := badger.NewEntry(int64ToBytes(pageview.UserID), uint32ToBytes(session.SessionID)).WithTTL(time.Minute * 30)
-			err := txn.SetEntry(e)
-			return err
-		})
+	// if err != nil {
+	// 	session, err = createSessionFromPageview(pageview)
+	// 	if err != nil {
+	// 		return nil, err
+	// 	}
+	// 	err := cache.Update(func(txn *badger.Txn) error {
+	// 		e := badger.NewEntry(int64ToBytes(pageview.UserID), uint32ToBytes(session.SessionID)).WithTTL(time.Minute * 30)
+	// 		err := txn.SetEntry(e)
+	// 		return err
+	// 	})
 
-		if err != nil {
-			panic(err)
-		}
-	} else {
-		session, err = createUpdatedSession(sessionID, pageview)
-		if err != nil {
-			return nil, err
-		}
+	// 	if err != nil {
+	// 		panic(err)
+	// 	}
+	// } else {
+	// 	session, err = createUpdatedSession(sessionID, pageview)
+	// 	if err != nil {
+	// 		return nil, err
+	// 	}
 
-		err := cache.Update(func(txn *badger.Txn) error {
-			e := badger.NewEntry(int64ToBytes(pageview.UserID), uint32ToBytes(sessionID)).WithTTL(time.Minute * 30)
-			err := txn.SetEntry(e)
-			return err
-		})
+	// 	err := cache.Update(func(txn *badger.Txn) error {
+	// 		e := badger.NewEntry(int64ToBytes(pageview.UserID), uint32ToBytes(sessionID)).WithTTL(time.Minute * 30)
+	// 		err := txn.SetEntry(e)
+	// 		return err
+	// 	})
 
-		if err != nil {
-			panic(err)
-		}
-	}
+	// 	if err != nil {
+	// 		panic(err)
+	// 	}
+	// }
 
 	return session, nil
 }

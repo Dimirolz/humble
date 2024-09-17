@@ -15,8 +15,6 @@ import (
 
 	"github.com/Dimirolz/humble/buffer"
 	"github.com/Dimirolz/humble/models"
-	"github.com/a-h/templ"
-	badger "github.com/dgraph-io/badger/v4"
 	"github.com/marcboeker/go-duckdb"
 	_ "github.com/mattn/go-sqlite3"
 	"github.com/oschwald/geoip2-golang"
@@ -611,12 +609,6 @@ func main() {
 	}
 	defer geoDB.Close()
 
-	cacheDB, err := badger.Open(badger.DefaultOptions("cache"))
-	if err != nil {
-		log.Fatal(err)
-	}
-	defer cacheDB.Close()
-
 	connector, err := duckdb.NewConnector("duckdb.db", nil)
 	if err != nil {
 		panic(err)
@@ -662,7 +654,8 @@ func main() {
 			return
 		}
 
-		session, pageview, err := models.NewPageview(request, cacheDB, geoDB)
+		// TODO: add cacheDB = sqlite with indexes and WAL
+		session, pageview, err := models.NewPageview(request, nil, geoDB)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
@@ -1250,7 +1243,7 @@ func main() {
 			"from":   from,
 			"to":     to,
 			"labels": dateLabels,
-			"top_stats": []map[string]any{
+			"metrics": []map[string]any{
 				{
 					"change":       0,
 					"name":         "Unique visitors",
@@ -1318,11 +1311,11 @@ func main() {
 		http.ServeFile(w, r, "public/styles.css")
 	})
 
-	component := hello("Dima")
-	mux.Handle("GET /", templ.Handler(component))
-
 	fmt.Println("Server is running on port 8080")
-	http.ListenAndServe(":8080", mux)
+	err = http.ListenAndServe(":8080", mux)
+	if err != nil {
+		log.Fatal(err)
+	}
 }
 
 func migrateSQLiteDB(db *sql.DB) error {

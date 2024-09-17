@@ -3,9 +3,7 @@ module github.com/Dimirolz/humble
 go 1.22.0
 
 require (
-	github.com/a-h/templ v0.2.747
 	github.com/dchest/siphash v1.2.3
-	github.com/dgraph-io/badger/v4 v4.2.0
 	github.com/marcboeker/go-duckdb v1.6.1
 	github.com/mattn/go-sqlite3 v1.14.22
 	github.com/mileusna/useragent v1.3.4
