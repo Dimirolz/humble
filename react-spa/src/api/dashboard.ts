@@ -17,13 +17,13 @@ type DashboardData = {
 };
 
 // TODO: handle error
-export const fetchDashboardData = async () => {
+export const fetchDashboardData = async (from: string, to: string) => {
   return ky
-    .get<DashboardData>('/api/top-stats?from=2024-01-01&to=2024-10-30')
+    .get<DashboardData>(`/api/top-stats?from=${from}&to=${to}`)
     .json();
 };
 
-export const dashboardQueryOptions = queryOptions({
-  queryKey: ['dashboard'],
-  queryFn: () => fetchDashboardData(),
+export const dashboardQueryOptions = (from: string, to: string) => queryOptions({
+  queryKey: ['dashboard', from, to],
+  queryFn: () => fetchDashboardData(from, to),
 })

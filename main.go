@@ -504,10 +504,11 @@ func getViewsPerVisit(fromDate, toDate time.Time, db *sql.DB) ([]float32, error)
 	return viewsPerVisit, nil
 }
 
-func getTotalPageviews(fromDate, toDate time.Time, db *sql.DB) ([]int, error) {
+func getTotalPageviews(fromDate, toDate time.Time, db *sql.DB) (map[time.Time]int, error) {
 	rows, err := db.Query(`
 		SELECT 
-			COUNT(*) 
+			COUNT(*),
+			date_trunc('day', timestamp) AS date
 		FROM 
 			pageviews 
 		WHERE 
@@ -524,9 +525,14 @@ func getTotalPageviews(fromDate, toDate time.Time, db *sql.DB) ([]int, error) {
 	}
 	defer rows.Close()
 
-	totalPageviews, err := scanRows[int](rows)
-	if err != nil {
-		return nil, err
+	totalPageviews := make(map[time.Time]int)
+	for rows.Next() {
+		var count int
+		var date time.Time
+		if err := rows.Scan(&count, &date); err != nil {
+			return nil, err
+		}
+		totalPageviews[date] = count
 	}
 
 	return totalPageviews, nil
@@ -1127,7 +1133,7 @@ func main() {
 		type result struct {
 			uniqueVisitors       []int
 			totalVisits          []int
-			totalPageviews       []int
+			totalPageviews       map[time.Time]int
 			viewsPerVisit        []float32
 			averageVisitDuration []int
 			bounceRate           []float32
@@ -1136,7 +1142,7 @@ func main() {
 		// Create channels to receive the results from goroutines
 		uniqueVisitorsChan := make(chan []int)
 		totalVisitsChan := make(chan []int)
-		totalPageviewsChan := make(chan []int)
+		totalPageviewsChan := make(chan map[time.Time]int)
 		viewsPerVisitChan := make(chan []float32)
 		averageVisitDurationChan := make(chan []int)
 		bounceRateChan := make(chan []float32)
@@ -1239,6 +1245,32 @@ func main() {
 
 		// @TODO: make better value preparation
 		// @TODO: move top_stats to array. for determenistic order
+		totalPageviewsSum := 0
+		for _, count := range res.totalPageviews {
+			totalPageviewsSum += count
+		}
+
+		// totalPageviewsPlot := []int{}
+		// for _, pageview := range res.totalPageviews {
+		// 	totalPageviewsPlot = append(totalPageviewsPlot, pageview.Count)
+		// }
+
+		totalPageviewsPlot := []int{}
+
+		for i := 0; i < len(dateLabels); i++ {
+			date, err := time.Parse("2006-01-02", dateLabels[i])
+			if err != nil {
+				log.Printf("Error parsing date: %v", err)
+				continue
+			}
+			count, exist := res.totalPageviews[date]
+			if !exist {
+				totalPageviewsPlot = append(totalPageviewsPlot, 0)
+			} else {
+				totalPageviewsPlot = append(totalPageviewsPlot, count)
+			}
+		}
+
 		data, err := json.Marshal(map[string]any{
 			"from":   from,
 			"to":     to,
@@ -1259,11 +1291,11 @@ func main() {
 					"plot":         res.totalVisits,
 				},
 				{
-					"value":        sum(res.totalPageviews),
+					"value":        totalPageviewsSum,
 					"name":         "Total pageviews",
 					"change":       0,
 					"graph_metric": "pageviews",
-					"plot":         res.totalPageviews,
+					"plot":         totalPageviewsPlot,
 				},
 				{
 					"value":        float32(int(avg(res.viewsPerVisit)*100)) / float32(100),
