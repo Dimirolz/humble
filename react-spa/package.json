@@ -13,6 +13,8 @@
     "@tanstack/react-query": "^5.56.2",
     "@tanstack/react-query-devtools": "^5.56.2",
     "@tanstack/react-router": "^1.57.17",
+    "@unovis/react": "^1.4.3-beta.0",
+    "@unovis/ts": "^1.4.3-beta.0",
     "chart.js": "^4.4.4",
     "ky": "^1.7.2",
     "react": "^18.3.1",
