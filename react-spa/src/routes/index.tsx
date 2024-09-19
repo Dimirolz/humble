@@ -1,10 +1,10 @@
 import { useQuery, useSuspenseQuery } from '@tanstack/react-query';
-import { z } from 'zod';
 import {
   createFileRoute,
   useNavigate,
   useSearch,
 } from '@tanstack/react-router';
+import { z } from 'zod';
 import {
   dashboardQueryOptions,
   devicesQueryOptions,
@@ -13,17 +13,18 @@ import {
   TopStat,
 } from '../api/dashboard';
 
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Line } from 'react-chartjs-2';
+
 import {
-  Chart as ChartJS,
   CategoryScale,
+  Chart as ChartJS,
   LinearScale,
-  PointElement,
   LineElement,
+  PointElement,
   Title,
   Tooltip,
-  Legend,
 } from 'chart.js';
-import { Line } from 'react-chartjs-2';
 
 ChartJS.register(
   CategoryScale,
@@ -32,7 +33,6 @@ ChartJS.register(
   LineElement,
   Title,
   Tooltip,
-  Legend,
 );
 
 export const Route = createFileRoute('/')({
@@ -71,19 +71,36 @@ function Index() {
   const dashboardQuery = useSuspenseQuery(dashboardQueryOptions(from, to));
   const dashboard = dashboardQuery.data;
 
-  const data = {
-    labels: dashboard?.labels,
-    datasets: [
-      {
-        data: dashboard?.metrics.find(
-          (metric) => metric.graph_metric === 'pageviews',
-        )?.plot,
-        label: 'Pageviews',
-        borderColor: 'rgb(255, 99, 132)',
-        backgroundColor: 'rgba(255, 99, 132, 0.5)',
-      },
-    ],
-  };
+  const [selectedMetrics, setSelectedMetrics] = useState(['pageviews']);
+
+  const data = useMemo(
+    () => ({
+      labels: dashboard?.labels,
+      datasets: selectedMetrics.map((metricName, index) => {
+        const metric = dashboard?.metrics.find(
+          (m) => m.graph_metric === metricName,
+        );
+        return {
+          data: metric?.plot,
+          label: metric?.name,
+          borderColor: `hsl(${index * 60}, 70%, 50%)`,
+          backgroundColor: `hsla(${index * 60}, 70%, 50%, 0.5)`,
+          yAxisID: 'y_' + metricName,
+        };
+      }),
+    }),
+    [dashboard, selectedMetrics],
+  );
+
+  const toggleMetric = useCallback((metricName: string) => {
+    setSelectedMetrics((prev) =>
+      prev.includes(metricName)
+        ? prev.filter((m) => m !== metricName)
+        : [...prev, metricName],
+    );
+  }, []);
+
+  useEffect(() => {}, [data]);
 
   return (
     <div className="p-2 h-full">
@@ -110,12 +127,62 @@ function Index() {
       <ul className="flex gap-2 pt-4">
         {dashboard?.metrics?.map((metric) => (
           <li key={metric.name}>
-            <Metric metric={metric} />
+            <Metric
+              metric={metric}
+              isSelected={selectedMetrics.includes(metric.graph_metric)}
+              onClick={() => toggleMetric(metric.graph_metric)}
+            />
           </li>
         ))}
       </ul>
       <div className="w-[600px]">
-        <Line data={data} />
+        <Line
+          data={data}
+          id="chart"
+          options={{
+            // @TODO: refactor this
+            scales: {
+              y_pageviews: {
+                type: 'linear',
+                display: true,
+              },
+              y_visits: {
+                type: 'linear',
+                display: false,
+              },
+              y_visitors: {
+                type: 'linear',
+                display: false,
+              },
+              y_bounce_rate: {
+                type: 'linear',
+                display: false,
+              },
+              y_sessions: {
+                type: 'linear',
+                display: false,
+              },
+              y_views_per_visit: {
+                type: 'linear',
+                display: false,
+              },
+              y_visit_duration: {
+                type: 'linear',
+                display: false,
+              },
+            },
+            interaction: {
+              mode: 'index',
+              intersect: false,
+            },
+            plugins: {
+              tooltip: {
+                mode: 'index',
+                intersect: false,
+              },
+            },
+          }}
+        />
       </div>
 
       <div className="flex gap-4">
@@ -143,7 +210,10 @@ function Devices() {
           navigate({
             search: (search) => ({
               ...search,
-              device: e.target.value as 'browsers' | 'operating_system' | 'device_sizes',
+              device: e.target.value as
+                | 'browsers'
+                | 'operating_system'
+                | 'device_sizes',
             }),
           })
         }
@@ -233,17 +303,30 @@ function Pages() {
       {pagesQuery.isLoading ? (
         <p>Loading...</p>
       ) : (
-        currentPages?.map((page) => <p key={page.Pathname}>{page.Pathname} : {page.Count}</p>)
+        currentPages?.map((page) => (
+          <p key={page.Pathname}>
+            {page.Pathname} : {page.Count}
+          </p>
+        ))
       )}
     </div>
   );
 }
 
-function Metric({ metric }: { metric: TopStat }) {
+function Metric({
+  metric,
+  onClick,
+  isSelected,
+}: {
+  metric: TopStat;
+  onClick: () => void;
+  isSelected: boolean;
+}) {
   return (
-    <div>
+    <button className="flex flex-col items-start gap" onClick={onClick}>
       <p>{metric.name}</p>
       <p className="text-md font-bold">{metric.value}</p>
-    </div>
+      {isSelected && <p>Selected</p>}
+    </button>
   );
 }
