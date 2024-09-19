@@ -1,19 +1,17 @@
-import { useSuspenseQuery } from '@tanstack/react-query';
+import { useQuery, useSuspenseQuery } from '@tanstack/react-query';
 import { z } from 'zod';
 import {
   createFileRoute,
   useNavigate,
   useSearch,
 } from '@tanstack/react-router';
-import { dashboardQueryOptions, TopStat } from '../api/dashboard';
 import {
-  VisXYContainer,
-  VisLine,
-  VisAxis,
-  VisArea,
-  VisCrosshair,
-  VisTooltip,
-} from '@unovis/react';
+  dashboardQueryOptions,
+  devicesQueryOptions,
+  locationsQueryOptions,
+  pagesQueryOptions,
+  TopStat,
+} from '../api/dashboard';
 
 import {
   Chart as ChartJS,
@@ -42,20 +40,29 @@ export const Route = createFileRoute('/')({
   validateSearch: (search) => ({
     from: z.string().default('2024-01-01').parse(search.from),
     to: z.string().default('2024-10-06').parse(search.to),
+    device: z
+      .enum(['browsers', 'operating_system', 'device_sizes'])
+      .default('browsers')
+      .parse(search.device),
+    page: z
+      .enum(['entry_pages', 'top_pages', 'exit_pages'])
+      .default('entry_pages')
+      .parse(search.page),
+    location: z
+      .enum(['cities', 'countries'])
+      .default('cities')
+      .parse(search.location),
   }),
   loaderDeps: ({ search: { from, to } }) => ({ from, to }),
-  loader: ({ context: { queryClient }, deps }) => {
-    console.log(deps);
+  loader: async ({ context: { queryClient }, deps }) => {
+    queryClient.prefetchQuery(pagesQueryOptions(deps.from, deps.to));
+    queryClient.prefetchQuery(locationsQueryOptions(deps.from, deps.to));
+    queryClient.prefetchQuery(devicesQueryOptions(deps.from, deps.to));
     return queryClient.ensureQueryData(
       dashboardQueryOptions(deps.from, deps.to),
     );
   },
 });
-
-interface DataRecord {
-  date: Date;
-  count: number;
-}
 
 function Index() {
   const { from, to } = useSearch({ from: '/' });
@@ -78,40 +85,9 @@ function Index() {
     ],
   };
 
-  const visData = dashboard?.labels.map((label, i) => ({
-    date: new Date(label),
-    count: dashboard?.metrics.find(
-      (metric) => metric.graph_metric === 'pageviews',
-    )?.plot[i],
-  }));
-
-  const formatDate = (date: Date): string => {
-    return new Intl.DateTimeFormat('en-US', {
-      day: 'numeric',
-      month: 'short',
-      year: 'numeric',
-    }).format(date);
-  };
-
-  const x = (_: DataRecord, i: number) => i;
-  const y = (d: DataRecord) => d.count;
-
-  const formatNumber = new Intl.NumberFormat('en', { maximumFractionDigits: 0 })
-    .format;
-  const formatNumberCompact = (value: number) => value.toString();
-
-  const xTicks = (i: number) => {
-    if (i === 0 || i === visData.length - 1 || !visData[i]) {
-      return '';
-    }
-
-    return formatDate(new Date(visData[i].date));
-  };
-
   return (
     <div className="p-2 h-full">
       <h3 className="text-2xl font-bold">Welcome in Humble world!</h3>
-
       <input
         type="date"
         name="from"
@@ -142,44 +118,123 @@ function Index() {
         <Line data={data} />
       </div>
 
-      <h2>Unovis Chart</h2>
-      <div
-        id="npm-chart"
-        className="bg-gradient-to-b dark:from-primary-400 dark:to-primary-500 from-primary-300 to-primary-400 p-4 -mx-4 sm:p-6 sm:-mx-6 sm:rounded-lg"
-      >
-        <VisXYContainer
-          data={visData}
-          className="h-96 bg-gray-100 rounded"
-          width={600}
-          padding={{ top: 15 }}
-          margin={{ bottom: 15, left: 10 }}
-        >
-          <VisLine x={x} y={y} color="blue" />
-          <VisArea x={x} y={y} color="blue" opacity={0.1} />
-
-          <VisAxis
-            type="x"
-            x={x}
-            tickFormat={(tick: number | Date, i: number, ticks: (number | Date)[]) =>
-              xTicks(tick as number)
-            }
-          />
-          <VisAxis
-            type="y"
-            tickFormat={(
-              tick: number | Date,
-            ) => (typeof tick === 'number' ? formatNumberCompact(tick) : '')}
-          />
-
-          <VisCrosshair
-            color="green"
-            template={(d: { date: Date; count: number }) =>
-              `${formatDate(d.date)}: ${formatNumber(d.count)}`
-            }
-          />
-          <VisTooltip />
-        </VisXYContainer>
+      <div className="flex gap-4">
+        <Pages />
+        <Locations />
+        <Devices />
       </div>
+    </div>
+  );
+}
+
+function Devices() {
+  const { from, to, device } = useSearch({ from: '/' });
+  const navigate = useNavigate({ from: '/' });
+
+  const devicesQuery = useQuery(devicesQueryOptions(from, to));
+  const devices = devicesQuery.data;
+
+  const currentDevices = devices?.[device];
+  return (
+    <div>
+      <select
+        value={device}
+        onChange={(e) =>
+          navigate({
+            search: (search) => ({
+              ...search,
+              device: e.target.value as 'browsers' | 'operating_system' | 'device_sizes',
+            }),
+          })
+        }
+      >
+        <option value="browsers">Browsers</option>
+        <option value="operating_system">Operating Systems</option>
+        <option value="device_sizes">Device Sizes</option>
+      </select>
+      {devicesQuery.isLoading ? (
+        <p>Loading...</p>
+      ) : (
+        currentDevices?.map((device) => (
+          <p key={device.Title}>
+            {device.Title} - {device.Count}
+          </p>
+        ))
+      )}
+    </div>
+  );
+}
+
+function Locations() {
+  const { from, to, location } = useSearch({ from: '/' });
+  const navigate = useNavigate({ from: '/' });
+
+  const locationsQuery = useQuery(locationsQueryOptions(from, to));
+  const locations = locationsQuery.data;
+
+  const currentLocations = locations?.[location];
+  return (
+    <div>
+      <select
+        value={location}
+        onChange={(e) =>
+          navigate({
+            search: (search) => ({
+              ...search,
+              location: e.target.value as 'cities' | 'countries',
+            }),
+          })
+        }
+      >
+        <option value="cities">Cities</option>
+        <option value="countries">Countries</option>
+      </select>
+      {locationsQuery.isLoading ? (
+        <p>Loading...</p>
+      ) : (
+        currentLocations?.map((loc) => (
+          <p key={loc.Title}>
+            {loc.Title} - {loc.Count}
+          </p>
+        ))
+      )}
+    </div>
+  );
+}
+
+function Pages() {
+  const { from, to, page } = useSearch({ from: '/' });
+  const navigate = useNavigate({ from: '/' });
+
+  const pagesQuery = useQuery(pagesQueryOptions(from, to));
+  const pages = pagesQuery.data;
+
+  const currentPages = pages?.[page];
+  return (
+    <div>
+      <select
+        value={page}
+        onChange={(e) =>
+          navigate({
+            search: (search) => ({
+              ...search,
+              page: e.target.value as
+                | 'entry_pages'
+                | 'top_pages'
+                | 'exit_pages',
+            }),
+          })
+        }
+      >
+        <option value="entry_pages">Entry Pages</option>
+        <option value="top_pages">Top Pages</option>
+        <option value="exit_pages">Exit Pages</option>
+      </select>
+      {pagesQuery.isLoading ? (
+        <p>Loading...</p>
+      ) : (
+        currentPages?.map((page) => <p key={page.Pathname}>{page.Pathname} : {page.Count}</p>)
+      )}
     </div>
   );
 }

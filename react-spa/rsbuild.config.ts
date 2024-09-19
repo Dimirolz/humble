@@ -9,9 +9,4 @@ export default defineConfig({
       plugins: [TanStackRouterRspack()],
     },
   },
-  server: {
-    proxy: {
-      '/api': 'http://localhost:8080',
-    },
-  },
 });

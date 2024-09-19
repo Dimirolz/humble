@@ -69,30 +69,16 @@ type Page struct {
 	Count    int
 }
 
-type Browser struct {
-	Browser string
-	Count   int
-}
-
-type OperatingSystem struct {
-	OperatingSystem string
-	Count           int
-}
-
-type DeviceSize struct {
-	DeviceSize string
-	Count      int
-}
-
-type Country struct {
-	Country string
-	Count   int
-}
-
-type City struct {
-	City  string
+type TitleCount struct {
+	Title string
 	Count int
 }
+
+type Browser = TitleCount
+type OperatingSystem = TitleCount
+type DeviceSize = TitleCount
+type Country = TitleCount
+type City = TitleCount
 
 func getCities(fromDate, toDate time.Time, db *sql.DB) ([]City, error) {
 	// @TODO: write tests for checking correctness of this
@@ -123,7 +109,7 @@ func getCities(fromDate, toDate time.Time, db *sql.DB) ([]City, error) {
 		if err := rows.Scan(&city, &cityCount); err != nil {
 			return nil, err
 		}
-		cities = append(cities, City{City: city, Count: cityCount})
+		cities = append(cities, City{Title: city, Count: cityCount})
 	}
 
 	sort.Slice(cities, func(i, j int) bool {
@@ -162,7 +148,7 @@ func getCountries(fromDate, toDate time.Time, db *sql.DB) ([]Country, error) {
 		if err := rows.Scan(&country, &countryCount); err != nil {
 			return nil, err
 		}
-		countries = append(countries, Country{Country: country, Count: countryCount})
+		countries = append(countries, Country{Title: country, Count: countryCount})
 	}
 
 	sort.Slice(countries, func(i, j int) bool {
@@ -204,7 +190,7 @@ func getDeviceSizes(fromDate, toDate time.Time, db *sql.DB) ([]DeviceSize, error
 		if err := rows.Scan(&deviceSize, &deviceSizeCount); err != nil {
 			return nil, err
 		}
-		deviceSizes = append(deviceSizes, DeviceSize{DeviceSize: deviceSize, Count: deviceSizeCount})
+		deviceSizes = append(deviceSizes, DeviceSize{Title: deviceSize, Count: deviceSizeCount})
 	}
 
 	sort.Slice(deviceSizes, func(i, j int) bool {
@@ -246,7 +232,7 @@ func getOperatingSystems(fromDate, toDate time.Time, db *sql.DB) ([]OperatingSys
 		if err := rows.Scan(&operatingSystem, &operatingSystemCount); err != nil {
 			return nil, err
 		}
-		operatingSystems = append(operatingSystems, OperatingSystem{OperatingSystem: operatingSystem, Count: operatingSystemCount})
+		operatingSystems = append(operatingSystems, OperatingSystem{Title: operatingSystem, Count: operatingSystemCount})
 	}
 
 	sort.Slice(operatingSystems, func(i, j int) bool {
@@ -288,7 +274,7 @@ func getBrowsers(fromDate, toDate time.Time, db *sql.DB) ([]Browser, error) {
 		if err := rows.Scan(&browser, &browserCount); err != nil {
 			return nil, err
 		}
-		browsers = append(browsers, Browser{Browser: browser, Count: browserCount})
+		browsers = append(browsers, Browser{Title: browser, Count: browserCount})
 	}
 
 	sort.Slice(browsers, func(i, j int) bool {
