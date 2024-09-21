@@ -72,20 +72,38 @@ func main() {
 	ingestHandler := handlers.NewIngestHandler(db, geoDB, buffer)
 	authHandler := handlers.NewAuthHandler(sqliteDB)
 	analyticsService := services.NewAnalyticsService(db)
-	dashboardHandler := handlers.NewDashboardHandler(db, analyticsService)
+	dashboardHandler := handlers.NewDashboardHandler(analyticsService)
 
+	// Define your routes
 	mux.HandleFunc("POST /api/hit", ingestHandler.HandleIngest)
-
 	mux.HandleFunc("GET /api/users", authHandler.HandleUsers)
 	mux.HandleFunc("POST /api/users", authHandler.HandleCreateUser)
-
 	mux.HandleFunc("GET /api/pages", dashboardHandler.HandlePages)
 	mux.HandleFunc("GET /api/locations", dashboardHandler.HandleLocations)
 	mux.HandleFunc("GET /api/devices", dashboardHandler.HandleDevices)
 	mux.HandleFunc("GET /api/top-stats", dashboardHandler.HandleTopStats)
 
+	// Create the CORS middleware
+	corsMiddleware := func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Access-Control-Allow-Origin", "*")
+			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+			w.Header().Set("Access-Control-Allow-Headers", "Content-Type")
+
+			if r.Method == "OPTIONS" {
+				w.WriteHeader(http.StatusOK)
+				return
+			}
+
+			next.ServeHTTP(w, r)
+		})
+	}
+
+	// Wrap the entire mux with the CORS middleware
+	corsHandler := corsMiddleware(mux)
+
 	fmt.Println("Server is running on port 8080")
-	err = http.ListenAndServe(":8080", mux)
+	err = http.ListenAndServe(":8080", corsHandler)
 	if err != nil {
 		log.Fatal(err)
 	}

@@ -1,7 +1,6 @@
 package handlers
 
 import (
-	"database/sql"
 	"encoding/json"
 	"fmt"
 	"log"
@@ -13,43 +12,17 @@ import (
 )
 
 type DashboardHandler struct {
-	db               *sql.DB
 	analyticsService *services.AnalyticsService
 }
 
-func NewDashboardHandler(db *sql.DB, analyticsService *services.AnalyticsService) *DashboardHandler {
-	return &DashboardHandler{db: db, analyticsService: analyticsService}
+func NewDashboardHandler(analyticsService *services.AnalyticsService) *DashboardHandler {
+	return &DashboardHandler{analyticsService: analyticsService}
 }
 
 func (h *DashboardHandler) HandlePages(w http.ResponseWriter, r *http.Request) {
-	// @TODO: make better CORS later
-	w.Header().Set("Access-Control-Allow-Origin", "*")
-	w.Header().Set("Access-Control-Allow-Methods", "POST, GET, OPTIONS, PUT, DELETE")
-	w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization")
-
-	from := r.URL.Query().Get("from")
-	to := r.URL.Query().Get("to")
-
-	if from == "" || to == "" {
-		http.Error(w, "Both 'from' and 'to' query parameters are required", http.StatusBadRequest)
-		return
-	}
-
-	// Parse the 'from' and 'to' query parameters as dates
-	fromDate, err := time.Parse("2006-01-02", from)
+	fromDate, toDate, err := parseDateRange(r)
 	if err != nil {
-		http.Error(w, "Invalid 'from' date format. Use YYYY-MM-DD.", http.StatusBadRequest)
-		return
-	}
-	toDate, err := time.Parse("2006-01-02T15:04:05", to+"T23:59:59")
-	if err != nil {
-		http.Error(w, "Invalid 'to' date format. Use YYYY-MM-DD.", http.StatusBadRequest)
-		return
-	}
-
-	// Ensure 'from' date is before 'to' date
-	if fromDate.After(toDate) {
-		http.Error(w, "'from' date must be before 'to' date.", http.StatusBadRequest)
+		respondWithError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 
@@ -135,34 +108,9 @@ func (h *DashboardHandler) HandlePages(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *DashboardHandler) HandleLocations(w http.ResponseWriter, r *http.Request) {
-	// @TODO: make better CORS later
-	w.Header().Set("Access-Control-Allow-Origin", "*")
-	w.Header().Set("Access-Control-Allow-Methods", "POST, GET, OPTIONS, PUT, DELETE")
-	w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization")
-
-	from := r.URL.Query().Get("from")
-	to := r.URL.Query().Get("to")
-
-	if from == "" || to == "" {
-		http.Error(w, "Both 'from' and 'to' query parameters are required", http.StatusBadRequest)
-		return
-	}
-
-	// Parse the 'from' and 'to' query parameters as dates
-	fromDate, err := time.Parse("2006-01-02", from)
+	fromDate, toDate, err := parseDateRange(r)
 	if err != nil {
-		http.Error(w, "Invalid 'from' date format. Use YYYY-MM-DD.", http.StatusBadRequest)
-		return
-	}
-	toDate, err := time.Parse("2006-01-02T15:04:05", to+"T23:59:59")
-	if err != nil {
-		http.Error(w, "Invalid 'to' date format. Use YYYY-MM-DD.", http.StatusBadRequest)
-		return
-	}
-
-	// Ensure 'from' date is before 'to' date
-	if fromDate.After(toDate) {
-		http.Error(w, "'from' date must be before 'to' date.", http.StatusBadRequest)
+		respondWithError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 
@@ -233,34 +181,9 @@ func (h *DashboardHandler) HandleLocations(w http.ResponseWriter, r *http.Reques
 }
 
 func (h *DashboardHandler) HandleDevices(w http.ResponseWriter, r *http.Request) {
-	// @TODO: make better CORS later
-	w.Header().Set("Access-Control-Allow-Origin", "*")
-	w.Header().Set("Access-Control-Allow-Methods", "POST, GET, OPTIONS, PUT, DELETE")
-	w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization")
-
-	from := r.URL.Query().Get("from")
-	to := r.URL.Query().Get("to")
-
-	if from == "" || to == "" {
-		http.Error(w, "Both 'from' and 'to' query parameters are required", http.StatusBadRequest)
-		return
-	}
-
-	// Parse the 'from' and 'to' query parameters as dates
-	fromDate, err := time.Parse("2006-01-02", from)
+	fromDate, toDate, err := parseDateRange(r)
 	if err != nil {
-		http.Error(w, "Invalid 'from' date format. Use YYYY-MM-DD.", http.StatusBadRequest)
-		return
-	}
-	toDate, err := time.Parse("2006-01-02T15:04:05", to+"T23:59:59")
-	if err != nil {
-		http.Error(w, "Invalid 'to' date format. Use YYYY-MM-DD.", http.StatusBadRequest)
-		return
-	}
-
-	// Ensure 'from' date is before 'to' date
-	if fromDate.After(toDate) {
-		http.Error(w, "'from' date must be before 'to' date.", http.StatusBadRequest)
+		respondWithError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 
@@ -347,34 +270,9 @@ func (h *DashboardHandler) HandleDevices(w http.ResponseWriter, r *http.Request)
 }
 
 func (h *DashboardHandler) HandleTopStats(w http.ResponseWriter, r *http.Request) {
-	// @TODO: make better CORS later
-	w.Header().Set("Access-Control-Allow-Origin", "*")
-	w.Header().Set("Access-Control-Allow-Methods", "POST, GET, OPTIONS, PUT, DELETE")
-	w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization")
-
-	from := r.URL.Query().Get("from")
-	to := r.URL.Query().Get("to")
-
-	if from == "" || to == "" {
-		http.Error(w, "Both 'from' and 'to' query parameters are required", http.StatusBadRequest)
-		return
-	}
-
-	// Parse the 'from' and 'to' query parameters as dates
-	fromDate, err := time.Parse("2006-01-02", from)
+	fromDate, toDate, err := parseDateRange(r)
 	if err != nil {
-		http.Error(w, "Invalid 'from' date format. Use YYYY-MM-DD.", http.StatusBadRequest)
-		return
-	}
-	toDate, err := time.Parse("2006-01-02T15:04:05", to+"T23:59:59")
-	if err != nil {
-		http.Error(w, "Invalid 'to' date format. Use YYYY-MM-DD.", http.StatusBadRequest)
-		return
-	}
-
-	// Ensure 'from' date is before 'to' date
-	if fromDate.After(toDate) {
-		http.Error(w, "'from' date must be before 'to' date.", http.StatusBadRequest)
+		respondWithError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 
@@ -564,8 +462,8 @@ func (h *DashboardHandler) HandleTopStats(w http.ResponseWriter, r *http.Request
 	bounceRateAvg := utils.Avg(res.bounceRate)
 
 	data, err := json.Marshal(map[string]any{
-		"from":   from,
-		"to":     to,
+		"from":   fromDate.Format("2006-01-02"),
+		"to":     toDate.Format("2006-01-02"),
 		"labels": dateLabels,
 		"metrics": []map[string]any{
 			{
@@ -617,4 +515,40 @@ func (h *DashboardHandler) HandleTopStats(w http.ResponseWriter, r *http.Request
 		return
 	}
 	w.Write(data)
+}
+
+func parseDateRange(r *http.Request) (time.Time, time.Time, error) {
+	from := r.URL.Query().Get("from")
+	to := r.URL.Query().Get("to")
+
+	if from == "" || to == "" {
+		return time.Time{}, time.Time{}, fmt.Errorf("both 'from' and 'to' query parameters are required")
+	}
+
+	fromDate, err := time.Parse("2006-01-02", from)
+	if err != nil {
+		return time.Time{}, time.Time{}, fmt.Errorf("invalid 'from' date format. Use YYYY-MM-DD")
+	}
+
+	toDate, err := time.Parse("2006-01-02T15:04:05", to+"T23:59:59")
+	if err != nil {
+		return time.Time{}, time.Time{}, fmt.Errorf("invalid 'to' date format. Use YYYY-MM-DD")
+	}
+
+	if fromDate.After(toDate) {
+		return time.Time{}, time.Time{}, fmt.Errorf("'from' date must be before 'to' date")
+	}
+
+	return fromDate, toDate, nil
+}
+
+func respondWithJSON(w http.ResponseWriter, code int, payload interface{}) {
+	response, _ := json.Marshal(payload)
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(code)
+	w.Write(response)
+}
+
+func respondWithError(w http.ResponseWriter, code int, message string) {
+	respondWithJSON(w, code, map[string]string{"error": message})
 }
