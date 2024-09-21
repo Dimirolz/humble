@@ -17,7 +17,7 @@ type DashboardData = {
 };
 
 type Page = {
-  Pathname: string;
+  Title: string;
   Count: number;
 }
 

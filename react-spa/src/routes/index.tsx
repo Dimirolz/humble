@@ -304,8 +304,8 @@ function Pages() {
         <p>Loading...</p>
       ) : (
         currentPages?.map((page) => (
-          <p key={page.Pathname}>
-            {page.Pathname} : {page.Count}
+          <p key={page.Title}>
+            {page.Title} : {page.Count}
           </p>
         ))
       )}
