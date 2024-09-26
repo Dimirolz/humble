@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/Dimirolz/humble/utils"
+	_ "github.com/marcboeker/go-duckdb"
 )
 
 // Common data structure for count-based analytics
@@ -52,7 +53,6 @@ func getCountAnalytics(query string, fromDate, toDate time.Time, db *sql.DB) ([]
 	return results, nil
 }
 
-// Example usage of the generic method
 func (a *AnalyticsService) GetCities(fromDate, toDate time.Time) ([]City, error) {
 	query := `
 		SELECT 
@@ -150,22 +150,6 @@ func (a *AnalyticsService) GetExitPages(fromDate, toDate time.Time) ([]Page, err
 	return getCountAnalytics(query, fromDate, toDate, a.db)
 }
 
-func (a *AnalyticsService) GetTopPages(fromDate, toDate time.Time) ([]Page, error) {
-	query := `
-		SELECT 
-			pathname as title,
-			COUNT(*) as count
-		FROM 
-			pageviews
-		WHERE 
-			timestamp >= $1 AND 
-			timestamp <= $2
-		GROUP BY
-			pathname
-	`
-	return getCountAnalytics(query, fromDate, toDate, a.db)
-}
-
 func (a *AnalyticsService) GetEntryPages(fromDate, toDate time.Time) ([]Page, error) {
 	query := `
 		SELECT 
@@ -178,6 +162,22 @@ func (a *AnalyticsService) GetEntryPages(fromDate, toDate time.Time) ([]Page, er
 			start <= $2
 		GROUP BY
 			entry_page
+	`
+	return getCountAnalytics(query, fromDate, toDate, a.db)
+}
+
+func (a *AnalyticsService) GetTopPages(fromDate, toDate time.Time) ([]Page, error) {
+	query := `
+		SELECT 
+			pathname as title,
+			COUNT(*) as count
+		FROM 
+			pageviews
+		WHERE 
+			timestamp >= $1 AND 
+			timestamp <= $2
+		GROUP BY
+			pathname
 	`
 	return getCountAnalytics(query, fromDate, toDate, a.db)
 }
