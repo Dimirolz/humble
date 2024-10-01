@@ -74,9 +74,9 @@ func MigrateSQLiteDB(db *sql.DB) error {
 	queries := []string{
 		`CREATE TABLE IF NOT EXISTS users (
 			id INTEGER PRIMARY KEY,
-			username TEXT NOT NULL,
 			email TEXT NOT NULL UNIQUE,
-			password TEXT NOT NULL
+			password TEXT NOT NULL,
+			refresh_token TEXT
 		)`,
 	}
 

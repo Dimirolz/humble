@@ -6,9 +6,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"os"
 	"time"
 
 	"github.com/Dimirolz/humble/utils"
+	"github.com/golang-jwt/jwt/v5"
 	"golang.org/x/crypto/bcrypt"
 )
 
@@ -55,32 +57,30 @@ func (h *AuthHandler) HandleUsers(w http.ResponseWriter, r *http.Request) {
 	w.Write(response)
 }
 
+type CreateUserRequest struct {
+	Email    string `json:"email"`
+	Password string `json:"password"`
+}
+
 func (h *AuthHandler) HandleCreateUser(w http.ResponseWriter, r *http.Request) {
-	var userData map[string]any
+	var userData CreateUserRequest
 	if err := json.NewDecoder(r.Body).Decode(&userData); err != nil {
 		http.Error(w, "error decoding request body", http.StatusNotFound)
 		return
 	}
-	username, ok := userData["username"].(string)
-	if !ok || username == "" {
-		http.Error(w, "Username is required", http.StatusBadRequest)
-		return
-	}
 
-	email, ok := userData["email"].(string)
-	if !ok || email == "" {
+	if userData.Email == "" {
 		http.Error(w, "Email is required", http.StatusBadRequest)
 		return
 	}
 
-	password, ok := userData["password"].(string)
-	if !ok || password == "" {
+	if userData.Password == "" {
 		http.Error(w, "Password is required", http.StatusBadRequest)
 		return
 	}
 
 	// Hash the password
-	hashedPassword, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
+	hashedPassword, err := bcrypt.GenerateFromPassword([]byte(userData.Password), bcrypt.DefaultCost)
 	if err != nil {
 		http.Error(w, "Error hashing password", http.StatusInternalServerError)
 		return
@@ -88,22 +88,256 @@ func (h *AuthHandler) HandleCreateUser(w http.ResponseWriter, r *http.Request) {
 
 	start := time.Now()
 	// Insert into SQLite DB
-	stmt, err := h.db.PrepareContext(context.Background(), "INSERT INTO users(username, email, password) VALUES(?, ?, ?)")
+	stmt, err := h.db.PrepareContext(context.Background(), "INSERT INTO users(email, password) VALUES(?, ?)")
 	if err != nil {
 		http.Error(w, "Error preparing SQL statement", http.StatusInternalServerError)
 		return
 	}
 	defer stmt.Close()
 
-	_, err = stmt.ExecContext(context.Background(), username, email, hashedPassword)
+	result, err := stmt.ExecContext(context.Background(), userData.Email, hashedPassword)
 	if err != nil {
 		http.Error(w, "Error executing SQL statement", http.StatusInternalServerError)
+		return
+	}
+
+	// Get the ID of the newly created user
+	userID, err := result.LastInsertId()
+	if err != nil {
+		http.Error(w, "Error getting user ID", http.StatusInternalServerError)
 		return
 	}
 
 	fmt.Println(time.Since(start), "sqlite users insert query")
 	utils.PrintMemUsage()
 
+	// Generate tokens
+	accessToken, err := generateToken(int(userID), "access")
+	if err != nil {
+		http.Error(w, "Error generating access token", http.StatusInternalServerError)
+		return
+	}
+
+	refreshToken, err := generateToken(int(userID), "refresh")
+	if err != nil {
+		http.Error(w, "Error generating refresh token", http.StatusInternalServerError)
+		return
+	}
+
+	// Store refresh token in database
+	_, err = h.db.Exec("UPDATE users SET refresh_token = ? WHERE id = ?", refreshToken, userID)
+	if err != nil {
+		http.Error(w, "Error storing refresh token", http.StatusInternalServerError)
+		return
+	}
+
+	response := TokenResponse{
+		AccessToken:  accessToken,
+		RefreshToken: refreshToken,
+	}
+
+	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusCreated)
-	w.Write([]byte("User created successfully"))
+	json.NewEncoder(w).Encode(response)
+}
+
+type LoginRequest struct {
+	Email    string `json:"email"`
+	Password string `json:"password"`
+}
+
+type TokenResponse struct {
+	AccessToken  string `json:"access_token"`
+	RefreshToken string `json:"refresh_token"`
+}
+
+func (h *AuthHandler) HandleLogin(w http.ResponseWriter, r *http.Request) {
+	var loginData LoginRequest
+	if err := json.NewDecoder(r.Body).Decode(&loginData); err != nil {
+		http.Error(w, "Error decoding request body", http.StatusBadRequest)
+		return
+	}
+
+	// Fetch user from database
+	var storedPassword string
+	var userID int
+	err := h.db.QueryRow("SELECT id, password FROM users WHERE email = ?", loginData.Email).Scan(&userID, &storedPassword)
+	if err != nil {
+		if err == sql.ErrNoRows {
+			http.Error(w, "Invalid credentials", http.StatusUnauthorized)
+		} else {
+			http.Error(w, "Error querying database", http.StatusInternalServerError)
+		}
+		return
+	}
+
+	// Compare passwords
+	if err := bcrypt.CompareHashAndPassword([]byte(storedPassword), []byte(loginData.Password)); err != nil {
+		http.Error(w, "Invalid credentials", http.StatusUnauthorized)
+		return
+	}
+
+	// Generate tokens
+	accessToken, err := generateToken(userID, "access")
+	if err != nil {
+		http.Error(w, "Error generating access token", http.StatusInternalServerError)
+		return
+	}
+
+	refreshToken, err := generateToken(userID, "refresh")
+	if err != nil {
+		http.Error(w, "Error generating refresh token", http.StatusInternalServerError)
+		return
+	}
+
+	// Store refresh token in database
+	_, err = h.db.Exec("UPDATE users SET refresh_token = ? WHERE id = ?", refreshToken, userID)
+	if err != nil {
+		http.Error(w, "Error storing refresh token", http.StatusInternalServerError)
+		return
+	}
+
+	response := TokenResponse{
+		AccessToken:  accessToken,
+		RefreshToken: refreshToken,
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(response)
+}
+
+func (h *AuthHandler) HandleRefreshToken(w http.ResponseWriter, r *http.Request) {
+	var tokenData struct {
+		RefreshToken string `json:"refresh_token"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&tokenData); err != nil {
+		http.Error(w, "Error decoding request body", http.StatusBadRequest)
+		return
+	}
+
+	// Validate refresh token
+	claims, err := validateToken(tokenData.RefreshToken)
+	if err != nil {
+		http.Error(w, "Invalid refresh token", http.StatusUnauthorized)
+		return
+	}
+
+	userID := claims["user_id"].(float64)
+
+	// Check if refresh token exists in database
+	var storedRefreshToken string
+	err = h.db.QueryRow("SELECT refresh_token FROM users WHERE id = ?", userID).Scan(&storedRefreshToken)
+	if err != nil || storedRefreshToken != tokenData.RefreshToken {
+		http.Error(w, "Invalid refresh token", http.StatusUnauthorized)
+		return
+	}
+
+	// Generate new tokens
+	newAccessToken, err := generateToken(int(userID), "access")
+	if err != nil {
+		http.Error(w, "Error generating access token", http.StatusInternalServerError)
+		return
+	}
+
+	newRefreshToken, err := generateToken(int(userID), "refresh")
+	if err != nil {
+		http.Error(w, "Error generating refresh token", http.StatusInternalServerError)
+		return
+	}
+
+	// Update refresh token in database
+	_, err = h.db.Exec("UPDATE users SET refresh_token = ? WHERE id = ?", newRefreshToken, userID)
+	if err != nil {
+		http.Error(w, "Error storing refresh token", http.StatusInternalServerError)
+		return
+	}
+
+	response := TokenResponse{
+		AccessToken:  newAccessToken,
+		RefreshToken: newRefreshToken,
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(response)
+}
+
+func (h *AuthHandler) HandleLogout(w http.ResponseWriter, r *http.Request) {
+	// Extract the user ID from the context (set by AuthMiddleware)
+	userID, ok := r.Context().Value("user_id").(float64)
+	if !ok {
+		http.Error(w, "User ID not found in context", http.StatusInternalServerError)
+		return
+	}
+
+	// Remove the refresh token from the database
+	_, err := h.db.Exec("UPDATE users SET refresh_token = NULL WHERE id = ?", int(userID))
+	if err != nil {
+		http.Error(w, "Error invalidating refresh token", http.StatusInternalServerError)
+		return
+	}
+
+	w.WriteHeader(http.StatusOK)
+	w.Write([]byte("Logged out successfully"))
+}
+
+func generateToken(userID int, tokenType string) (string, error) {
+	var expirationTime time.Time
+	if tokenType == "access" {
+		expirationTime = time.Now().Add(15 * time.Minute)
+	} else {
+		expirationTime = time.Now().Add(7 * 24 * time.Hour)
+	}
+
+	claims := jwt.MapClaims{
+		"user_id": userID,
+		"type":    tokenType,
+		"exp":     expirationTime.Unix(),
+	}
+
+	token := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
+	return token.SignedString([]byte(os.Getenv("JWT_SECRET")))
+}
+
+func validateToken(tokenString string) (jwt.MapClaims, error) {
+	token, err := jwt.Parse(tokenString, func(token *jwt.Token) (interface{}, error) {
+		if _, ok := token.Method.(*jwt.SigningMethodHMAC); !ok {
+			return nil, fmt.Errorf("unexpected signing method: %v", token.Header["alg"])
+		}
+		return []byte(os.Getenv("JWT_SECRET")), nil
+	})
+
+	if err != nil {
+		return nil, err
+	}
+
+	if claims, ok := token.Claims.(jwt.MapClaims); ok && token.Valid {
+		return claims, nil
+	}
+
+	return nil, fmt.Errorf("invalid token")
+}
+
+func AuthMiddleware(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		tokenString := r.Header.Get("Authorization")
+		if tokenString == "" {
+			http.Error(w, "Missing authorization header", http.StatusUnauthorized)
+			return
+		}
+
+		claims, err := validateToken(tokenString)
+		if err != nil {
+			http.Error(w, "Invalid token", http.StatusUnauthorized)
+			return
+		}
+
+		if claims["type"] != "access" {
+			http.Error(w, "Invalid token type", http.StatusUnauthorized)
+			return
+		}
+
+		// Add user ID to request context
+		ctx := context.WithValue(r.Context(), "user_id", claims["user_id"])
+		next.ServeHTTP(w, r.WithContext(ctx))
+	}
 }

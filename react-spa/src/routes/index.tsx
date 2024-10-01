@@ -35,24 +35,17 @@ ChartJS.register(
   Tooltip,
 );
 
+const searchSchema = z.object({
+  from: z.string().default('2024-01-01'),
+  to: z.string().default('2024-10-06'),
+  device: z.enum(['browsers', 'operating_system', 'device_sizes']).default('browsers'),
+  page: z.enum(['entry_pages', 'top_pages', 'exit_pages']).default('entry_pages'),
+  location: z.enum(['cities', 'countries']).default('cities'),
+});
+
 export const Route = createFileRoute('/')({
   component: Index,
-  validateSearch: (search) => ({
-    from: z.string().default('2024-01-01').parse(search.from),
-    to: z.string().default('2024-10-06').parse(search.to),
-    device: z
-      .enum(['browsers', 'operating_system', 'device_sizes'])
-      .default('browsers')
-      .parse(search.device),
-    page: z
-      .enum(['entry_pages', 'top_pages', 'exit_pages'])
-      .default('entry_pages')
-      .parse(search.page),
-    location: z
-      .enum(['cities', 'countries'])
-      .default('cities')
-      .parse(search.location),
-  }),
+  validateSearch: (search) => searchSchema.parse(search),
   loaderDeps: ({ search: { from, to } }) => ({ from, to }),
   loader: async ({ context: { queryClient }, deps }) => {
     queryClient.prefetchQuery(pagesQueryOptions(deps.from, deps.to));

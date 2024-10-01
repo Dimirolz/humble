@@ -1,5 +1,5 @@
 import { queryOptions } from '@tanstack/react-query';
-import ky from 'ky';
+import { kyInstance } from './client';
 
 export type TopStat = {
   change: number;
@@ -26,11 +26,6 @@ type PagesData = {
   top_pages: Page[];
   exit_pages: Page[];
 }
-
-const kyInstance = ky.create({
-  prefixUrl: import.meta.env.DEV ? 'http://localhost:8080' : '/',
-})
-
 // TODO: handle error
 export const fetchDashboardData = async (from: string, to: string) => {
   return kyInstance
