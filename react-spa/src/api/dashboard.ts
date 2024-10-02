@@ -1,5 +1,5 @@
 import { queryOptions } from '@tanstack/react-query';
-import { kyInstance } from './client';
+import { apiClient } from './client';
 
 export type TopStat = {
   change: number;
@@ -28,7 +28,7 @@ type PagesData = {
 }
 // TODO: handle error
 export const fetchDashboardData = async (from: string, to: string) => {
-  return kyInstance
+  return apiClient
     .get<DashboardData>(`api/top-stats?from=${from}&to=${to}`)
     .json();
 };
@@ -39,7 +39,7 @@ export const dashboardQueryOptions = (from: string, to: string) => queryOptions(
 })
 
 export const fetchPagesData = async (from: string, to: string) => {
-  return kyInstance
+  return apiClient
     .get<PagesData>(`api/pages?from=${from}&to=${to}`)
     .json();
 };
@@ -61,7 +61,7 @@ type Location = {
 }
 
 export const fetchLocationsData = async (from: string, to: string) => {
-  return kyInstance
+  return apiClient
     .get<Location>(`api/locations?from=${from}&to=${to}`)
     .json();
 };
@@ -88,7 +88,7 @@ type Device = {
 }
 
 export const fetchDevicesData = async (from: string, to: string) => {
-  return kyInstance
+  return apiClient
     .get<Device>(`api/devices?from=${from}&to=${to}`)
     .json();
 };

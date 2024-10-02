@@ -76,19 +76,21 @@ func main() {
 	mux.HandleFunc("GET /api/users", authHandler.HandleUsers)
 	mux.HandleFunc("POST /api/users", authHandler.HandleCreateUser)
 	mux.HandleFunc("POST /api/refresh", authHandler.HandleRefreshToken)
-	mux.HandleFunc("POST /api/logout", handlers.AuthMiddleware(authHandler.HandleLogout))
 	mux.HandleFunc("POST /api/login", authHandler.HandleLogin)
-	mux.HandleFunc("GET /api/pages", dashboardHandler.HandlePages)
-	mux.HandleFunc("GET /api/locations", dashboardHandler.HandleLocations)
-	mux.HandleFunc("GET /api/devices", dashboardHandler.HandleDevices)
-	mux.HandleFunc("GET /api/top-stats", dashboardHandler.HandleTopStats)
+	mux.HandleFunc("POST /api/logout", authHandler.HandleLogout)
+
+	// Apply AuthMiddleware to dashboard handlers
+	mux.HandleFunc("GET /api/pages", handlers.AuthMiddleware(dashboardHandler.HandlePages))
+	mux.HandleFunc("GET /api/locations", handlers.AuthMiddleware(dashboardHandler.HandleLocations))
+	mux.HandleFunc("GET /api/devices", handlers.AuthMiddleware(dashboardHandler.HandleDevices))
+	mux.HandleFunc("GET /api/top-stats", handlers.AuthMiddleware(dashboardHandler.HandleTopStats))
 
 	// Create the CORS middleware
 	corsMiddleware := func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Access-Control-Allow-Origin", "*")
 			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-			w.Header().Set("Access-Control-Allow-Headers", "Content-Type")
+			w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization")
 
 			if r.Method == "OPTIONS" {
 				w.WriteHeader(http.StatusOK)

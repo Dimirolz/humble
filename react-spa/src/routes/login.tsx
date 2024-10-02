@@ -3,6 +3,7 @@ import { createFileRoute, useNavigate } from '@tanstack/react-router';
 import { z } from 'zod';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useMutation } from '@tanstack/react-query';
+import { loginRequest } from '../api/auth';
 
 export const Route = createFileRoute('/login')({
   component: Login,
@@ -22,15 +23,10 @@ function Login() {
   const navigate = useNavigate();
 
   const loginMutation = useMutation({
-    mutationFn: async (data: LoginInputs) => {
-      // TODO: Replace this with your actual API call
-      await new Promise(resolve => setTimeout(resolve, 1000)); // Simulating API delay
-      if (data.email === 'error@example.com') {
-        throw new Error('Invalid credentials');
-      }
-      return { success: true };
-    },
-    onSuccess: () => {
+    mutationFn: loginRequest,
+    onSuccess: ({accessToken, refreshToken}) => {
+      localStorage.setItem('accessToken', accessToken);
+      localStorage.setItem('refreshToken', refreshToken);
       navigate({
         to: '/',
         search: {
@@ -49,39 +45,39 @@ function Login() {
   };
 
   return (
-    <div className="flex items-center justify-center min-h-screen bg-gray-100">
-      <div className="p-6 bg-white rounded shadow-md">
-        <h2 className="text-2xl font-bold mb-4">Login</h2>
-        <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
-          <div>
-            <label htmlFor="email" className="block mb-1">Email</label>
+    <div className="login flex items-center justify-center min-h-screen bg-gray-100">
+      <div className="login__container p-6 bg-white rounded shadow-md">
+        <h2 className="login__title text-2xl font-bold mb-4">Login</h2>
+        <form onSubmit={handleSubmit(onSubmit)} className="login__form space-y-4">
+          <div className="login__form-group">
+            <label htmlFor="email" className="login__label block mb-1">Email</label>
             <input
               {...register("email")}
               type="email"
               id="email"
-              className="w-full px-3 py-2 border rounded"
+              className="login__input login__input--email w-full px-3 py-2 border rounded"
             />
-            {errors.email && <span className="text-red-500 text-sm">{errors.email.message}</span>}
+            {errors.email && <span className="login__error text-red-500 text-sm">{errors.email.message}</span>}
           </div>
-          <div>
-            <label htmlFor="password" className="block mb-1">Password</label>
+          <div className="login__form-group">
+            <label htmlFor="password" className="login__label block mb-1">Password</label>
             <input
               {...register("password")}
               type="password"
               id="password"
-              className="w-full px-3 py-2 border rounded"
+              className="login__input login__input--password w-full px-3 py-2 border rounded"
             />
-            {errors.password && <span className="text-red-500 text-sm">{errors.password.message}</span>}
+            {errors.password && <span className="login__error text-red-500 text-sm">{errors.password.message}</span>}
           </div>
           <button 
             type="submit" 
-            className="w-full py-2 px-4 bg-blue-500 text-white rounded hover:bg-blue-600 disabled:bg-blue-300"
+            className={`login__button ${loginMutation.isPending ? 'login__button--loading' : ''} w-full py-2 px-4 bg-blue-500 text-white rounded hover:bg-blue-600 disabled:bg-blue-300`}
             disabled={loginMutation.isPending}
           >
             {loginMutation.isPending ? 'Logging in...' : 'Log In'}
           </button>
           {loginMutation.isError && (
-            <div className="text-red-500 text-sm">{loginMutation.error.message}</div>
+            <div className="login__error login__error--global text-red-500 text-sm">{loginMutation.error.message}</div>
           )}
         </form>
       </div>

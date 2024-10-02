@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/Dimirolz/humble/utils"
@@ -147,8 +148,8 @@ type LoginRequest struct {
 }
 
 type TokenResponse struct {
-	AccessToken  string `json:"access_token"`
-	RefreshToken string `json:"refresh_token"`
+	AccessToken  string `json:"accessToken"`
+	RefreshToken string `json:"refreshToken"`
 }
 
 func (h *AuthHandler) HandleLogin(w http.ResponseWriter, r *http.Request) {
@@ -164,7 +165,7 @@ func (h *AuthHandler) HandleLogin(w http.ResponseWriter, r *http.Request) {
 	err := h.db.QueryRow("SELECT id, password FROM users WHERE email = ?", loginData.Email).Scan(&userID, &storedPassword)
 	if err != nil {
 		if err == sql.ErrNoRows {
-			http.Error(w, "Invalid credentials", http.StatusUnauthorized)
+			http.Error(w, "Invalid credentials", http.StatusNotFound)
 		} else {
 			http.Error(w, "Error querying database", http.StatusInternalServerError)
 		}
@@ -173,7 +174,7 @@ func (h *AuthHandler) HandleLogin(w http.ResponseWriter, r *http.Request) {
 
 	// Compare passwords
 	if err := bcrypt.CompareHashAndPassword([]byte(storedPassword), []byte(loginData.Password)); err != nil {
-		http.Error(w, "Invalid credentials", http.StatusUnauthorized)
+		http.Error(w, "Invalid credentials", http.StatusNotFound)
 		return
 	}
 
@@ -208,7 +209,7 @@ func (h *AuthHandler) HandleLogin(w http.ResponseWriter, r *http.Request) {
 
 func (h *AuthHandler) HandleRefreshToken(w http.ResponseWriter, r *http.Request) {
 	var tokenData struct {
-		RefreshToken string `json:"refresh_token"`
+		RefreshToken string `json:"refreshToken"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&tokenData); err != nil {
 		http.Error(w, "Error decoding request body", http.StatusBadRequest)
@@ -320,6 +321,12 @@ func validateToken(tokenString string) (jwt.MapClaims, error) {
 func AuthMiddleware(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		tokenString := r.Header.Get("Authorization")
+		splitToken := strings.Split(tokenString, " ")
+		if len(splitToken) != 2 {
+			http.Error(w, "Invalid authorization header", http.StatusUnauthorized)
+			return
+		}
+		tokenString = splitToken[1]
 		if tokenString == "" {
 			http.Error(w, "Missing authorization header", http.StatusUnauthorized)
 			return
