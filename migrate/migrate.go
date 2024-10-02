@@ -88,3 +88,27 @@ func MigrateSQLiteDB(db *sql.DB) error {
 
 	return nil
 }
+
+func MigrateCacheDB(db *sql.DB) error {
+	queries := []string{
+		`CREATE TABLE IF NOT EXISTS user_cache (
+			hash INTEGER PRIMARY KEY,
+			uuid TEXT NOT NULL,
+			created_at TIMESTAMP NOT NULL
+		)`,
+		`CREATE TABLE IF NOT EXISTS sessions_cache (
+			user_id TEXT NOT NULL,
+			session_id TEXT NOT NULL,
+			delete_at TIMESTAMP NOT NULL,
+			PRIMARY KEY (user_id, session_id)
+		)`,
+	}
+
+	for _, query := range queries {
+		if _, err := db.Exec(query); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}

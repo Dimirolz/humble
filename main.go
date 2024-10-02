@@ -28,6 +28,25 @@ func main() {
 		log.Fatal(err)
 	}
 
+	cacheDB, err := sql.Open("sqlite3", "file:cache.db?cache=shared&mode=rwc&_journal_mode=WAL")
+	if err != nil {
+		log.Fatal(err)
+	}
+	_, err = cacheDB.Exec("PRAGMA journal_mode=WAL;")
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	err = migrate.MigrateCacheDB(cacheDB)
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	err = migrate.MigrateCacheDB(cacheDB)
+	if err != nil {
+		log.Fatal(err)
+	}
+
 	// @TODO: continue there. fly fails to run the file
 
 	// pathToGeoDB := "/usr/local/share/dbip-city.mmdb"
@@ -66,7 +85,7 @@ func main() {
 	buffer := buffer.NewBuffer(conn, db)
 	mux := http.NewServeMux()
 
-	ingestHandler := handlers.NewIngestHandler(db, geoDB, buffer)
+	ingestHandler := handlers.NewIngestHandler(db, geoDB, buffer, cacheDB)
 	authHandler := handlers.NewAuthHandler(sqliteDB)
 	analyticsService := services.NewAnalyticsService(db)
 	dashboardHandler := handlers.NewDashboardHandler(analyticsService)

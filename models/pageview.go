@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/dchest/siphash"
+	"github.com/google/uuid"
 	"github.com/mileusna/useragent"
 	"github.com/oschwald/geoip2-golang"
 )
@@ -17,9 +18,9 @@ var key0 = rand.Uint64()
 var key1 = rand.Uint64()
 
 type Pageview struct {
-	UserID    int64
+	UserID    uuid.UUID
 	SiteID    string
-	SessionID uint32
+	SessionID uuid.UUID
 	Timestamp time.Time
 	// @NOTE: do we need duration for each Pageview, or session data is enough?
 	// @TODO: what is there reasoning behind Pathname and Hostname in Pageview?
@@ -78,8 +79,41 @@ func parseUTM(query url.Values) (string, string, string, string, string) {
 	return utmMedium, utmSource, utmCampaign, utmContent, utmTerm
 }
 
-func generateUserId(request *Request) uint64 {
-	return siphash.Hash(key0, key1, []byte(request.UserAgent+request.IP+"salt"+time.Now().Format("01.02.2006")))
+// @TODO: move it to cache package
+func searchForUserUUID(hash uint64, cache *sql.DB) (uuid.UUID, error) {
+	row := cache.QueryRow("SELECT uuid FROM user_cache WHERE hash = ?", hash)
+	var userUUID string
+	err := row.Scan(&userUUID)
+	if err != nil {
+		return uuid.Nil, err
+	}
+	return uuid.MustParse(userUUID), nil
+}
+
+// @TODO: move it to cache package
+func insertUserUUID(hash uint64, userUUID uuid.UUID, cache *sql.DB) error {
+	_, err := cache.Exec("INSERT INTO user_cache (hash, uuid, created_at) VALUES (?, ?, ?)", hash, userUUID, time.Now())
+	if err != nil {
+		return err
+	}
+	return nil
+}
+
+func generateUserId(request *Request, cache *sql.DB) (uuid.UUID, error) {
+	// @TODO: should we check for the uuid with previous day's salt?
+	hash := siphash.Hash(key0, key1, []byte(request.UserAgent+request.IP+"salt"+time.Now().Format("01.02.2006")))
+	userUUID, err := searchForUserUUID(hash, cache)
+	if err != nil {
+		return uuid.Nil, err
+	}
+	if userUUID == uuid.Nil {
+		userUUID = uuid.New()
+		err = insertUserUUID(hash, userUUID, cache)
+		if err != nil {
+			return uuid.Nil, err
+		}
+	}
+	return userUUID, nil
 }
 
 // @TODO: I'm pretty sure that NewPageview shouldn't return session. smells bad, but ok for now
@@ -89,23 +123,18 @@ func NewPageview(request *Request, cache *sql.DB, geoDB *geoip2.Reader) (*Sessio
 
 	utmMedium, utmSource, utmCampaign, utmContent, utmTerm := parseUTM(request.QueryParams)
 
-	// @TODO: there should be two steps
-	// 1. We are getting hash
-	// 2. By hash we are searching in cache map (sqlite cache)
-	// 3. If we didn't find it, we are creating it
-	userId := generateUserId(request)
+	userUUID, err := generateUserId(request, cache)
+	if err != nil {
+		return nil, nil, err
+	}
 
 	record, err := geoDB.City(net.ParseIP(request.IP))
 	if err != nil {
 		return nil, nil, err
 	}
 
-	// {"hash": "random_user_id"}
-	// userMap[hash] => random_user_id
-
-	// @TODO: this is the problem in go/sql do not support uint64 with high bit
 	pageview := &Pageview{
-		UserID:           int64(userId),
+		UserID:           userUUID,
 		SiteID:           request.SiteID,
 		Timestamp:        request.Timestamp,
 		Pathname:         request.Pathname,

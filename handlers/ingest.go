@@ -11,13 +11,14 @@ import (
 )
 
 type IngestHandler struct {
-	db     *sql.DB
-	geoDB  *geoip2.Reader
-	buffer *buffer.Buffer
+	db      *sql.DB
+	geoDB   *geoip2.Reader
+	buffer  *buffer.Buffer
+	cacheDB *sql.DB
 }
 
-func NewIngestHandler(db *sql.DB, geoDB *geoip2.Reader, buffer *buffer.Buffer) *IngestHandler {
-	return &IngestHandler{db: db, geoDB: geoDB, buffer: buffer}
+func NewIngestHandler(db *sql.DB, geoDB *geoip2.Reader, buffer *buffer.Buffer, cacheDB *sql.DB) *IngestHandler {
+	return &IngestHandler{db: db, geoDB: geoDB, buffer: buffer, cacheDB: cacheDB}
 }
 
 func (h *IngestHandler) HandleIngest(w http.ResponseWriter, r *http.Request) {
@@ -37,7 +38,7 @@ func (h *IngestHandler) HandleIngest(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// TODO: add cacheDB = sqlite with indexes and WAL
-	session, pageview, err := models.NewPageview(request, nil, h.geoDB)
+	session, pageview, err := models.NewPageview(request, h.cacheDB, h.geoDB)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return

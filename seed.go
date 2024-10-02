@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/Dimirolz/humble/models"
+	"github.com/google/uuid"
 	"github.com/marcboeker/go-duckdb"
 	"golang.org/x/exp/rand"
 )
@@ -19,9 +20,9 @@ func seedPageviews() []*models.Pageview {
 
 	days := 30
 
-	var uniqueUserIDs []int64
+	var uniqueUserIDs []uuid.UUID
 	for i := 0; i < 1000*days; i++ {
-		uniqueUserIDs = append(uniqueUserIDs, int64(i))
+		uniqueUserIDs = append(uniqueUserIDs, uuid.New())
 	}
 
 	for i := 0; i < days; i++ {
@@ -59,7 +60,7 @@ func seedSessions(pageviews []*models.Pageview) []*models.Session {
 
 	for _, pageview := range pageviews {
 		session := &models.Session{
-			SessionID:      rand.Uint32(),
+			SessionID:      uuid.New(),
 			Hostname:       pageview.Hostname,
 			Duration:       uint32(rand.Intn(500)),
 			Start:          pageview.Timestamp,

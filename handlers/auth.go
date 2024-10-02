@@ -318,6 +318,10 @@ func validateToken(tokenString string) (jwt.MapClaims, error) {
 	return nil, fmt.Errorf("invalid token")
 }
 
+type contextKey string
+
+const userIDKey contextKey = "user_id"
+
 func AuthMiddleware(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		tokenString := r.Header.Get("Authorization")
@@ -344,7 +348,7 @@ func AuthMiddleware(next http.HandlerFunc) http.HandlerFunc {
 		}
 
 		// Add user ID to request context
-		ctx := context.WithValue(r.Context(), "user_id", claims["user_id"])
+		ctx := context.WithValue(r.Context(), userIDKey, claims["user_id"])
 		next.ServeHTTP(w, r.WithContext(ctx))
 	}
 }

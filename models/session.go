@@ -1,11 +1,10 @@
 package models
 
 import (
-	"bytes"
 	"database/sql"
-	"encoding/binary"
-	"math/rand"
 	"time"
+
+	"github.com/google/uuid"
 )
 
 // @TODO: should we move shared fields (between pageview/sessions/events) to another struct?
@@ -13,7 +12,7 @@ import (
 type Session struct {
 	IsUpdated bool
 	Hostname  string
-	SessionID uint32
+	SessionID uuid.UUID
 	// @NOTE: how we are calculating duration?
 	Duration uint32
 	// @TODO: not sure where it should be. i want to calc duration in db, not in code
@@ -25,7 +24,7 @@ type Session struct {
 	EntryPage      string
 	ExitPage       string
 	SiteID         string
-	UserID         int64
+	UserID         uuid.UUID
 	Country        string
 	City           string
 	UTMMedium      string
@@ -40,7 +39,7 @@ type Session struct {
 	BrowserVersion string
 }
 
-func createUpdatedSession(sessionID uint32, pageview *Pageview) (*Session, error) {
+func createUpdatedSession(sessionID uuid.UUID, pageview *Pageview) *Session {
 	// @TODO: which other fields do we need to have there?
 	// feels like it should be another struct, to not merge the data
 	return &Session{
@@ -49,13 +48,11 @@ func createUpdatedSession(sessionID uint32, pageview *Pageview) (*Session, error
 		PageviewTimestamp: pageview.Timestamp,
 		IsBounce:          false,
 		ExitPage:          pageview.Pathname,
-	}, nil
+	}
 }
 
-func createSessionFromPageview(pageview *Pageview) (*Session, error) {
-	// @NOTE: btw duckdb supports UUIDs, so we can use them
-	// it can be better for randomness
-	sessionID := rand.Uint32()
+func createSessionFromPageview(pageview *Pageview) *Session {
+	sessionID := uuid.New()
 
 	// @TODO: should we add to the buffer there. or bubble it to the pageview?
 	// nah. not there
@@ -83,82 +80,47 @@ func createSessionFromPageview(pageview *Pageview) (*Session, error) {
 		OSVersion:      pageview.OSVersion,
 		Browser:        pageview.Browser,
 		BrowserVersion: pageview.BrowserVersion,
-	}, nil
-}
-
-func int64ToBytes(num int64) []byte {
-	buf := new(bytes.Buffer)
-	err := binary.Write(buf, binary.LittleEndian, num)
-	if err != nil {
-		panic(err) // @TODO: handle error appropriately in production code
 	}
-	return buf.Bytes()
 }
 
-func uint32ToBytes(num uint32) []byte {
-	buf := new(bytes.Buffer)
-	err := binary.Write(buf, binary.LittleEndian, num)
+func searchSessionInCache(userID uuid.UUID, cache *sql.DB) (uuid.UUID, error) {
+	var sessionID string
+
+	row := cache.QueryRow("SELECT session_id FROM sessions_cache WHERE user_id = ?", userID.String())
+	err := row.Scan(&sessionID)
 	if err != nil {
-		panic(err) // handle error appropriately in production code
+		return uuid.Nil, err
 	}
-	return buf.Bytes()
-}
 
-func searchSessionInCache(userID int64, cache *sql.DB) (uint32, error) {
-	var sessionID uint32
-	// err := cache.View(func(txn *badger.Txn) error {
-	// 	item, err := txn.Get(int64ToBytes(userID))
-	// 	if err != nil {
-	// 		return err
-	// 	}
-	// 	buffer, err := item.ValueCopy(nil)
-	// 	if err != nil {
-	// 		return err
-	// 	}
-	// 	sessionID = binary.LittleEndian.Uint32(buffer)
-	// 	return nil
-	// })
+	sessionUUID, err := uuid.Parse(sessionID)
+	if err != nil {
+		return uuid.Nil, nil
+	}
 
-	// if err != nil {
-	// 	return 0, err
-	// }
-
-	return sessionID, nil
+	return sessionUUID, nil
 }
 
 func updateOrCreateSession(pageview *Pageview, cache *sql.DB) (*Session, error) {
-	// sessionID, err := searchSessionInCache(pageview.UserID, cache)
+	sessionID, err := searchSessionInCache(pageview.UserID, cache)
+	if err != nil {
+		return nil, err
+	}
+
 	var session *Session
-	// if err != nil {
-	// 	session, err = createSessionFromPageview(pageview)
-	// 	if err != nil {
-	// 		return nil, err
-	// 	}
-	// 	err := cache.Update(func(txn *badger.Txn) error {
-	// 		e := badger.NewEntry(int64ToBytes(pageview.UserID), uint32ToBytes(session.SessionID)).WithTTL(time.Minute * 30)
-	// 		err := txn.SetEntry(e)
-	// 		return err
-	// 	})
+	if sessionID == uuid.Nil {
+		session = createSessionFromPageview(pageview)
+		_, err := cache.Exec("INSERT INTO sessions_cache (user_id, session_id, delete_at) VALUES (?, ?, ?)", session.UserID, session.SessionID, time.Now().Add(time.Minute*30))
+		if err != nil {
+			return nil, err
+		}
+	} else {
+		session = createUpdatedSession(sessionID, pageview)
+		_, err := cache.Exec("UPDATE sessions_cache SET delete_at = ? WHERE user_id = ?", time.Now().Add(time.Minute*30), session.UserID)
 
-	// 	if err != nil {
-	// 		panic(err)
-	// 	}
-	// } else {
-	// 	session, err = createUpdatedSession(sessionID, pageview)
-	// 	if err != nil {
-	// 		return nil, err
-	// 	}
-
-	// 	err := cache.Update(func(txn *badger.Txn) error {
-	// 		e := badger.NewEntry(int64ToBytes(pageview.UserID), uint32ToBytes(sessionID)).WithTTL(time.Minute * 30)
-	// 		err := txn.SetEntry(e)
-	// 		return err
-	// 	})
-
-	// 	if err != nil {
-	// 		panic(err)
-	// 	}
-	// }
+		if err != nil {
+			panic(err)
+		}
+	}
 
 	return session, nil
 }
