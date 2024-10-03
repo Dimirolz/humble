@@ -5,9 +5,9 @@ import "database/sql"
 func MigrateDuckDB(db *sql.DB) error {
 	queries := []string{
 		`CREATE TABLE IF NOT EXISTS pageviews (
-			user_id INT64,
+			user_id UUID,
 			site_id VARCHAR,
-			session_id UINTEGER,
+			session_id UUID,
 			timestamp TIMESTAMP,
 			pathname VARCHAR,
 			hostname VARCHAR,
@@ -36,7 +36,7 @@ func MigrateDuckDB(db *sql.DB) error {
 		// @TODO: start => created_at
 		// `CREATE INDEX idx_date_trunc_day_timestamp ON pageviews (date_trunc('day', timestamp))`,
 		`CREATE TABLE IF NOT EXISTS sessions (
-			session_id UINTEGER,
+			session_id UUID,
 			hostname VARCHAR,
 			duration UINTEGER,
 			start TIMESTAMP,
@@ -45,7 +45,7 @@ func MigrateDuckDB(db *sql.DB) error {
 			entry_page VARCHAR,
 			exit_page VARCHAR,
 			site_id VARCHAR,
-			user_id INT64,
+			user_id UUID,
 			country VARCHAR,
 			city VARCHAR,
 			screen_type VARCHAR,
@@ -90,17 +90,17 @@ func MigrateSQLiteDB(db *sql.DB) error {
 }
 
 func MigrateCacheDB(db *sql.DB) error {
+	// @TODO: maybe blobs can be faster and smaller on disk
 	queries := []string{
 		`CREATE TABLE IF NOT EXISTS user_cache (
-			hash INTEGER PRIMARY KEY,
+			hash TEXT PRIMARY KEY,
 			uuid TEXT NOT NULL,
-			created_at TIMESTAMP NOT NULL
+			delete_at TIMESTAMP NOT NULL
 		)`,
 		`CREATE TABLE IF NOT EXISTS sessions_cache (
-			user_id TEXT NOT NULL,
+			user_id TEXT PRIMARY KEY,
 			session_id TEXT NOT NULL,
-			delete_at TIMESTAMP NOT NULL,
-			PRIMARY KEY (user_id, session_id)
+			delete_at TIMESTAMP NOT NULL
 		)`,
 	}
 

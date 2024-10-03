@@ -2,13 +2,16 @@ package models
 
 import (
 	"database/sql"
+	"fmt"
 	"math/rand"
 	"net"
 	"net/url"
+	"strconv"
 	"time"
 
 	"github.com/dchest/siphash"
 	"github.com/google/uuid"
+	"github.com/marcboeker/go-duckdb"
 	"github.com/mileusna/useragent"
 	"github.com/oschwald/geoip2-golang"
 )
@@ -18,9 +21,9 @@ var key0 = rand.Uint64()
 var key1 = rand.Uint64()
 
 type Pageview struct {
-	UserID    uuid.UUID
+	UserID    duckdb.UUID
 	SiteID    string
-	SessionID uuid.UUID
+	SessionID duckdb.UUID
 	Timestamp time.Time
 	// @NOTE: do we need duration for each Pageview, or session data is enough?
 	// @TODO: what is there reasoning behind Pathname and Hostname in Pageview?
@@ -80,40 +83,41 @@ func parseUTM(query url.Values) (string, string, string, string, string) {
 }
 
 // @TODO: move it to cache package
-func searchForUserUUID(hash uint64, cache *sql.DB) (uuid.UUID, error) {
-	row := cache.QueryRow("SELECT uuid FROM user_cache WHERE hash = ?", hash)
+func searchForUserUUID(hash uint64, cache *sql.DB) uuid.UUID {
+	hashStr := strconv.FormatUint(hash, 10)
+	row := cache.QueryRow("SELECT uuid FROM user_cache WHERE hash = ?", hashStr)
 	var userUUID string
 	err := row.Scan(&userUUID)
 	if err != nil {
-		return uuid.Nil, err
+		return uuid.Nil
 	}
-	return uuid.MustParse(userUUID), nil
+	return uuid.MustParse(userUUID)
 }
 
 // @TODO: move it to cache package
 func insertUserUUID(hash uint64, userUUID uuid.UUID, cache *sql.DB) error {
-	_, err := cache.Exec("INSERT INTO user_cache (hash, uuid, created_at) VALUES (?, ?, ?)", hash, userUUID, time.Now())
+	hashStr := strconv.FormatUint(hash, 10)
+	_, err := cache.Exec("INSERT INTO user_cache (hash, uuid, delete_at) VALUES (?, ?, ?)", hashStr, userUUID.String(), time.Now().Add(time.Hour*24))
 	if err != nil {
+		fmt.Println("error inserting user id in cache", err)
 		return err
 	}
 	return nil
 }
 
-func generateUserId(request *Request, cache *sql.DB) (uuid.UUID, error) {
+func generateUserId(request *Request, cache *sql.DB) (duckdb.UUID, error) {
 	// @TODO: should we check for the uuid with previous day's salt?
 	hash := siphash.Hash(key0, key1, []byte(request.UserAgent+request.IP+"salt"+time.Now().Format("01.02.2006")))
-	userUUID, err := searchForUserUUID(hash, cache)
-	if err != nil {
-		return uuid.Nil, err
-	}
+	userUUID := searchForUserUUID(hash, cache)
 	if userUUID == uuid.Nil {
 		userUUID = uuid.New()
-		err = insertUserUUID(hash, userUUID, cache)
+		err := insertUserUUID(hash, userUUID, cache)
 		if err != nil {
-			return uuid.Nil, err
+			fmt.Println("error inserting user id in cache", err)
+			return duckdb.UUID{}, err
 		}
 	}
-	return userUUID, nil
+	return duckdb.UUID(userUUID), nil
 }
 
 // @TODO: I'm pretty sure that NewPageview shouldn't return session. smells bad, but ok for now
@@ -125,11 +129,13 @@ func NewPageview(request *Request, cache *sql.DB, geoDB *geoip2.Reader) (*Sessio
 
 	userUUID, err := generateUserId(request, cache)
 	if err != nil {
+		fmt.Println("error generating user id", err)
 		return nil, nil, err
 	}
 
 	record, err := geoDB.City(net.ParseIP(request.IP))
 	if err != nil {
+		fmt.Println("error getting geo data", err)
 		return nil, nil, err
 	}
 
@@ -163,6 +169,7 @@ func NewPageview(request *Request, cache *sql.DB, geoDB *geoip2.Reader) (*Sessio
 	session, err := updateOrCreateSession(pageview, cache)
 
 	if err != nil {
+		fmt.Println("error updating or creating session", err)
 		return nil, nil, err
 	}
 

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/Dimirolz/humble/models"
+	"github.com/google/uuid"
 	"github.com/marcboeker/go-duckdb"
 )
 
@@ -103,8 +104,14 @@ func (b *Buffer) flushUpdatedSessions() {
 	defer stmt.Close()
 
 	for _, session := range b.updatedSessions {
-		_, err := stmt.ExecContext(b.ctx,
-			session.ExitPage, session.PageviewTimestamp, session.IsBounce, session.SessionID,
+		// @TODO: looks like a papercut
+		sessionID, err := uuid.Parse(models.ToString(session.SessionID))
+		if err != nil {
+			fmt.Println("error parsing sessionID", err)
+			panic(err)
+		}
+		_, err = stmt.ExecContext(b.ctx,
+			session.ExitPage, session.PageviewTimestamp, session.IsBounce, sessionID,
 		)
 		if err != nil {
 			tx.Rollback()

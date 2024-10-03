@@ -20,9 +20,9 @@ func seedPageviews() []*models.Pageview {
 
 	days := 30
 
-	var uniqueUserIDs []uuid.UUID
+	var uniqueUserIDs []duckdb.UUID
 	for i := 0; i < 1000*days; i++ {
-		uniqueUserIDs = append(uniqueUserIDs, uuid.New())
+		uniqueUserIDs = append(uniqueUserIDs, duckdb.UUID(uuid.New()))
 	}
 
 	for i := 0; i < days; i++ {
@@ -60,7 +60,7 @@ func seedSessions(pageviews []*models.Pageview) []*models.Session {
 
 	for _, pageview := range pageviews {
 		session := &models.Session{
-			SessionID:      uuid.New(),
+			SessionID:      duckdb.UUID(uuid.New()),
 			Hostname:       pageview.Hostname,
 			Duration:       uint32(rand.Intn(500)),
 			Start:          pageview.Timestamp,
