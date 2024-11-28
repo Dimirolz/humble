@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/Dimirolz/humble/depot"
 	"github.com/Dimirolz/humble/models"
 	"github.com/google/uuid"
 	"github.com/marcboeker/go-duckdb"
@@ -29,14 +30,14 @@ type Buffer struct {
 	ctx context.Context
 }
 
-func NewBuffer(conn driver.Conn, db *sql.DB) *Buffer {
+func NewBuffer(dp *depot.Depot) *Buffer {
 	// @TODO: should we make channel buffered? what is the size of the buffer?
 	// @NOTE: buffer helps a lot. but how much memory it's eating?
 	workerCh := make(chan data, 10_000)
 	ctx := context.Background()
 	store := Buffer{
-		conn:     conn,
-		db:       db,
+		conn:     dp.Appender(),
+		db:       dp.ADB(),
 		workerCh: workerCh,
 		ctx:      ctx,
 	}

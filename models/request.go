@@ -2,10 +2,13 @@ package models
 
 import (
 	"errors"
+	"fmt"
 	"net"
-	"net/http"
 	"net/url"
 	"time"
+
+	"github.com/Dimirolz/humble/payloads"
+	"github.com/labstack/echo/v4"
 )
 
 // @TODO: change types for something better
@@ -70,32 +73,31 @@ func parseIP(userIP string) string {
 	return ip
 }
 
-func NewRequest(r *http.Request, body map[string]any) (*Request, error) {
+func NewRequest(c echo.Context, body payloads.BodyPayload) (*Request, error) {
 
-	err := validateUserAgent(r.UserAgent())
+	err := validateUserAgent(c.Request().UserAgent())
 	if err != nil {
 		return nil, err
 	}
 
-	queryParams := parseQuery(body["u"].(string))
-	hostName, pathName := parseHost(body["u"].(string))
+	queryParams := parseQuery(body.Url)
+	hostName, pathName := parseHost(body.Url)
 
-	// @TODO: fix this hack for fly.io for something more general
-	ipStr := r.Header.Get("Fly-Client-Ip")
-	if ipStr == "" {
-		ipStr = r.RemoteAddr
-	}
+	ip := c.RealIP()
 
-	referrerHostname, referrerPathname := parseReferrer(body["r"].(string))
-	siteID, err := parseSiteID(body["d"].(string))
+	// TODO: delete after check
+	fmt.Println("Real IP", ip)
+
+	referrerHostname, referrerPathname := parseReferrer(body.Referrer)
+	siteID, err := parseSiteID(body.SiteID)
 	if err != nil {
 		return nil, err
 	}
 
 	return &Request{
 		SiteID:           siteID,
-		UserAgent:        r.UserAgent(),
-		IP:               parseIP(ipStr),
+		UserAgent:        c.Request().UserAgent(),
+		IP:               parseIP(ip),
 		Hostname:         hostName,
 		Pathname:         pathName,
 		QueryParams:      queryParams,

@@ -1,7 +1,6 @@
 package handlers
 
 import (
-	"encoding/json"
 	"fmt"
 	"log"
 	"net/http"
@@ -9,6 +8,7 @@ import (
 
 	"github.com/Dimirolz/humble/services"
 	"github.com/Dimirolz/humble/utils"
+	"github.com/labstack/echo/v4"
 )
 
 type DashboardHandler struct {
@@ -19,11 +19,10 @@ func NewDashboardHandler(analyticsService *services.AnalyticsService) *Dashboard
 	return &DashboardHandler{analyticsService: analyticsService}
 }
 
-func (h *DashboardHandler) HandlePages(w http.ResponseWriter, r *http.Request) {
-	fromDate, toDate, err := parseDateRange(r)
+func (h *DashboardHandler) HandlePages(c echo.Context) error {
+	fromDate, toDate, err := parseDateRange(c.Request())
 	if err != nil {
-		respondWithError(w, http.StatusBadRequest, err.Error())
-		return
+		return echo.NewHTTPError(http.StatusBadRequest, err.Error())
 	}
 
 	startAll := time.Now()
@@ -74,9 +73,7 @@ func (h *DashboardHandler) HandlePages(w http.ResponseWriter, r *http.Request) {
 	for i := 0; i < 3; i++ {
 		select {
 		case err := <-errors:
-			http.Error(w, "Failed to fetch page data", http.StatusInternalServerError)
-			log.Fatal(err)
-			return
+			return echo.NewHTTPError(http.StatusInternalServerError, err.Error())
 		case result := <-results:
 			if result.entryPages != nil {
 				data.entryPages = result.entryPages
@@ -93,25 +90,19 @@ func (h *DashboardHandler) HandlePages(w http.ResponseWriter, r *http.Request) {
 	fmt.Println(time.Since(startAll), "all pages")
 	utils.PrintMemUsage()
 
-	resp := map[string][]services.Page{
+	response := map[string][]services.Page{
 		"entry_pages": data.entryPages,
 		"top_pages":   data.topPages,
 		"exit_pages":  data.exitPages,
 	}
 
-	response, err := json.Marshal(resp)
-	if err != nil {
-		http.Error(w, "Error marshaling entry pages", http.StatusInternalServerError)
-		return
-	}
-	w.Write(response)
+	return c.JSON(http.StatusOK, response)
 }
 
-func (h *DashboardHandler) HandleLocations(w http.ResponseWriter, r *http.Request) {
-	fromDate, toDate, err := parseDateRange(r)
+func (h *DashboardHandler) HandleLocations(c echo.Context) error {
+	fromDate, toDate, err := parseDateRange(c.Request())
 	if err != nil {
-		respondWithError(w, http.StatusBadRequest, err.Error())
-		return
+		return echo.NewHTTPError(http.StatusBadRequest, err.Error())
 	}
 
 	startAll := time.Now()
@@ -150,9 +141,7 @@ func (h *DashboardHandler) HandleLocations(w http.ResponseWriter, r *http.Reques
 	for i := 0; i < 2; i++ {
 		select {
 		case err := <-errors:
-			http.Error(w, "Failed to fetch page data", http.StatusInternalServerError)
-			log.Fatal(err)
-			return
+			return echo.NewHTTPError(http.StatusInternalServerError, err.Error())
 		case result := <-results:
 			if result.cities != nil {
 				data.cities = result.cities
@@ -167,24 +156,18 @@ func (h *DashboardHandler) HandleLocations(w http.ResponseWriter, r *http.Reques
 	utils.PrintMemUsage()
 
 	// @TODO: better type for response
-	resp := map[string]any{
+	response := map[string]any{
 		"cities":    data.cities,
 		"countries": data.countries,
 	}
 
-	response, err := json.Marshal(resp)
-	if err != nil {
-		http.Error(w, "Error marshaling entry pages", http.StatusInternalServerError)
-		return
-	}
-	w.Write(response)
+	return c.JSON(http.StatusOK, response)
 }
 
-func (h *DashboardHandler) HandleDevices(w http.ResponseWriter, r *http.Request) {
-	fromDate, toDate, err := parseDateRange(r)
+func (h *DashboardHandler) HandleDevices(c echo.Context) error {
+	fromDate, toDate, err := parseDateRange(c.Request())
 	if err != nil {
-		respondWithError(w, http.StatusBadRequest, err.Error())
-		return
+		return echo.NewHTTPError(http.StatusBadRequest, err.Error())
 	}
 
 	startAll := time.Now()
@@ -235,9 +218,7 @@ func (h *DashboardHandler) HandleDevices(w http.ResponseWriter, r *http.Request)
 	for i := 0; i < 3; i++ {
 		select {
 		case err := <-errors:
-			http.Error(w, "Failed to fetch page data", http.StatusInternalServerError)
-			log.Fatal(err)
-			return
+			return echo.NewHTTPError(http.StatusInternalServerError, err.Error())
 		case result := <-results:
 			if result.browsers != nil {
 				data.browsers = result.browsers
@@ -255,25 +236,19 @@ func (h *DashboardHandler) HandleDevices(w http.ResponseWriter, r *http.Request)
 	utils.PrintMemUsage()
 
 	// @TODO: better type for response
-	resp := map[string]any{
+	response := map[string]any{
 		"browsers":         data.browsers,
 		"operating_system": data.operatingSystems,
 		"device_sizes":     data.deviceSizes,
 	}
 
-	response, err := json.Marshal(resp)
-	if err != nil {
-		http.Error(w, "Error marshaling entry pages", http.StatusInternalServerError)
-		return
-	}
-	w.Write(response)
+	return c.JSON(http.StatusOK, response)
 }
 
-func (h *DashboardHandler) HandleTopStats(w http.ResponseWriter, r *http.Request) {
-	fromDate, toDate, err := parseDateRange(r)
+func (h *DashboardHandler) HandleTopStats(c echo.Context) error {
+	fromDate, toDate, err := parseDateRange(c.Request())
 	if err != nil {
-		respondWithError(w, http.StatusBadRequest, err.Error())
-		return
+		return echo.NewHTTPError(http.StatusBadRequest, err.Error())
 	}
 
 	var dateLabels []string
@@ -373,9 +348,7 @@ func (h *DashboardHandler) HandleTopStats(w http.ResponseWriter, r *http.Request
 	for i := 0; i < 6; i++ {
 		select {
 		case err := <-errorChan:
-			http.Error(w, "Failed to fetch data", http.StatusInternalServerError)
-			log.Fatal(err)
-			return
+			return echo.NewHTTPError(http.StatusInternalServerError, err.Error())
 		case visitors := <-uniqueVisitorsChan:
 			res.uniqueVisitors = visitors
 		case visits := <-totalVisitsChan:
@@ -461,7 +434,7 @@ func (h *DashboardHandler) HandleTopStats(w http.ResponseWriter, r *http.Request
 	averageVisitDurationAvg := utils.Avg(res.averageVisitDuration)
 	bounceRateAvg := utils.Avg(res.bounceRate)
 
-	data, err := json.Marshal(map[string]any{
+	data := map[string]any{
 		"from":   fromDate.Format("2006-01-02"),
 		"to":     toDate.Format("2006-01-02"),
 		"labels": dateLabels,
@@ -509,12 +482,8 @@ func (h *DashboardHandler) HandleTopStats(w http.ResponseWriter, r *http.Request
 				"plot":         bounceRatePlot,
 			},
 		},
-	})
-	if err != nil {
-		http.Error(w, "Failed to marshal data", http.StatusInternalServerError)
-		return
 	}
-	w.Write(data)
+	return c.JSON(http.StatusOK, data)
 }
 
 func parseDateRange(r *http.Request) (time.Time, time.Time, error) {
@@ -540,15 +509,4 @@ func parseDateRange(r *http.Request) (time.Time, time.Time, error) {
 	}
 
 	return fromDate, toDate, nil
-}
-
-func respondWithJSON(w http.ResponseWriter, code int, payload interface{}) {
-	response, _ := json.Marshal(payload)
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(code)
-	w.Write(response)
-}
-
-func respondWithError(w http.ResponseWriter, code int, message string) {
-	respondWithJSON(w, code, map[string]string{"error": message})
 }

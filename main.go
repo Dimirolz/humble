@@ -1,14 +1,14 @@
 package main
 
 import (
-	"fmt"
-	"log"
-	"net/http"
+	"time"
 
 	"github.com/Dimirolz/humble/buffer"
 	"github.com/Dimirolz/humble/depot"
 	"github.com/Dimirolz/humble/handlers"
 	"github.com/Dimirolz/humble/services"
+	"github.com/labstack/echo/v4"
+	"github.com/labstack/echo/v4/middleware"
 	_ "github.com/mattn/go-sqlite3"
 )
 
@@ -16,56 +16,41 @@ import (
 func main() {
 	dp := depot.New()
 
-	// @NOTE: for dev
-	// err = SeedDuckDB(conn)
-	// if err != nil {
-	// 	panic(err)
-	// }
+	buffer := buffer.NewBuffer(dp)
+	e := echo.New()
+	e.Use(middleware.BodyLimit("2M"))
+	e.Use(middleware.CORS())
+	// TODO: check that this is working
+	e.Use(middleware.TimeoutWithConfig(middleware.TimeoutConfig{
+		ErrorMessage: "Timeout",
+		Timeout:      30 * time.Second,
+	}))
 
-	buffer := buffer.NewBuffer(dp.Appender(), dp.DB())
-	mux := http.NewServeMux()
-
-	ingestHandler := handlers.NewIngestHandler(dp.DB(), dp.Geo(), buffer, dp.Cache())
-	authHandler := handlers.NewAuthHandler(dp.DB())
-	analyticsService := services.NewAnalyticsService(dp.DB())
+	// TODO: I'm not sure about sending everywhere directly depot
+	ingestHandler := handlers.NewIngestHandler(dp, buffer)
+	authHandler := handlers.NewAuthHandler(dp)
+	analyticsService := services.NewAnalyticsService(dp.ADB())
 	dashboardHandler := handlers.NewDashboardHandler(analyticsService)
 
 	// Define your routes
-	mux.HandleFunc("POST /api/hit", ingestHandler.HandleIngest)
-	mux.HandleFunc("GET /api/users", authHandler.HandleUsers)
-	mux.HandleFunc("POST /api/users", authHandler.HandleCreateUser)
-	mux.HandleFunc("POST /api/refresh", authHandler.HandleRefreshToken)
-	mux.HandleFunc("POST /api/login", authHandler.HandleLogin)
-	mux.HandleFunc("POST /api/logout", authHandler.HandleLogout)
+	apiGroup := e.Group("/api")
+	apiGroup.POST("/api/hit", ingestHandler.HandleIngest)
+
+	authGroup := apiGroup.Group("")
+	authGroup.GET("/users", authHandler.HandleUsers)
+	authGroup.POST("/users", authHandler.HandleCreateUser)
+	authGroup.POST("/refresh", authHandler.HandleRefreshToken)
+	authGroup.POST("/login", authHandler.HandleLogin)
+	authGroup.POST("/logout", authHandler.HandleLogout)
 
 	// Apply AuthMiddleware to dashboard handlers
-	mux.HandleFunc("GET /api/pages", handlers.AuthMiddleware(dashboardHandler.HandlePages))
-	mux.HandleFunc("GET /api/locations", handlers.AuthMiddleware(dashboardHandler.HandleLocations))
-	mux.HandleFunc("GET /api/devices", handlers.AuthMiddleware(dashboardHandler.HandleDevices))
-	mux.HandleFunc("GET /api/top-stats", handlers.AuthMiddleware(dashboardHandler.HandleTopStats))
+	dashboardGroup := apiGroup.Group("")
+	dashboardGroup.Use(handlers.AuthMiddleware)
+	dashboardGroup.GET("/pages", dashboardHandler.HandlePages)
+	dashboardGroup.GET("/locations", dashboardHandler.HandleLocations)
+	dashboardGroup.GET("/devices", dashboardHandler.HandleDevices)
+	dashboardGroup.GET("/top-stats", dashboardHandler.HandleTopStats)
 
-	// Create the CORS middleware
-	corsMiddleware := func(next http.Handler) http.Handler {
-		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			w.Header().Set("Access-Control-Allow-Origin", "*")
-			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-			w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization")
-
-			if r.Method == "OPTIONS" {
-				w.WriteHeader(http.StatusOK)
-				return
-			}
-
-			next.ServeHTTP(w, r)
-		})
-	}
-
-	// Wrap the entire mux with the CORS middleware
-	corsHandler := corsMiddleware(mux)
-
-	fmt.Println("Server is running on port 8080")
-	err := http.ListenAndServe(":8080", corsHandler)
-	if err != nil {
-		log.Fatal(err)
-	}
+	// TODO: consider HTTPS by default with autoTls
+	e.Logger.Fatal(e.Start(":8080"))
 }

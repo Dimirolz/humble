@@ -2,11 +2,13 @@ package handlers
 
 import (
 	"database/sql"
-	"encoding/json"
 	"net/http"
 
 	"github.com/Dimirolz/humble/buffer"
+	"github.com/Dimirolz/humble/depot"
 	"github.com/Dimirolz/humble/models"
+	"github.com/Dimirolz/humble/payloads"
+	"github.com/labstack/echo/v4"
 	"github.com/oschwald/geoip2-golang"
 )
 
@@ -17,31 +19,26 @@ type IngestHandler struct {
 	cacheDB *sql.DB
 }
 
-func NewIngestHandler(db *sql.DB, geoDB *geoip2.Reader, buffer *buffer.Buffer, cacheDB *sql.DB) *IngestHandler {
-	return &IngestHandler{db: db, geoDB: geoDB, buffer: buffer, cacheDB: cacheDB}
+func NewIngestHandler(dp *depot.Depot, buffer *buffer.Buffer) *IngestHandler {
+	return &IngestHandler{db: dp.DB(), geoDB: dp.Geo(), buffer: buffer, cacheDB: dp.Cache()}
 }
 
-func (h *IngestHandler) HandleIngest(w http.ResponseWriter, r *http.Request) {
-	// @NOTE: we should be carefull and do not read too much data - 8mb? MaxBytesReader?
-	// @NOTE: we should wait some limited period of time while reading it - 15s? Context?
-	// currently I will continue with this naive approach
-	var bodyData map[string]any
-	if err := json.NewDecoder(r.Body).Decode(&bodyData); err != nil {
-		http.Error(w, "error decoding request body", http.StatusNotFound)
-		return
-	}
-
-	request, err := models.NewRequest(r, bodyData)
+func (h *IngestHandler) HandleIngest(c echo.Context) error {
+	var bodyPayload payloads.BodyPayload
+	err := (&echo.DefaultBinder{}).BindBody(c, &bodyPayload)
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
+		return echo.NewHTTPError(http.StatusBadRequest, "Something went wrong parsing body")
 	}
 
-	// TODO: add cacheDB = sqlite with indexes and WAL
+	request, err := models.NewRequest(c, bodyPayload)
+	if err != nil {
+		return echo.NewHTTPError(http.StatusBadRequest, "Something went wrong creating request")
+	}
+
 	session, pageview, err := models.NewPageview(request, h.cacheDB, h.geoDB)
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
+		// TODO: should we even handle this error? What is the best way?
+		return echo.NewHTTPError(http.StatusBadRequest, "Something went wrong creating pageview")
 	}
 
 	h.buffer.AddData(pageview, session)
@@ -52,5 +49,5 @@ func (h *IngestHandler) HandleIngest(w http.ResponseWriter, r *http.Request) {
 	// 2.1. We update or create a session
 	// 2.2. We put Session to the buffer
 	// 3. We put Pageview to the buffer -
-	w.Write([]byte("Hello, world!"))
+	return c.NoContent(http.StatusOK)
 }
