@@ -1,12 +1,12 @@
 package models
 
 import (
-	"database/sql"
 	"encoding/hex"
 	"fmt"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jmoiron/sqlx"
 	"github.com/marcboeker/go-duckdb"
 )
 
@@ -86,7 +86,7 @@ func createSessionFromPageview(pageview *Pageview) *Session {
 	}
 }
 
-func searchSessionInCache(userID uuid.UUID, cache *sql.DB) uuid.UUID {
+func searchSessionInCache(userID uuid.UUID, cache *sqlx.DB) uuid.UUID {
 	var sessionID string
 
 	row := cache.QueryRow("SELECT session_id FROM sessions_cache WHERE user_id = ?", userID.String())
@@ -122,7 +122,7 @@ func encodeHex(dst []byte, uuid duckdb.UUID) {
 	hex.Encode(dst[24:], uuid[10:])
 }
 
-func updateOrCreateSession(pageview *Pageview, cache *sql.DB) (*Session, error) {
+func updateOrCreateSession(pageview *Pageview, cache *sqlx.DB) (*Session, error) {
 	userID, err := uuid.Parse(ToString(pageview.UserID))
 	if err != nil {
 		fmt.Println("error parsing userID", err)

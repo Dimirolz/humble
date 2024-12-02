@@ -1,8 +1,10 @@
 package migrate
 
-import "database/sql"
+import (
+	"github.com/jmoiron/sqlx"
+)
 
-func MigrateDuckDB(db *sql.DB) error {
+func MigrateDuckDB(db *sqlx.DB) error {
 	queries := []string{
 		`CREATE TABLE IF NOT EXISTS pageviews (
 			user_id UUID,
@@ -70,7 +72,7 @@ func MigrateDuckDB(db *sql.DB) error {
 	return nil
 }
 
-func MigrateSQLiteDB(db *sql.DB) error {
+func MigrateSQLiteDB(db *sqlx.DB) error {
 	queries := []string{
 		`CREATE TABLE IF NOT EXISTS users (
 			id INTEGER PRIMARY KEY,
@@ -89,7 +91,7 @@ func MigrateSQLiteDB(db *sql.DB) error {
 	return nil
 }
 
-func MigrateCacheDB(db *sql.DB) error {
+func MigrateCacheDB(db *sqlx.DB) error {
 	// @TODO: maybe blobs can be faster and smaller on disk
 	queries := []string{
 		`CREATE TABLE IF NOT EXISTS user_cache (

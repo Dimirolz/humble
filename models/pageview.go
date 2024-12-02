@@ -1,7 +1,6 @@
 package models
 
 import (
-	"database/sql"
 	"fmt"
 	"math/rand"
 	"net"
@@ -11,6 +10,7 @@ import (
 
 	"github.com/dchest/siphash"
 	"github.com/google/uuid"
+	"github.com/jmoiron/sqlx"
 	"github.com/marcboeker/go-duckdb"
 	"github.com/mileusna/useragent"
 	"github.com/oschwald/geoip2-golang"
@@ -83,7 +83,7 @@ func parseUTM(query url.Values) (string, string, string, string, string) {
 }
 
 // @TODO: move it to cache package
-func searchForUserUUID(hash uint64, cache *sql.DB) uuid.UUID {
+func searchForUserUUID(hash uint64, cache *sqlx.DB) uuid.UUID {
 	hashStr := strconv.FormatUint(hash, 10)
 	row := cache.QueryRow("SELECT uuid FROM user_cache WHERE hash = ?", hashStr)
 	var userUUID string
@@ -95,7 +95,7 @@ func searchForUserUUID(hash uint64, cache *sql.DB) uuid.UUID {
 }
 
 // @TODO: move it to cache package
-func insertUserUUID(hash uint64, userUUID uuid.UUID, cache *sql.DB) error {
+func insertUserUUID(hash uint64, userUUID uuid.UUID, cache *sqlx.DB) error {
 	hashStr := strconv.FormatUint(hash, 10)
 	_, err := cache.Exec("INSERT INTO user_cache (hash, uuid, delete_at) VALUES (?, ?, ?)", hashStr, userUUID.String(), time.Now().Add(time.Hour*24))
 	if err != nil {
@@ -105,7 +105,7 @@ func insertUserUUID(hash uint64, userUUID uuid.UUID, cache *sql.DB) error {
 	return nil
 }
 
-func generateUserId(request *Request, cache *sql.DB) (duckdb.UUID, error) {
+func generateUserId(request *Request, cache *sqlx.DB) (duckdb.UUID, error) {
 	// @TODO: should we check for the uuid with previous day's salt?
 	hash := siphash.Hash(key0, key1, []byte(request.UserAgent+request.IP+"salt"+time.Now().Format("01.02.2006")))
 	userUUID := searchForUserUUID(hash, cache)
@@ -121,7 +121,7 @@ func generateUserId(request *Request, cache *sql.DB) (duckdb.UUID, error) {
 }
 
 // @TODO: I'm pretty sure that NewPageview shouldn't return session. smells bad, but ok for now
-func NewPageview(request *Request, cache *sql.DB, geoDB *geoip2.Reader) (*Session, *Pageview, error) {
+func NewPageview(request *Request, cache *sqlx.DB, geoDB *geoip2.Reader) (*Session, *Pageview, error) {
 
 	os, osVersion, browser, browserVersion, device := parseUserAgent(request.UserAgent)
 

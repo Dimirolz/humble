@@ -14,12 +14,13 @@ import (
 	"github.com/Dimirolz/humble/payloads"
 	"github.com/Dimirolz/humble/utils"
 	"github.com/golang-jwt/jwt/v5"
+	"github.com/jmoiron/sqlx"
 	"github.com/labstack/echo/v4"
 	"golang.org/x/crypto/bcrypt"
 )
 
 type AuthHandler struct {
-	db *sql.DB
+	db *sqlx.DB
 }
 
 func NewAuthHandler(dp *depot.Depot) *AuthHandler {

@@ -2,7 +2,6 @@ package buffer
 
 import (
 	"context"
-	"database/sql"
 	"database/sql/driver"
 	"fmt"
 	"time"
@@ -10,6 +9,7 @@ import (
 	"github.com/Dimirolz/humble/depot"
 	"github.com/Dimirolz/humble/models"
 	"github.com/google/uuid"
+	"github.com/jmoiron/sqlx"
 	"github.com/marcboeker/go-duckdb"
 )
 
@@ -21,7 +21,7 @@ type data struct {
 // @TODO: should I name it BufferStore?
 type Buffer struct {
 	conn            driver.Conn
-	db              *sql.DB
+	db              *sqlx.DB
 	workerCh        chan data
 	pageviews       []*models.Pageview
 	newSessions     []*models.Session

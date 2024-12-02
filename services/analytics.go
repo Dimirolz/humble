@@ -1,11 +1,11 @@
 package services
 
 import (
-	"database/sql"
 	"sort"
 	"time"
 
 	"github.com/Dimirolz/humble/utils"
+	"github.com/jmoiron/sqlx"
 	_ "github.com/marcboeker/go-duckdb"
 )
 
@@ -23,15 +23,15 @@ type Country = AnalyticsCount
 type City = AnalyticsCount
 
 type AnalyticsService struct {
-	db *sql.DB
+	db *sqlx.DB
 }
 
-func NewAnalyticsService(db *sql.DB) *AnalyticsService {
+func NewAnalyticsService(db *sqlx.DB) *AnalyticsService {
 	return &AnalyticsService{db: db}
 }
 
 // Generic method for fetching count-based analytics
-func getCountAnalytics(query string, fromDate, toDate time.Time, db *sql.DB) ([]AnalyticsCount, error) {
+func getCountAnalytics(query string, fromDate, toDate time.Time, db *sqlx.DB) ([]AnalyticsCount, error) {
 	rows, err := db.Query(query, fromDate, toDate)
 	if err != nil {
 		return nil, err
@@ -183,7 +183,7 @@ func (a *AnalyticsService) GetTopPages(fromDate, toDate time.Time) ([]Page, erro
 }
 
 // Generic method for time-based analytics
-func getTimeBasedAnalytics[T float32 | int](query string, fromDate, toDate time.Time, db *sql.DB) (map[time.Time]T, error) {
+func getTimeBasedAnalytics[T float32 | int](query string, fromDate, toDate time.Time, db *sqlx.DB) (map[time.Time]T, error) {
 	rows, err := db.Query(query, fromDate, toDate)
 	if err != nil {
 		return nil, err

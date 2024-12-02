@@ -1,22 +1,22 @@
 package handlers
 
 import (
-	"database/sql"
 	"net/http"
 
 	"github.com/Dimirolz/humble/buffer"
 	"github.com/Dimirolz/humble/depot"
 	"github.com/Dimirolz/humble/models"
 	"github.com/Dimirolz/humble/payloads"
+	"github.com/jmoiron/sqlx"
 	"github.com/labstack/echo/v4"
 	"github.com/oschwald/geoip2-golang"
 )
 
 type IngestHandler struct {
-	db      *sql.DB
+	db      *sqlx.DB
 	geoDB   *geoip2.Reader
 	buffer  *buffer.Buffer
-	cacheDB *sql.DB
+	cacheDB *sqlx.DB
 }
 
 func NewIngestHandler(dp *depot.Depot, buffer *buffer.Buffer) *IngestHandler {

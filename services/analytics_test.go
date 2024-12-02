@@ -1,17 +1,17 @@
 package services
 
 import (
-	"database/sql"
 	"testing"
 	"time"
 
 	"github.com/Dimirolz/humble/migrate"
+	"github.com/jmoiron/sqlx"
 	"github.com/stretchr/testify/assert"
 )
 
 // setupTestDB sets up an in-memory DuckDB database for testing
-func setupTestDB(t *testing.T) (*sql.DB, func()) {
-	db, err := sql.Open("duckdb", "")
+func setupTestDB(t *testing.T) (*sqlx.DB, func()) {
+	db, err := sqlx.Open("duckdb", "")
 	if err != nil {
 		t.Fatalf("Failed to open in-memory DuckDB: %v", err)
 	}
@@ -60,7 +60,7 @@ func TestAnalytics(t *testing.T) {
 }
 
 // insertTestData is a generic function to insert test data
-func insertTestData(t *testing.T, db *sql.DB, query string, data []interface{}) {
+func insertTestData(t *testing.T, db *sqlx.DB, query string, data []interface{}) {
 	for _, d := range data {
 		_, err := db.Exec(query, d.([]interface{})...)
 		if err != nil {

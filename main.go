@@ -32,7 +32,6 @@ func main() {
 	analyticsService := services.NewAnalyticsService(dp.ADB())
 	dashboardHandler := handlers.NewDashboardHandler(analyticsService)
 
-	// Define your routes
 	apiGroup := e.Group("/api")
 	apiGroup.POST("/api/hit", ingestHandler.HandleIngest)
 
@@ -43,8 +42,8 @@ func main() {
 	authGroup.POST("/login", authHandler.HandleLogin)
 	authGroup.POST("/logout", authHandler.HandleLogout)
 
-	// Apply AuthMiddleware to dashboard handlers
 	dashboardGroup := apiGroup.Group("")
+	// Apply AuthMiddleware to dashboard handlers
 	dashboardGroup.Use(handlers.AuthMiddleware)
 	dashboardGroup.GET("/pages", dashboardHandler.HandlePages)
 	dashboardGroup.GET("/locations", dashboardHandler.HandleLocations)
