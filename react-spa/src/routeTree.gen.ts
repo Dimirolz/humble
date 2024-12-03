@@ -13,6 +13,7 @@
 import { Route as rootRoute } from './routes/__root'
 import { Route as SignupImport } from './routes/signup'
 import { Route as LoginImport } from './routes/login'
+import { Route as IndexOldImport } from './routes/index-old'
 import { Route as IndexImport } from './routes/index'
 
 // Create/Update Routes
@@ -24,6 +25,11 @@ const SignupRoute = SignupImport.update({
 
 const LoginRoute = LoginImport.update({
   path: '/login',
+  getParentRoute: () => rootRoute,
+} as any)
+
+const IndexOldRoute = IndexOldImport.update({
+  path: '/index-old',
   getParentRoute: () => rootRoute,
 } as any)
 
@@ -41,6 +47,13 @@ declare module '@tanstack/react-router' {
       path: '/'
       fullPath: '/'
       preLoaderRoute: typeof IndexImport
+      parentRoute: typeof rootRoute
+    }
+    '/index-old': {
+      id: '/index-old'
+      path: '/index-old'
+      fullPath: '/index-old'
+      preLoaderRoute: typeof IndexOldImport
       parentRoute: typeof rootRoute
     }
     '/login': {
@@ -64,12 +77,14 @@ declare module '@tanstack/react-router' {
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
+  '/index-old': typeof IndexOldRoute
   '/login': typeof LoginRoute
   '/signup': typeof SignupRoute
 }
 
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
+  '/index-old': typeof IndexOldRoute
   '/login': typeof LoginRoute
   '/signup': typeof SignupRoute
 }
@@ -77,27 +92,30 @@ export interface FileRoutesByTo {
 export interface FileRoutesById {
   __root__: typeof rootRoute
   '/': typeof IndexRoute
+  '/index-old': typeof IndexOldRoute
   '/login': typeof LoginRoute
   '/signup': typeof SignupRoute
 }
 
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/' | '/login' | '/signup'
+  fullPaths: '/' | '/index-old' | '/login' | '/signup'
   fileRoutesByTo: FileRoutesByTo
-  to: '/' | '/login' | '/signup'
-  id: '__root__' | '/' | '/login' | '/signup'
+  to: '/' | '/index-old' | '/login' | '/signup'
+  id: '__root__' | '/' | '/index-old' | '/login' | '/signup'
   fileRoutesById: FileRoutesById
 }
 
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
+  IndexOldRoute: typeof IndexOldRoute
   LoginRoute: typeof LoginRoute
   SignupRoute: typeof SignupRoute
 }
 
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
+  IndexOldRoute: IndexOldRoute,
   LoginRoute: LoginRoute,
   SignupRoute: SignupRoute,
 }
@@ -115,12 +133,16 @@ export const routeTree = rootRoute
       "filePath": "__root.tsx",
       "children": [
         "/",
+        "/index-old",
         "/login",
         "/signup"
       ]
     },
     "/": {
       "filePath": "index.tsx"
+    },
+    "/index-old": {
+      "filePath": "index-old.tsx"
     },
     "/login": {
       "filePath": "login.tsx"

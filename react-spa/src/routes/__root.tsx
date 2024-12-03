@@ -2,7 +2,6 @@ import { QueryClient } from '@tanstack/react-query';
 import { ReactQueryDevtools } from '@tanstack/react-query-devtools';
 import {
   createRootRouteWithContext,
-  Link,
   Outlet,
 } from '@tanstack/react-router';
 import React, { Suspense } from 'react';
