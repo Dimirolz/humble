@@ -1,5 +1,10 @@
 import { createFileRoute } from "@tanstack/react-router"
 import MoonIcon from '../assets/moon.svg?react'
+import EyeIcon from '../assets/eyeSmall.svg?react'
+import ReflectIcon from '../assets/reflect.svg?react'
+import TimeIcon from '../assets/timeQuarter.svg?react'
+import BounceIcon from '../assets/signOut.svg?react'
+import UserIcon from '../assets/user.svg?react'
 import FilterIcon from '../assets/filter.svg?react'
 import GlobeIcon from '../assets/globe.svg?react'
 import CalendarIcon from '../assets/calendar.svg?react'
@@ -13,17 +18,50 @@ export const Route = createFileRoute('/')({
 
 function Index() {
     return (
-        <div className="bg-[#1A1A1A] pt-10 h-full w-full text-[#F9F9F9]">
+        <div className="bg-[#1A1A1A] h-full w-full text-[#F9F9F9]">
             <div className="container">
                 <Header />
-                {/* <Metrics /> */}
+                <Metrics />
             </div>
         </div>
     )
 }
 
 const Metrics = () => {
-    // TODO: continue there
+    return (
+        <section className="flex rounded-[24px] overflow-hidden gap-1">
+            <Metric icon={<EyeIcon />} label="Total Views" value="14.6k" change="-2.3k" isChangeNegative={true} />
+            <Metric icon={<UserIcon />} label="Total Visitors" value="3.6k" change="-118" isChangeNegative={true} />
+            <Metric icon={<ReflectIcon />} label="Views per Visits" value="4.3" change="+0.8" />
+            <Metric icon={<TimeIcon />} label="Visit Duration" value="3:02" change="+0:08" />
+            <Metric icon={<BounceIcon />} label="Bounce Rate" value="35.4%" change="+3.8%" isChangeNegative />
+        </section>
+    )
+}
+
+interface IMetricProps {
+    icon: ReactNode
+    label: string
+    value: string
+    change: string
+    isChangeNegative?: boolean
+}
+
+const Metric = ({ icon, label, value, change, isChangeNegative }: IMetricProps) => {
+    return (
+        <div className={cn("flex bg-[#282828] p-2 flex-1 items-center justify-center")}>
+            <div className="flex flex-col gap-1">
+                <div className="flex gap-2 items-center">
+                    <div>{icon}</div>
+                    <span className="text-[22px] font-medium">{value}</span>
+                    <div className={cn("text-[#26A055] bg-[#26A0551A] leading-none p-[6px] rounded-[4px] font-semibold", {
+                        "text-[#BB402A] bg-[#BB402A1A]": isChangeNegative
+                    })}>{change}</div>
+                </div>
+                {label}
+            </div>
+        </div>
+    )
 }
 
 const Button = ({ className, active, children }: { className?: string, active?: boolean, children?: ReactNode }) => {
@@ -38,7 +76,7 @@ const Button = ({ className, active, children }: { className?: string, active?: 
 
 const Header = () => {
     return (
-        <div className="flex justify-between">
+        <header className="flex justify-between p-10">
             <div className="flex gap-3 items-center">
                 <GlobeIcon />
                 <div className="flex items-end gap-3">
@@ -80,6 +118,6 @@ const Header = () => {
                     </Button>
                 </div>
             </div>
-        </div>
+        </header>
     )
 }
