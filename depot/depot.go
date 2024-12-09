@@ -16,7 +16,6 @@ import (
 // TODO: better naming
 type Depot struct {
 	// Analytical DB
-	// gpt had genius ideas to name it `analDB` :D
 	aDB *sqlx.DB
 	// DuckDB has appender that gives us the way to append many pageviews at once, fast.
 	appender driver.Conn
@@ -72,7 +71,7 @@ func (d *Depot) Close() {
 }
 
 func initAnalyticalDB() (*sqlx.DB, driver.Conn) {
-	connector, err := duckdb.NewConnector("duckdb.db", nil)
+	connector, err := duckdb.NewConnector("./databases/duckdb.db", nil)
 	if err != nil {
 		panic(err)
 	}
@@ -97,19 +96,18 @@ func initAnalyticalDB() (*sqlx.DB, driver.Conn) {
 // TODO: this should be customizable
 // it really depends which geo service user wants
 func initGeoDB() *geoip2.Reader {
-	pathToGeoDB := "dbip-city.mmdb"
+	pathToGeoDB := "./databases/dbip-city.mmdb"
 	geoDB, err := geoip2.Open(pathToGeoDB)
 	if err != nil {
 		panic(err)
 	}
-	defer geoDB.Close()
 
 	return geoDB
 }
 
 func initCache() *sqlx.DB {
 	// TODO: check that journal_mode is equal wal
-	cache, err := sqlx.Open("sqlite3", "file:cache.db?mode=rwc&_journal_mode=WAL")
+	cache, err := sqlx.Open("sqlite3", "file:./databases/cache.db?mode=rwc&_journal_mode=WAL")
 	if err != nil {
 		panic(err)
 	}
@@ -122,7 +120,7 @@ func initCache() *sqlx.DB {
 }
 
 func initDB() *sqlx.DB {
-	db, err := sqlx.Open("sqlite3", "file:sqlite.db?mode=rwc&_journal_mode=WAL")
+	db, err := sqlx.Open("sqlite3", "file:./databases/sqlite.db?mode=rwc&_journal_mode=WAL")
 	if err != nil {
 		panic(err)
 	}

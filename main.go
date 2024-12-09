@@ -33,7 +33,7 @@ func main() {
 	dashboardHandler := handlers.NewDashboardHandler(analyticsService)
 
 	apiGroup := e.Group("/api")
-	apiGroup.POST("/api/hit", ingestHandler.HandleIngest)
+	apiGroup.POST("/hit", ingestHandler.HandleIngest)
 
 	authGroup := apiGroup.Group("")
 	authGroup.GET("/users", authHandler.HandleUsers)

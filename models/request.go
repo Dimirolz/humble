@@ -2,7 +2,6 @@ package models
 
 import (
 	"errors"
-	"fmt"
 	"net"
 	"net/url"
 	"time"
@@ -84,9 +83,6 @@ func NewRequest(c echo.Context, body payloads.BodyPayload) (*Request, error) {
 	hostName, pathName := parseHost(body.Url)
 
 	ip := c.RealIP()
-
-	// TODO: delete after check
-	fmt.Println("Real IP", ip)
 
 	referrerHostname, referrerPathname := parseReferrer(body.Referrer)
 	siteID, err := parseSiteID(body.SiteID)
