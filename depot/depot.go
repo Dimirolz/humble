@@ -106,11 +106,11 @@ func initGeoDB() *geoip2.Reader {
 }
 
 func initCache() *sqlx.DB {
-	// TODO: check that journal_mode is equal wal
 	cache, err := sqlx.Open("sqlite3", "file:./databases/cache.db?mode=rwc&_journal_mode=WAL")
 	if err != nil {
 		panic(err)
 	}
+
 	err = migrate.MigrateCacheDB(cache)
 	if err != nil {
 		panic(err)
