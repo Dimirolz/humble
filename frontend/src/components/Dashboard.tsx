@@ -99,7 +99,7 @@ const data: ChartData<'line', number[], string> = {
 
 export const Dashboard = () => {
   return (
-    <section className="rounded-[24px] bg-[#282828] mt-6 p-7">
+    <section className="rounded-[24px] bg-[#252629] mt-6 p-7">
       <div className="flex justify-between">
         <h2 className="text-[18px] font-medium">Dashboard</h2>
         <div className="flex gap-2">
