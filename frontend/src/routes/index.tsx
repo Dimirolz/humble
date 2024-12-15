@@ -14,6 +14,7 @@ import SettingsIcon from '../assets/settings.svg?react';
 import { ReactNode } from 'react';
 import { cn } from '../utils';
 import { Dashboard } from '../components/Dashboard';
+import { browserData, deviceData, eventData, locationData, osData, pagesData, sourcesData, utmData } from '../utils/data';
 
 export const Route = createFileRoute('/')({
   component: Index,
@@ -48,10 +49,48 @@ function Index() {
   );
 }
 
+
+const DataTable = () => {
+  return (
+    <table>
+      <thead>
+        <tr>
+          <th className="text-left">Sources</th>
+          <th className="text-right">Views</th>
+          <th className="text-right">Visitors</th>
+          <th className="text-right">Avg time</th>
+          <th className="text-right">Engagement</th>
+        </tr>
+      </thead>
+      <tbody>
+        {utmData.map((utm) => (
+          <tr className="group">
+            <td>
+              <BarItem isLong title={utm.title} percent={utm.views.percent} />
+            </td>
+            <td >
+              <ValueWithPercent className="justify-end" value={utm.views.value} percent={utm.views.percent} />
+            </td>
+            <td >
+              <ValueWithPercent className="justify-end" value={utm.visitors.value} percent={utm.visitors.percent} />
+            </td>
+            <td className="text-right">
+              <span className="text-[18px]">{utm.avgTime}</span>
+            </td>
+            <td className="text-right">
+              <span className="text-[18px]">{utm.engagement}%</span>
+            </td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  )
+}
+
 const TopUTM = () => {
   return (
     <Card title="UTM Tags">
-      {/* TODO: continue there. let's start with simple markup and move from this. divs or tables? */}
+      <DataTable />
     </Card>
   )
 }
@@ -59,26 +98,18 @@ const TopUTM = () => {
 const TopLocations = () => {
   return (
     <Card title="Locations">
-      <DataRow hasBgAccent3Color isFlagIcon icon="/icons/usa.svg" title="USA" value="1.4k" percent={32} />
-      <DataRow hasBgAccent3Color isFlagIcon icon="/icons/germany.svg" title="Germany" value="845" percent={24} />
-      <DataRow hasBgAccent3Color isFlagIcon icon="/icons/belgium.svg" title="Belgium" value="655" percent={20} />
-      <DataRow hasBgAccent3Color isFlagIcon icon="/icons/georgia.svg" title="Georgia" value="349" percent={16} />
-      <DataRow hasBgAccent3Color isFlagIcon icon="/icons/australia.svg" title="Australie" value="221" percent={11} />
-      <DataRow hasBgAccent3Color isFlagIcon icon="/icons/japan.svg" title="Japan" value="143" percent={4} />
-      <DataRow hasBgAccent3Color isFlagIcon icon="/icons/france.svg" title="France" value="143" percent={3} />
+      {locationData.map((location) => (
+        <DataRow hasBgAccent3Color isFlagIcon icon={location.icon} title={location.title} value={location.value} percent={location.percent} />
+      ))}
     </Card>
   )
 }
 const TopEvents = () => {
   return (
     <Card title="Events">
-      <DataRow variant="short" title="Logged in" value="226" />
-      <DataRow variant="short" title="Affiliate" value="198" />
-      <DataRow variant="short" title="Registration completed" value="174" />
-      <DataRow variant="short" title="Logged out" value="155" />
-      <DataRow variant="short" title="Registration" value="134" />
-      <DataRow variant="short" title="Member invited" value="121" />
-      <DataRow variant="short" title="Resent registration email" value="98" />
+      {eventData.map((event) => (
+        <DataRow variant="short" title={event.title} value={event.value} />
+      ))}
     </Card>
   )
 }
@@ -86,32 +117,27 @@ const TopEvents = () => {
 const TopBrowsers = () => {
   return (
     <Card title="Browsers">
-      <DataRow icon="/icons/chrome.svg" variant="short" title="Chrome" value="443" percent={45} />
-      <DataRow icon="/icons/firefox.svg" variant="short" title="Firefox" value="243" percent={23} />
-      <DataRow icon="/icons/safari.svg" variant="short" title="Safari" value="112" percent={14} />
-      <DataRow icon="/icons/opera.svg" variant="short" title="Opera" value="85" percent={9} />
-      <DataRow icon="/icons/tor.svg" variant="short" title="Tor" value="41" percent={4} />
+      {browserData.map((browser) => (
+        <DataRow icon={browser.icon} variant="short" title={browser.title} value={browser.value} percent={browser.percent} />
+      ))}
     </Card>
   )
 }
 const TopDevices = () => {
   return (
     <Card title="Devices">
-      <DataRow icon="/icons/laptop.svg" variant="short" title="Laptop" value="854" percent={54} />
-      <DataRow icon="/icons/desktop.svg" variant="short" title="Desktop" value="533" percent={32} />
-      <DataRow icon="/icons/mobile.svg" variant="short" title="Mobile" value="112" percent={12} />
-      <DataRow icon="/icons/tablet.svg" variant="short" title="Tablet" value="3" percent={4} />
+      {deviceData.map((device) => (
+        <DataRow icon={device.icon} variant="short" title={device.title} value={device.value} percent={device.percent} />
+      ))}
     </Card>
   )
 }
 const TopOS = () => {
   return (
     <Card title="OS">
-      <DataRow icon="/icons/windows.svg" variant="short" title="Windows" value="896" percent={68} />
-      <DataRow icon="/icons/macos.svg" variant="short" title="MacOS" value="224" percent={15} />
-      <DataRow icon="/icons/android.svg" variant="short" title="Android" value="86" percent={9} />
-      <DataRow icon="/icons/ios.svg" variant="short" title="iOS" value="32" percent={3} />
-      <DataRow icon="/icons/linux.png" variant="short" title="Linux" value="21" percent={1} />
+      {osData.map((os) => (
+        <DataRow icon={os.icon} variant="short" title={os.title} value={os.value} percent={os.percent} />
+      ))}
     </Card>
   )
 }
@@ -119,13 +145,9 @@ const TopOS = () => {
 const TopPages = () => {
   return (
     <Card title="Top Pages">
-      <DataRow title="/" value="5.4k" percent={35} />
-      <DataRow title="/dashboard" value="5.2k" percent={28} />
-      <DataRow title="/sites" value="4.7k" percent={14} />
-      <DataRow title="/dashboard/settings/general" value="4.0k" percent={9} />
-      <DataRow title="/share/dashboard" value="3.5k" percent={6} />
-      <DataRow title="/register" value="1.4k" percent={3} />
-      <DataRow title="/docs" value="856" percent={1} />
+      {pagesData.map((page) => (
+        <DataRow title={page.title} value={page.value} percent={page.percent} />
+      ))}
     </Card>
   )
 }
@@ -133,16 +155,35 @@ const TopPages = () => {
 const TopSources = () => {
   return (
     <Card title="Sources">
-      <DataRow hasBgAccent3Color icon={LinkIcon} title="Direct / Unknown" value="1.3k" percent={35} />
-      <DataRow hasBgAccent3Color icon="/icons/bing.png" title="Bing" value="884" percent={20} />
-      <DataRow hasBgAccent3Color icon="/icons/github.png" title="GitHub" value="772" percent={16} />
-      <DataRow hasBgAccent3Color icon="/icons/chatgpt.png" title="ChatGPT" value="510" percent={12} />
-      <DataRow hasBgAccent3Color icon="/icons/twitter.png" title="X" value="321" percent={9} />
-      <DataRow hasBgAccent3Color icon="/icons/duckduckgo.png" title="DuckDuckGo" value="140" percent={6} />
-      <DataRow hasBgAccent3Color icon="/icons/reddit.png" title="Reddit" value="856" percent={1} />
+      {sourcesData.map((source) => (
+        <DataRow hasBgAccent3Color icon={source.icon} title={source.title} value={source.value} percent={source.percent} />
+      ))}
     </Card>
   )
 }
+
+const BarItem = ({ percent, icon, isFlagIcon, isShort, title, isLong, hasBgAccent3Color }: { icon?: string, isFlagIcon?: boolean, title: string, hasBgAccent3Color?: boolean, isShort?: boolean, isLong?: boolean, percent?: number }) => {
+  return (
+    <div className="flex-1 relative flex items-center">
+      <div className={cn("pl-3 transition-all group-hover:translate-x-1 flex items-center gap-2", { "pl-0": isShort })}>
+        {icon && <img src={icon} className={cn("w-5 h-5", { "w-7": isFlagIcon, 'w-[24px] h-[24px]': isShort })} />}
+        <span className="z-2">
+          {title}
+        </span>
+      </div>
+      {isLong && <div className={cn("top-0 h-full rounded-[8px] bg-[#0BAFE2] opacity-10 group-hover:opacity-30 absolute", { "bg-[#9596FF]": hasBgAccent3Color })} style={{ width: `${percent}%` }} />}
+    </div>
+  )
+}
+
+const ValueWithPercent = ({ value, isShort, percent, className }: { value: string, isShort?: boolean, percent?: number, className?: string }) => (
+  <div className={cn("flex gap-2 items-center transition-all", className)}>
+    <span className={cn("text-right text-[18px] font-medium group-hover:text-[#4CC9F0] transition-all group-hover:-translate-x-1", { "text-[16px]": isShort })}>{value}</span>
+    {percent && <div className="flex justify-center items-center w-9 font-medium h-[28px] rounded-[4px] bg-[#3C3C3C] group-hover:bg-[#464646] transition-all">
+      <span className="text-[10px]">{percent}%</span>
+    </div>}
+  </div>
+)
 
 // TODO: hasBgAccent3Color sounds like my worst prop name in the history
 const DataRow = ({ title, isFlagIcon, icon, percent, value, variant = 'long', hasBgAccent3Color }: { hasBgAccent3Color?: boolean, isFlagIcon?: boolean, title: string, icon?: string, value: string, percent?: number, variant?: 'short' | 'long' }) => {
@@ -150,21 +191,8 @@ const DataRow = ({ title, isFlagIcon, icon, percent, value, variant = 'long', ha
   const isShort = variant === 'short';
   return (
     <div className="flex group min-h-[34px]">
-      <div className="flex-1 relative flex items-center">
-        <div className={cn("pl-3 transition-all group-hover:translate-x-1 flex items-center gap-2", { "pl-0": isShort })}>
-          {icon && <img src={icon} className={cn("w-5 h-5", { "w-7": isFlagIcon, 'w-[24px] h-[24px]': isShort })} />}
-          <span className="z-2">
-            {title}
-          </span>
-        </div>
-        {isLong && <div className={cn("top-0 h-full rounded-[8px] bg-[#0BAFE2] opacity-10 group-hover:opacity-30 absolute", { "bg-[#9596FF]": hasBgAccent3Color })} style={{ width: `${percent}%` }} />}
-      </div>
-      <div className="flex gap-2 items-center transition-all">
-        <span className={cn("text-right text-[18px] font-medium group-hover:text-[#4CC9F0] transition-all group-hover:-translate-x-1", { "text-[16px]": isShort })}>{value}</span>
-        {percent && <div className="flex justify-center items-center w-9 font-medium h-[28px] rounded-[4px] bg-[#3C3C3C] group-hover:bg-[#464646] transition-all">
-          <span className="text-[10px]">{percent}%</span>
-        </div>}
-      </div>
+      <BarItem title={title} isFlagIcon={isFlagIcon} isShort={isShort} isLong={isLong} hasBgAccent3Color={hasBgAccent3Color} percent={percent} icon={icon} />
+      <ValueWithPercent value={value} percent={percent} isShort={isShort} />
     </div>
   )
 }
