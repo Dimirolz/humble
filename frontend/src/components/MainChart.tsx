@@ -97,9 +97,13 @@ const data: ChartData<'line', number[], string> = {
   ],
 };
 
-export const Dashboard = () => {
+type MainChartProps = {
+  className?: string
+}
+
+export const MainChart = ({className}: MainChartProps) => {
   return (
-    <section className="rounded-[24px] bg-[#252629] mt-6 p-7">
+    <section className={cn("rounded-[24px] bg-[#252629] p-7", className)}>
       <div className="flex justify-between">
         <h2 className="text-[18px] font-medium">Dashboard</h2>
         <div className="flex gap-2">
