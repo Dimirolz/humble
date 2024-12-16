@@ -49,13 +49,14 @@ const data: ChartData<'line', number[], string> = {
       borderColor: '#0BAFE2',
       backgroundColor: (context: any) => {
         const ctx = context.chart.ctx;
-        const gradient = ctx.createLinearGradient(0, 0, 0, 200);
+        const gradient = ctx.createLinearGradient(0, 0, 0, 400);
         gradient.addColorStop(0, 'rgba(76, 201, 240, 0.05)');
         gradient.addColorStop(1, 'rgba(44, 116, 138, 0)');
         return gradient;
       },
       fill: true,
-      tension: 0.5,
+      pointRadius: 0,
+      tension: 0.4,
       yAxisID: 'y_pageviews',
     },
     {
@@ -67,14 +68,33 @@ const data: ChartData<'line', number[], string> = {
       borderColor: '#9596FF',
       backgroundColor: (context: any) => {
         const ctx = context.chart.ctx;
-        const gradient = ctx.createLinearGradient(0, 0, 0, 200);
+        const gradient = ctx.createLinearGradient(0, 0, 0, 400);
         gradient.addColorStop(0, 'rgba(149, 150, 255, 0.05)');
         gradient.addColorStop(1, 'rgba(89, 90, 153, 0)');
         return gradient;
       },
       fill: true,
-      tension: 0.5,
+      tension: 0.4,
+      pointRadius: 0,
       yAxisID: 'y_visits',
+    },
+    {
+      label: 'Visit Duration',
+      data: [
+        2400, 2500, 2300, 2600, 2700, 2900, 3100, 3200, 3000, 3100, 3500, 3700, 3900
+      ],
+      borderColor: '#06D6A0',
+      backgroundColor: (context) => {
+        const ctx = context.chart.ctx;
+        const gradient = ctx.createLinearGradient(0, 0, 0, 200); 
+        gradient.addColorStop(0, 'rgba(6, 214, 160, 0.2)');
+        gradient.addColorStop(1, 'rgba(3, 112, 84, 0)');
+        return gradient;
+      },
+      fill: true,
+      tension: 0.4,
+      pointRadius: 0,
+      yAxisID: 'y_visit_duration',
     },
     {
       label: 'Engagement Rate',
@@ -85,13 +105,14 @@ const data: ChartData<'line', number[], string> = {
       borderColor: '#ADC178',
       backgroundColor: (context: any) => {
         const ctx = context.chart.ctx;
-        const gradient = ctx.createLinearGradient(0, 0, 0, 200);
+        const gradient = ctx.createLinearGradient(0, 0, 0, 400);
         gradient.addColorStop(0, 'rgba(173, 193, 120, 0.05)');
         gradient.addColorStop(1, 'rgba(82, 91, 57, 0)');
         return gradient;
       },
       fill: true,
-      tension: 0.5,
+      tension: 0.4,
+      pointRadius: 0,
       yAxisID: 'y_bounce_rate',
     },
   ],
@@ -113,7 +134,7 @@ export const MainChart = ({className}: MainChartProps) => {
           <ActionButton color="brown" title="Engagement Rate" />
         </div>
       </div>
-      <div className="mt-6 flex w-full h-[400px]">
+      <div className="mt-6 flex w-full h-[350px]">
         <Line
           data={data}
           id="chart"
@@ -159,9 +180,18 @@ export const MainChart = ({className}: MainChartProps) => {
                 },
                 ticks: {
                   color: '#666',
+                  callback: (value: number) => {
+                    if (value >= 1000) {
+                      return (value / 1000) + 'k';
+                    }
+                    return value;
+                  }
                 },
               },
               y_visits: {
+                display: false,
+              },
+              y_visit_duration: {
                 display: false,
               },
               y_bounce_rate: {
