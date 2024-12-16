@@ -46,12 +46,12 @@ const data: ChartData<'line', number[], string> = {
         3200, 4000, 3800, 2800, 3900, 3200, 3600, 2300, 3000, 3200, 3500, 3300,
         2000,
       ],
-      borderColor: '#3b82f6',
+      borderColor: '#0BAFE2',
       backgroundColor: (context: any) => {
         const ctx = context.chart.ctx;
         const gradient = ctx.createLinearGradient(0, 0, 0, 200);
-        gradient.addColorStop(0, 'rgba(59, 130, 246, 0.5)');
-        gradient.addColorStop(1, 'rgba(59, 130, 246, 0)');
+        gradient.addColorStop(0, 'rgba(76, 201, 240, 0.05)');
+        gradient.addColorStop(1, 'rgba(44, 116, 138, 0)');
         return gradient;
       },
       fill: true,
@@ -59,17 +59,17 @@ const data: ChartData<'line', number[], string> = {
       yAxisID: 'y_pageviews',
     },
     {
-      label: 'Visits',
+      label: 'Visitors',
       data: [
         2400, 2200, 2500, 2300, 2600, 2800, 3200, 3000, 2900, 3300, 3600, 4200,
         4000,
       ],
-      borderColor: '#10b981',
+      borderColor: '#9596FF',
       backgroundColor: (context: any) => {
         const ctx = context.chart.ctx;
         const gradient = ctx.createLinearGradient(0, 0, 0, 200);
-        gradient.addColorStop(0, 'rgba(16, 185, 129, 0.5)');
-        gradient.addColorStop(1, 'rgba(16, 185, 129, 0)');
+        gradient.addColorStop(0, 'rgba(149, 150, 255, 0.05)');
+        gradient.addColorStop(1, 'rgba(89, 90, 153, 0)');
         return gradient;
       },
       fill: true,
@@ -82,12 +82,12 @@ const data: ChartData<'line', number[], string> = {
         800, 1000, 1200, 1100, 900, 2000, 1600, 1400, 1300, 1500, 2000, 1500,
         1600,
       ],
-      borderColor: '#8b5cf6',
+      borderColor: '#ADC178',
       backgroundColor: (context: any) => {
         const ctx = context.chart.ctx;
         const gradient = ctx.createLinearGradient(0, 0, 0, 200);
-        gradient.addColorStop(0, 'rgba(139, 92, 246, 0.5)');
-        gradient.addColorStop(1, 'rgba(139, 92, 246, 0)');
+        gradient.addColorStop(0, 'rgba(173, 193, 120, 0.05)');
+        gradient.addColorStop(1, 'rgba(82, 91, 57, 0)');
         return gradient;
       },
       fill: true,
@@ -113,12 +113,13 @@ export const MainChart = ({className}: MainChartProps) => {
           <ActionButton color="brown" title="Engagement Rate" />
         </div>
       </div>
-      <div className="mt-6">
+      <div className="mt-6 flex w-full h-[400px]">
         <Line
           data={data}
           id="chart"
           options={{
             responsive: true,
+            maintainAspectRatio: false,
             interaction: {
               mode: 'index',
               intersect: false,
@@ -152,6 +153,7 @@ export const MainChart = ({className}: MainChartProps) => {
                 },
               },
               y_pageviews: {
+                beginAtZero: true,
                 grid: {
                   color: 'rgba(200, 200, 200, 0.1)',
                 },
