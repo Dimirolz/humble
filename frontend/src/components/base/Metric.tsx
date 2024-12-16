@@ -18,7 +18,7 @@ export const Metric = ({
 }: MetricProps) => {
     return (
         <div
-            className={cn('flex bg-[#252629] p-3 flex-1 items-center justify-center')}
+            className={cn('flex bg-primary p-3 flex-1 items-center justify-center')}
         >
             <div className="flex flex-col gap-1">
                 <div className="flex gap-2 items-center">
@@ -26,9 +26,9 @@ export const Metric = ({
                     <span className="text-[22px] font-medium">{value}</span>
                     <div
                         className={cn(
-                            'text-[#26A055] bg-[#26A0551A] leading-none p-[6px] rounded-[4px] font-semibold',
+                            'text-green bg-greenBg leading-none p-[6px] rounded font-semibold',
                             {
-                                'text-[#BB402A] bg-[#BB402A1A]': isChangeNegative,
+                                'text-red bg-redBg': isChangeNegative,
                             },
                         )}
                     >

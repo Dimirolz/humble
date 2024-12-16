@@ -77,7 +77,7 @@ const data: ChartData<'line', number[], string> = {
       yAxisID: 'y_visits',
     },
     {
-      label: 'Bounce Rate',
+      label: 'Engagement Rate',
       data: [
         800, 1000, 1200, 1100, 900, 2000, 1600, 1400, 1300, 1500, 2000, 1500,
         1600,
@@ -103,14 +103,14 @@ type MainChartProps = {
 
 export const MainChart = ({className}: MainChartProps) => {
   return (
-    <section className={cn("rounded-[24px] bg-[#252629] p-7", className)}>
+    <section className={cn("rounded-3xl bg-primary p-7", className)}>
       <div className="flex justify-between">
         <h2 className="text-[18px] font-medium">Dashboard</h2>
         <div className="flex gap-2">
           <ActionButton color="accent" title="Views" />
           <ActionButton color="accent3" title="Visitors" />
           <ActionButton color="green" title="Visit Durations" />
-          <ActionButton color="mist" title="Bounce Rate" />
+          <ActionButton color="brown" title="Engagement Rate" />
         </div>
       </div>
       <div className="mt-6">
@@ -177,19 +177,19 @@ const ActionButton = ({
   color,
   title,
 }: {
-  color: 'accent' | 'accent3' | 'green' | 'mist';
+  color: 'accent' | 'accent3' | 'green' | 'brown';
   title: string;
 }) => {
   const colorClass = (() => {
     switch (color) {
       case 'accent':
-        return 'bg-[#4CC9F0]';
+        return 'bg-accent';
       case 'accent3':
-        return 'bg-[#9596FF]';
+        return 'bg-accent3';
       case 'green':
-        return 'bg-[#06D6A0]';
-      case 'mist':
-        return 'bg-[#ADC178]';
+        return 'bg-green';
+      case 'brown':
+        return 'bg-brown';
     }
   })();
   return (

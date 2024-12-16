@@ -4,12 +4,12 @@ export const BarItem = ({ percent, icon, isFlagIcon, isShort, title, isLong, has
     return (
         <div className="flex-1 relative flex items-center">
             <div className={cn("pl-3 transition-all group-hover:translate-x-1 flex items-center gap-2", { "pl-0": isShort })}>
-                {icon && <img src={icon} className={cn("w-5 h-5", { "w-7": isFlagIcon, 'w-[24px] h-[24px]': isShort })} />}
+                {icon && <img src={icon} className={cn("w-5 h-5", { "w-7": isFlagIcon, 'w-6 h-6': isShort })} />}
                 <span className="z-2">
                     {title}
                 </span>
             </div>
-            {isLong && <div className={cn("top-0 h-full rounded-[8px] bg-[#0BAFE2] opacity-10 group-hover:opacity-30 absolute", { "bg-[#9596FF]": hasBgAccent3Color })} style={{ width: `${percent}%` }} />}
+            {isLong && <div className={cn("top-0 h-full rounded-lg bg-accent opacity-10 group-hover:opacity-30 absolute", { "bg-accent3": hasBgAccent3Color })} style={{ width: `${percent}%` }} />}
         </div>
     )
 }

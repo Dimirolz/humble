@@ -15,14 +15,14 @@ export const Header = () => {
                         dimailin.com
                     </span>
                     <div className="flex items-center gap-2">
-                        <div className="w-2 h-2 bg-[#06D6A0] rounded-full" />
+                        <div className="w-2 h-2 bg-green rounded-full" />
                         <span className="leading-none">4 online</span>
                     </div>
                 </div>
             </div>
             <div className="flex gap-7">
                 <div className="flex gap-4">
-                    <button className="text-[#464646]">
+                    <button className="text-tertiary">
                         <MoonIcon />
                     </button>
                     <Button>

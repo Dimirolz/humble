@@ -48,26 +48,26 @@ function Login() {
   };
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-[#1A1A1A]">
+    <div className="min-h-screen flex items-center justify-center bg-background">
       <div className="flex gap-6 flex-col justify-center items-center w-full">
-        <h1 className="text-[#F9F9F9] text-[48px] font-bold text-center">Log in</h1>
-        <form onSubmit={handleSubmit(onSubmit)} className="rounded-[12px] max-w-[460px] flex flex-col gap-10 w-full bg-[rgba(60,60,60,0.80)] p-10">
+        <h1 className="text-textColor text-[48px] font-bold text-center">Log in</h1>
+        <form onSubmit={handleSubmit(onSubmit)} className="rounded-xl max-w-[460px] flex flex-col gap-10 w-full bg-tertiaryLight p-10">
           <div className="flex flex-col">
-            <label className="flex flex-col gap-2 text-[#F9F9F9] text-[16px] font-bold">
+            <label className="flex flex-col gap-2 text-textColor text-[16px] font-bold">
               Email
               <Input {...register("email")} type="email" id="email" placeholder="user@site.com" />
             </label>
           </div>
           <div className="flex flex-col">
-            <label className="gap-2 flex flex-col text-[#F9F9F9] text-[16px] font-bold">
+            <label className="gap-2 flex flex-col text-textColor text-[16px] font-bold">
               Password
               <PasswordInput {...register("password")} id="password" placeholder="********" />
             </label>
           </div>
           {loginMutation.isError && (
-            <div className="text-[#BB402A] text-center -mb-[10px]">{loginMutation.error.message}</div>
+            <div className="text-red text-center -mb-[10px]">{loginMutation.error.message}</div>
           )}
-          <button className="bg-[#636363] text-[#F9F9F9] py-[14px] px-[24px] rounded-[6px]">
+          <button className="bg-button text-textColor py-[14px] px-[24px] rounded-md">
             Log in
           </button>
         </form>
@@ -84,7 +84,7 @@ const PasswordInput = ({ ...rest }) => {
   return (
     <div className="relative">
       <Input className="pr-[44px]" type={isVisiblePassword ? "text" : "password"} {...rest} />
-      <button type="button" className={cn("absolute right-[14px] top-1/2 -translate-y-1/2 text-[#505050]", { "text-[#F9F9F9]": isVisiblePassword })}
+      <button type="button" className={cn("absolute right-[14px] top-1/2 -translate-y-1/2 text-tertiary", { "text-textColor": isVisiblePassword })}
         onClick={toggleIsVisiblePassword}>
         <EyeIcon />
       </button>
@@ -98,6 +98,6 @@ interface IInputProps extends InputHTMLAttributes<HTMLInputElement> {
 
 const Input = ({ className, ...rest }: IInputProps) => {
   return (
-    <input {...rest} className={cn("bg-[rgba(40,40,40,0.80)] w-full text-[20px] font-normal placeholder:text-[#505050] p-[14px] rounded-[6px]", className)} />
+    <input {...rest} className={cn("bg-primary w-full text-[20px] font-normal placeholder:text-tertiary p-[14px] rounded-md", className)} />
   )
 }

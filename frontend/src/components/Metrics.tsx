@@ -12,7 +12,7 @@ type MetricsProps = {
 
 export const Metrics = ({ className }: MetricsProps) => {
   return (
-    <section className={cn("flex rounded-[24px] overflow-hidden gap-1", className)}>
+    <section className={cn("flex rounded-3xl overflow-hidden gap-1", className)}>
       <Metric
         icon={<EyeIcon />}
         label="Total Views"
@@ -41,7 +41,7 @@ export const Metrics = ({ className }: MetricsProps) => {
       />
       <Metric
         icon={<BounceIcon />}
-        label="Bounce Rate"
+        label="Engagement Rate"
         value="35.4%"
         change="+3.8%"
         isChangeNegative

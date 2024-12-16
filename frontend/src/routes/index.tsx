@@ -17,7 +17,7 @@ export const Route = createFileRoute('/')({
 
 function Index() {
   return (
-    <div className="bg-[#1A1B1C] h-full w-full text-[#F9F9F9]">
+    <div className="bg-background h-full w-full text-textColor">
       <div className="container">
         <Header />
         <div className="mt-6 grid grid-cols-6 gap-6">

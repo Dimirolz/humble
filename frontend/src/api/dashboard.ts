@@ -3,7 +3,7 @@ import { apiClient } from './client';
 
 export type TopStat = {
   change: number;
-  name: 'pageviews' | 'visitors' | 'visits' | 'views_per_visit' | 'visit_duration' | 'bounce_rate';
+  name: 'pageviews' | 'visitors' | 'visits' | 'views_per_visit' | 'visit_duration' | 'engagement_rate';
   value: number;
   graph_metric: string;
   plot: number[];

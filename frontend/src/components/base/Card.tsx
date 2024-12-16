@@ -6,7 +6,7 @@ type CardProps = { className?: string, title: string, children?: ReactNode }
 
 export const Card = ({ className, title, children }: CardProps) => {
   return (
-    <section className={cn("rounded-[24px] flex flex-col flex-1 bg-[#252629] p-[24px]", className)}>
+    <section className={cn("rounded-3xl flex flex-col flex-1 bg-primary p-6", className)}>
       <div className="flex justify-between">
         <h3 className="font-medium text-[18px] leading-none">{title}</h3>
         <span className="text-[14px] leading-none">visitors</span>
