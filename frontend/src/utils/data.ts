@@ -241,10 +241,10 @@ export const sourcesData = [
 ];
 
 export const utmData = [
-  {title: "Twitter", views: {value: "1.1k", percent: 14}, visitors: {value: '734', percent: 45}, avgTime: "11:47", engagement: 82.47},
-  {title: "Dribble", views: {value: "880", percent: 14}, visitors: {value: '543', percent: 45}, avgTime: "01:37", engagement: 19.83},
-  {title: "Linkedin", views: {value: "638", percent: 14}, visitors: {value: '490', percent: 45}, avgTime: "08:21", engagement: 73.56},
-  {title: "Support", views: {value: "511", percent: 14}, visitors: {value: '507', percent: 45}, avgTime: "04:45", engagement: 29.88},
+  {title: "Twitter", views: {value: "1.1k", percent: 64}, visitors: {value: '734', percent: 45}, avgTime: "11:47", engagement: 82.47},
+  {title: "Dribble", views: {value: "880", percent: 24}, visitors: {value: '543', percent: 45}, avgTime: "01:37", engagement: 19.83},
+  {title: "Linkedin", views: {value: "638", percent: 18}, visitors: {value: '490', percent: 45}, avgTime: "08:21", engagement: 73.56},
+  {title: "Support", views: {value: "511", percent: 16}, visitors: {value: '507', percent: 45}, avgTime: "04:45", engagement: 29.88},
   {title: "ChatGPT", views: {value: "467", percent: 14}, visitors: {value: '253', percent: 45}, avgTime: "06:32", engagement: 91.02},
   {title: "producthunt", views: {value: "217", percent: 14}, visitors: {value: '86', percent: 45}, avgTime: "07:45", engagement: 57.29},
   {title: "Behance", views: {value: "125", percent: 14}, visitors: {value: '105', percent: 45}, avgTime: "05:34", engagement: 68.94},

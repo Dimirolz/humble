@@ -4,7 +4,7 @@ import { Card } from "../base/Card"
 import { ValueWithPercent } from "../base/ValueWithPercent"
 
 type TopUTMProps = {
-    className?: string
+  className?: string
 }
 
 // TODO: move to separate when finished
@@ -13,7 +13,7 @@ const DataTable = () => {
     <table>
       <thead>
         <tr>
-          <th className="text-left">Sources</th>
+          <th className="text-left w-1/2 pb-4">Sources</th>
           <th className="text-right">Views</th>
           <th className="text-right">Visitors</th>
           <th className="text-right">Avg time</th>
@@ -23,20 +23,24 @@ const DataTable = () => {
       <tbody>
         {utmData.map((utm) => (
           <tr className="group">
-            <td>
-              <BarItem isLong title={utm.title} percent={utm.views.percent} />
+            <td className="pb-2">
+              <BarItem className="min-h-[24px] py-[10px]" isLong title={utm.title} percent={utm.views.percent} />
             </td>
-            <td >
+            <td>
               <ValueWithPercent className="justify-end" value={utm.views.value} percent={utm.views.percent} />
             </td>
             <td >
               <ValueWithPercent className="justify-end" value={utm.visitors.value} percent={utm.visitors.percent} />
             </td>
             <td className="text-right">
-              <span className="text-[18px]">{utm.avgTime}</span>
+              <div className="flex justify-end">
+                <span className="text-[18px] group-hover:text-accent transition-all group-hover:-translate-x-1">{utm.avgTime}</span>
+              </div>
             </td>
             <td className="text-right">
-              <span className="text-[18px]">{utm.engagement}%</span>
+              <div className="flex justify-end">
+                <span className="text-[18px] group-hover:text-accent transition-all group-hover:-translate-x-1">{utm.engagement}%</span>
+              </div>
             </td>
           </tr>
         ))}
@@ -46,9 +50,9 @@ const DataTable = () => {
 }
 
 export const TopUTM = ({ className }: TopUTMProps) => {
-    return (
-        <Card className={className} title="UTM Tags">
-            <DataTable />
-        </Card>
-    )
+  return (
+    <Card className={className} title="UTM Tags">
+      <DataTable />
+    </Card>
+  )
 }
