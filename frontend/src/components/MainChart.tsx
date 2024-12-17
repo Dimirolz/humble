@@ -126,7 +126,7 @@ export const MainChart = ({className}: MainChartProps) => {
   return (
     <section className={cn("rounded-3xl bg-primary p-7", className)}>
       <div className="flex justify-between">
-        <h2 className="text-[18px] font-medium">Dashboard</h2>
+        <h2 className="tp-medium">Dashboard</h2>
         <div className="flex gap-2">
           <ActionButton color="accent" title="Views" />
           <ActionButton color="accent3" title="Visitors" />
@@ -229,7 +229,7 @@ const ActionButton = ({
       <div
         className={cn('min-w-[14px] min-h-[14px] rounded-full', colorClass)}
       />
-      <span className="leading-1 text-[14px]">{title}</span>
+      <span className="tp-normal">{title}</span>
     </button>
   );
 };

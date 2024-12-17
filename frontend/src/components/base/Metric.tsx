@@ -35,7 +35,7 @@ export const Metric = ({
                         {change}
                     </div>
                 </div>
-                <span className="leading-none text-[14px]">{label}</span>
+                <span className="tp-normal">{label}</span>
             </div>
         </div>
     );

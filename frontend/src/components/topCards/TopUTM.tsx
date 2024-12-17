@@ -32,15 +32,11 @@ const DataTable = () => {
             <td >
               <ValueWithPercent className="justify-end" value={utm.visitors.value} percent={utm.visitors.percent} />
             </td>
-            <td className="text-right">
-              <div className="flex justify-end">
-                <span className="text-[18px] group-hover:text-accent transition-all group-hover:-translate-x-1">{utm.avgTime}</span>
-              </div>
+            <td>
+              <ValueWithPercent className="justify-end" value={utm.avgTime} />
             </td>
-            <td className="text-right">
-              <div className="flex justify-end">
-                <span className="text-[18px] group-hover:text-accent transition-all group-hover:-translate-x-1">{utm.engagement}%</span>
-              </div>
+            <td>
+              <ValueWithPercent className="justify-end" value={`${utm.engagement}%`} />
             </td>
           </tr>
         ))}

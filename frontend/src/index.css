@@ -36,3 +36,22 @@ body, html, #root {
     font-weight: 600;
     font-style: normal;
 }
+
+.tp-normal {
+    @apply text-[14px] leading-none font-normal;
+}
+.tp-medium {
+    @apply text-[18px] font-medium;
+}
+.tp-semibold {
+    @apply text-[16px] font-semibold leading-none;
+}
+.tp-small {
+    @apply text-[10px] font-semibold;
+}
+.tp-header {
+    @apply text-[48px] font-bold;
+}
+.tp-16-normal {
+    @apply text-[16px] font-normal;
+}

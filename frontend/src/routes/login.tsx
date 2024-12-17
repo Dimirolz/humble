@@ -50,16 +50,16 @@ function Login() {
   return (
     <div className="min-h-screen flex items-center justify-center bg-background">
       <div className="flex gap-6 flex-col justify-center items-center w-full">
-        <h1 className="text-textColor text-[48px] font-bold text-center">Log in</h1>
+        <h1 className="text-textColor tp-header text-center">Log in</h1>
         <form onSubmit={handleSubmit(onSubmit)} className="rounded-xl max-w-[460px] flex flex-col gap-10 w-full bg-tertiaryLight p-10">
           <div className="flex flex-col">
-            <label className="flex flex-col gap-2 text-textColor text-[16px] font-bold">
+            <label className="flex flex-col gap-2 text-textColor tp-semibold">
               Email
               <Input {...register("email")} type="email" id="email" placeholder="user@site.com" />
             </label>
           </div>
           <div className="flex flex-col">
-            <label className="gap-2 flex flex-col text-textColor text-[16px] font-bold">
+            <label className="gap-2 flex flex-col text-textColor tp-semibold">
               Password
               <PasswordInput {...register("password")} id="password" placeholder="********" />
             </label>
