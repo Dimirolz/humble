@@ -22,7 +22,7 @@ const DataTable = () => {
       </thead>
       <tbody>
         {utmData.map((utm) => (
-          <tr className="group">
+          <tr className="group" key={utm.title}>
             <td className="pb-2">
               <BarItem className="min-h-[24px] py-[10px]" isLong title={utm.title} percent={utm.views.percent} />
             </td>

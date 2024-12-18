@@ -9,7 +9,7 @@ export const TopPages = ({ className }: TopPagesProps) => {
     return (
         <Card className={className} title="Top Pages">
             {pagesData.map((page) => (
-                <DataRow title={page.title} value={page.value} percent={page.percent} />
+                <DataRow title={page.title} key={page.title} value={page.value} percent={page.percent} />
             ))}
         </Card>
     )

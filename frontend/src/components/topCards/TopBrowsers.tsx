@@ -10,7 +10,7 @@ export const TopBrowsers = ({ className }: TopBrowsersProps) => {
   return (
     <Card className={className} title="Browsers">
       {browserData.map((browser) => (
-        <DataRow icon={browser.icon} variant="short" title={browser.title} value={browser.value} percent={browser.percent} />
+        <DataRow key={browser.title} icon={browser.icon} variant="short" title={browser.title} value={browser.value} percent={browser.percent} />
       ))}
     </Card>
   )

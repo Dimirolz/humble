@@ -10,7 +10,7 @@ export const TopEvents = ({ className }: TopEventsProps) => {
     return (
         <Card className={className} title="Events">
             {eventData.map((event) => (
-                <DataRow variant="short" title={event.title} value={event.value} />
+                <DataRow variant="short" key={event.title} title={event.title} value={event.value} />
             ))}
         </Card>
     )

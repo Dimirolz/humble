@@ -10,7 +10,7 @@ export const TopSources = ({ className }: TopSourcesProps) => {
   return (
     <Card className={className} title="Sources">
       {sourcesData.map((source) => (
-        <DataRow hasBgAccent3Color icon={source.icon} title={source.title} value={source.value} percent={source.percent} />
+        <DataRow hasBgAccent3Color key={source.title} icon={source.icon} title={source.title} value={source.value} percent={source.percent} />
       ))}
     </Card>
   )
