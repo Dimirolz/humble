@@ -275,24 +275,6 @@ func (a *AnalyticsService) GetTotalPageviews(fromDate, toDate time.Time) (map[ti
 	return getTimeBasedAnalytics[int](query, fromDate, toDate, a.db)
 }
 
-func (a *AnalyticsService) GetTotalVisits(fromDate, toDate time.Time) (map[time.Time]int, error) {
-	query := `
-		SELECT 
-			COUNT(*),
-			date_trunc('day', start) AS date
-		FROM 
-			sessions 
-		WHERE 
-			start >= $1 AND 
-			start <= $2 
-		GROUP BY
-			date_trunc('day', start)
-		ORDER BY
-			date_trunc('day', start)
-	`
-	return getTimeBasedAnalytics[int](query, fromDate, toDate, a.db)
-}
-
 func (a *AnalyticsService) GetUniqueVisitors(fromDate, toDate time.Time) (map[time.Time]int, error) {
 	query := `
 		SELECT 

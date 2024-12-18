@@ -42,7 +42,6 @@ func TestAnalytics(t *testing.T) {
 		{"GetTopPages", testGetTopPages},
 		{"GetBounceRate", testGetBounceRate},
 		{"GetAverageVisitDuration", testGetAverageVisitDuration},
-		{"GetTotalVisits", testGetTotalVisits},
 		{"GetViewsPerVisit", testGetViewsPerVisit},
 		{"GetTotalPageviews", testGetTotalPageviews},
 		{"GetUniqueVisitors", testGetUniqueVisitors},
@@ -404,48 +403,6 @@ func testGetAverageVisitDuration(t *testing.T, analyticsService *AnalyticsServic
 		actualDuration, exists := averageVisitDurations[date]
 		assert.True(t, exists, "Average visit duration should exist for date: %v", date)
 		assert.Equal(t, expectedDuration, actualDuration, "Average visit duration should match for date: %v", date)
-	}
-}
-
-func testGetTotalVisits(t *testing.T, analyticsService *AnalyticsService) {
-	// Insert test data
-	testData := []interface{}{
-		[]interface{}{time.Date(2022, 12, 31, 0, 0, 0, 0, time.UTC)},
-		[]interface{}{time.Date(2023, 1, 1, 0, 0, 0, 0, time.UTC)},
-		[]interface{}{time.Date(2023, 1, 1, 1, 0, 0, 0, time.UTC)},
-		[]interface{}{time.Date(2023, 1, 2, 0, 0, 0, 0, time.UTC)},
-		[]interface{}{time.Date(2023, 1, 2, 1, 0, 0, 0, time.UTC)},
-		[]interface{}{time.Date(2023, 1, 2, 2, 0, 0, 0, time.UTC)},
-		[]interface{}{time.Date(2023, 1, 3, 0, 0, 0, 0, time.UTC)},
-		[]interface{}{time.Date(2023, 1, 4, 0, 0, 0, 0, time.UTC)},
-		[]interface{}{time.Date(2023, 1, 5, 0, 0, 0, 0, time.UTC)},
-		[]interface{}{time.Date(2023, 1, 6, 0, 0, 0, 0, time.UTC)},
-	}
-
-	insertTestData(t, analyticsService.db, "INSERT INTO sessions (start) VALUES (?)", testData)
-
-	// Test GetTotalVisits method
-	fromDate := time.Date(2023, 1, 1, 0, 0, 0, 0, time.UTC)
-	toDate := time.Date(2023, 1, 5, 23, 59, 59, 0, time.UTC)
-
-	totalVisits, err := analyticsService.GetTotalVisits(fromDate, toDate)
-	assert.NoError(t, err)
-
-	// Assert results
-	expectedTotalVisits := map[time.Time]int{
-		time.Date(2023, 1, 1, 0, 0, 0, 0, time.UTC): 2,
-		time.Date(2023, 1, 2, 0, 0, 0, 0, time.UTC): 3,
-		time.Date(2023, 1, 3, 0, 0, 0, 0, time.UTC): 1,
-		time.Date(2023, 1, 4, 0, 0, 0, 0, time.UTC): 1,
-		time.Date(2023, 1, 5, 0, 0, 0, 0, time.UTC): 1,
-	}
-
-	assert.Equal(t, len(expectedTotalVisits), len(totalVisits), "Number of days should match")
-
-	for date, expectedCount := range expectedTotalVisits {
-		actualCount, exists := totalVisits[date]
-		assert.True(t, exists, "Total visits should exist for date: %v", date)
-		assert.Equal(t, expectedCount, actualCount, "Total visits should match for date: %v", date)
 	}
 }
 

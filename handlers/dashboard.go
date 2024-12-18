@@ -260,7 +260,6 @@ func (h *DashboardHandler) HandleTopStats(c echo.Context) error {
 
 	type result struct {
 		uniqueVisitors       map[time.Time]int
-		totalVisits          map[time.Time]int
 		totalPageviews       map[time.Time]int
 		viewsPerVisit        map[time.Time]float32
 		averageVisitDuration map[time.Time]int
@@ -269,7 +268,6 @@ func (h *DashboardHandler) HandleTopStats(c echo.Context) error {
 
 	// Create channels to receive the results from goroutines
 	uniqueVisitorsChan := make(chan map[time.Time]int)
-	totalVisitsChan := make(chan map[time.Time]int)
 	totalPageviewsChan := make(chan map[time.Time]int)
 	viewsPerVisitChan := make(chan map[time.Time]float32)
 	averageVisitDurationChan := make(chan map[time.Time]int)
@@ -286,17 +284,6 @@ func (h *DashboardHandler) HandleTopStats(c echo.Context) error {
 			return
 		}
 		uniqueVisitorsChan <- visitors
-	}()
-
-	go func() {
-		start := time.Now()
-		visits, err := h.analyticsService.GetTotalVisits(fromDate, toDate)
-		fmt.Println(time.Since(start), "fetched total visits")
-		if err != nil {
-			errorChan <- err
-			return
-		}
-		totalVisitsChan <- visits
 	}()
 
 	go func() {
@@ -345,14 +332,12 @@ func (h *DashboardHandler) HandleTopStats(c echo.Context) error {
 
 	// Collect results
 	var res result
-	for i := 0; i < 6; i++ {
+	for i := 0; i < 5; i++ {
 		select {
 		case err := <-errorChan:
 			return echo.NewHTTPError(http.StatusInternalServerError, err.Error())
 		case visitors := <-uniqueVisitorsChan:
 			res.uniqueVisitors = visitors
-		case visits := <-totalVisitsChan:
-			res.totalVisits = visits
 		case pageviews := <-totalPageviewsChan:
 			res.totalPageviews = pageviews
 		case viewsPerVisit := <-viewsPerVisitChan:
@@ -373,7 +358,6 @@ func (h *DashboardHandler) HandleTopStats(c echo.Context) error {
 	// @TODO: move top_stats to array. for determenistic order
 	// @TODO: maybe frontend should do this?
 	totalPageviewsPlot := []int{}
-	totalVisitsPlot := []int{}
 	uniqueVisitorsPlot := []int{}
 	viewsPerVisitPlot := []float32{}
 	averageVisitDurationPlot := []int{}
@@ -389,13 +373,6 @@ func (h *DashboardHandler) HandleTopStats(c echo.Context) error {
 			totalPageviewsPlot = append(totalPageviewsPlot, 0)
 		} else {
 			totalPageviewsPlot = append(totalPageviewsPlot, count)
-		}
-
-		count, exist = res.totalVisits[date]
-		if !exist {
-			totalVisitsPlot = append(totalVisitsPlot, 0)
-		} else {
-			totalVisitsPlot = append(totalVisitsPlot, count)
 		}
 
 		count, exist = res.uniqueVisitors[date]
@@ -428,7 +405,6 @@ func (h *DashboardHandler) HandleTopStats(c echo.Context) error {
 	}
 
 	uniqueVisitorsSum := utils.Sum(res.uniqueVisitors)
-	totalVisitsSum := utils.Sum(res.totalVisits)
 	totalPageviewsSum := utils.Sum(res.totalPageviews)
 	viewsPerVisitAvg := utils.Avg(res.viewsPerVisit)
 	averageVisitDurationAvg := utils.Avg(res.averageVisitDuration)
@@ -445,13 +421,6 @@ func (h *DashboardHandler) HandleTopStats(c echo.Context) error {
 				"value":        uniqueVisitorsSum,
 				"graph_metric": "visitors",
 				"plot":         uniqueVisitorsPlot,
-			},
-			{
-				"change":       0,
-				"name":         "Total visits",
-				"value":        totalVisitsSum,
-				"graph_metric": "visits",
-				"plot":         totalVisitsPlot,
 			},
 			{
 				"value":        totalPageviewsSum,
