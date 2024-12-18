@@ -31,7 +31,7 @@ function Login() {
       localStorage.setItem('accessToken', accessToken);
       localStorage.setItem('refreshToken', refreshToken);
       navigate({
-        to: '/index-old',
+        to: '/',
         search: {
           from: '2024-01-01',
           to: '2024-10-06',

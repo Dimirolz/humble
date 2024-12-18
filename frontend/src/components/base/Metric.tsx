@@ -6,7 +6,7 @@ type MetricProps = {
     label: string;
     value: string;
     change: string;
-    isChangeNegative?: boolean;
+    hasNegativeChange?: boolean;
 }
 
 export const Metric = ({
@@ -14,7 +14,7 @@ export const Metric = ({
     label,
     value,
     change,
-    isChangeNegative,
+    hasNegativeChange,
 }: MetricProps) => {
     return (
         <div
@@ -28,7 +28,7 @@ export const Metric = ({
                         className={cn(
                             'text-green bg-greenBg leading-none p-[6px] rounded font-semibold',
                             {
-                                'text-red bg-redBg': isChangeNegative,
+                                'text-red bg-redBg': hasNegativeChange,
                             },
                         )}
                     >

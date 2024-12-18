@@ -446,8 +446,8 @@ func (h *DashboardHandler) HandleTopStats(c echo.Context) error {
 			{
 				"value":        int(bounceRateAvg * 100),
 				"change":       0,
-				"name":         "Bounce rate",
-				"graph_metric": "bounce_rate",
+				"name":         "Engagement rate",
+				"graph_metric": "engagement_rate",
 				"plot":         bounceRatePlot,
 			},
 		},

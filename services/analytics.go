@@ -193,6 +193,7 @@ func getTimeBasedAnalytics[T float32 | int](query string, fromDate, toDate time.
 	return utils.ScanRows[T](rows)
 }
 
+// TODO: we need to change bounce rate -> engagement rate
 func (a *AnalyticsService) GetBounceRate(fromDate, toDate time.Time) (map[time.Time]float32, error) {
 	query := `
 		SELECT 
