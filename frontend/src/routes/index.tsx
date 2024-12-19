@@ -48,7 +48,7 @@ function Index() {
         <Header />
         <div className="mt-6 grid grid-cols-6 gap-6">
           <Metrics metrics={dashboardData.metrics} className="col-span-6" />
-          <MainChart className="col-span-6" />
+          <MainChart labels={dashboardData.labels} metrics={dashboardData.metrics} className="col-span-6" />
           <TopSources className="col-span-3" />
           <TopPages className="col-span-3" />
           <TopBrowsers className="col-span-2" />

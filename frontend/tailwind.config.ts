@@ -22,6 +22,7 @@ export default {
       green: '#06D6A0',
       greenBg: '#06D6A00A',
       black33: '#393C3F',
+      white10: 'rgba(249, 249, 249, 0.10)',
       brown: '#ADC178',
       red: '#BB402A',
       redBg: '#BB402A1A',
