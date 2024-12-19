@@ -18,6 +18,8 @@ type Depot struct {
 	// Analytical DB
 	aDB *sqlx.DB
 	// DuckDB has appender that gives us the way to append many pageviews at once, fast.
+	// NOTE: it's currently not working for motherduck. Don't need it for now, but create the issue.
+	// https://github.com/marcboeker/go-duckdb/issues/332
 	appender driver.Conn
 	db       *sqlx.DB
 	cache    *sqlx.DB

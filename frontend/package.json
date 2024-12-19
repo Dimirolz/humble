@@ -19,7 +19,6 @@
     "dayjs": "^1.11.13",
     "eslint-plugin-react-compiler": "^0.0.0-experimental-df7b47d-20241124",
     "ky": "^1.7.2",
-    "millify": "^6.1.0",
     "react": "19.0.0-rc.1",
     "react-chartjs-2": "^5.2.0",
     "react-dom": "19.0.0-rc.1",
