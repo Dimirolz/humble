@@ -6,6 +6,7 @@ import (
 
 func MigrateDuckDB(db *sqlx.DB) error {
 	queries := []string{
+		// TODO: move to single `events` table
 		`CREATE TABLE IF NOT EXISTS pageviews (
 			user_id UUID,
 			site_id VARCHAR,
@@ -28,6 +29,42 @@ func MigrateDuckDB(db *sqlx.DB) error {
 			utm_content VARCHAR,
 			utm_term VARCHAR
 		)`,
+		// TODO: do we need event_id?
+		// `CREATE TABLE IF NOT EXISTS events (
+		// 	event_id UUID,
+		// 	event_type VARCHAR,        -- 'pageview', 'click', 'custom', etc.
+		// 	user_id UUID,
+		// 	site_id VARCHAR,
+		// 	session_id UUID,
+		// 	timestamp TIMESTAMP,
+
+		// 	-- Common properties
+		// 	pathname VARCHAR,
+		// 	hostname VARCHAR,
+		// 	country VARCHAR,
+		// 	city VARCHAR,
+
+		// 	-- UTM parameters
+		// 	utm_medium VARCHAR,
+		// 	utm_source VARCHAR,
+		// 	utm_campaign VARCHAR,
+		// 	utm_content VARCHAR,
+		// 	utm_term VARCHAR,
+
+		// 	-- Device info
+		// 	os VARCHAR,
+		// 	os_version VARCHAR,
+		// 	browser VARCHAR,
+		// 	browser_version VARCHAR,
+		// 	screen_type VARCHAR,
+
+		// 	-- Event specific data
+		// 	properties JSON,           -- Store event-specific attributes
+
+		// 	-- Optional: frequently queried event-specific columns
+		// 	referrer_hostname VARCHAR, -- Specific to pageviews
+		// 	referrer_pathname VARCHAR  -- Specific to pageviews
+		// )`,
 		// @TODO: i should bench it somehow
 		// size of db
 		// query speedup
