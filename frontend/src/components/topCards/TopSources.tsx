@@ -1,21 +1,14 @@
 import { useQuery } from '@tanstack/react-query';
+import { useSearch } from '@tanstack/react-router';
+import { sourcesQueryOptions } from '../../api/dashboard';
+import { calculatePercentages } from '../../utils';
 import { Card } from '../base/Card';
 import { DataRow } from '../base/DataRow';
-import { useSearch } from '@tanstack/react-router';
-import { AnalyticsCount, sourcesQueryOptions } from '../../api/dashboard';
 
 type TopSourcesProps = {
   className?: string;
 };
 
-const calculatePercentages = (sources?: AnalyticsCount[]) => {
-  if (!sources) return [];
-  const total = sources.reduce((acc, curr) => acc + curr.Count, 0);
-  return sources.map((source) => ({
-    ...source,
-    Percent: parseInt(((source.Count / total) * 100).toFixed(2)),
-  }));
-};
 
 export const TopSources = ({ className }: TopSourcesProps) => {
   const { from, to } = useSearch({ from: '/' });
