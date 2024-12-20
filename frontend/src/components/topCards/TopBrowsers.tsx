@@ -1,18 +1,16 @@
-import { useSearch } from '@tanstack/react-router';
+import { browsersQueryOptions } from '../../api/dashboard';
+import { useRangeData } from '../../hooks/useRangeData';
+import { calculatePercentages } from '../../utils';
 import { Card } from '../base/Card';
 import { DataRow } from '../base/DataRow';
-import { useQuery } from '@tanstack/react-query';
-import { browsersQueryOptions } from '../../api/dashboard';
-import { calculatePercentages } from '../../utils';
 
 type TopBrowsersProps = {
   className?: string;
 };
 
 export const TopBrowsers = ({ className }: TopBrowsersProps) => {
-  const { from, to } = useSearch({ from: '/' });
-  const browsersQuery = useQuery(browsersQueryOptions(from, to));
-  const browsersData = calculatePercentages(browsersQuery.data?.browsers);
+  const { data } = useRangeData(browsersQueryOptions);
+  const browsersData = calculatePercentages(data?.browsers);
   return (
     <Card className={className} title="Browsers">
       {browsersData.map((browser) => (

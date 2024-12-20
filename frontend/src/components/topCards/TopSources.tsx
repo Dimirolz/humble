@@ -1,6 +1,5 @@
-import { useQuery } from '@tanstack/react-query';
-import { useSearch } from '@tanstack/react-router';
 import { sourcesQueryOptions } from '../../api/dashboard';
+import { useRangeData } from '../../hooks/useRangeData';
 import { calculatePercentages } from '../../utils';
 import { Card } from '../base/Card';
 import { DataRow } from '../base/DataRow';
@@ -11,9 +10,8 @@ type TopSourcesProps = {
 
 
 export const TopSources = ({ className }: TopSourcesProps) => {
-  const { from, to } = useSearch({ from: '/' });
-  const sourcesQuery = useQuery(sourcesQueryOptions(from, to));
-  const sourcesData = calculatePercentages(sourcesQuery.data?.sources);
+  const { data } = useRangeData(sourcesQueryOptions);
+  const sourcesData = calculatePercentages(data?.sources);
   return (
     <Card className={className} title="Sources">
       {sourcesData?.map((source) => (

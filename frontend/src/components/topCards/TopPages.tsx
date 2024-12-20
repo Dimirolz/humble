@@ -1,18 +1,16 @@
-import { useQuery } from '@tanstack/react-query';
-import { useSearch } from '@tanstack/react-router';
 import { pagesQueryOptions } from '../../api/dashboard';
+import { useRangeData } from '../../hooks/useRangeData';
+import { calculatePercentages } from '../../utils';
 import { Card } from '../base/Card';
 import { DataRow } from '../base/DataRow';
-import { calculatePercentages } from '../../utils';
 
 type TopPagesProps = {
   className?: string;
 };
 
 export const TopPages = ({ className }: TopPagesProps) => {
-  const { from, to } = useSearch({ from: '/' });
-  const pagesQuery = useQuery(pagesQueryOptions(from, to));
-  const pagesData = calculatePercentages(pagesQuery.data?.top_pages);
+  const { data } = useRangeData(pagesQueryOptions);
+  const pagesData = calculatePercentages(data?.top_pages);
   return (
     <Card className={className} title="Top Pages">
       {pagesData?.map((page) => (

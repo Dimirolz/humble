@@ -64,7 +64,7 @@ export const pagesQueryOptions = (from: string, to: string) => queryOptions({
   queryFn: () => fetchPagesData(from, to),
 })
 
-type Location = {
+export type Location = {
   cities: AnalyticsCount[];
   countries: AnalyticsCount[];
 }
@@ -96,7 +96,7 @@ export const devicesQueryOptions = (from: string, to: string) => queryOptions({
   queryFn: () => fetchDevicesData(from, to),
 })
 
-type BrowsersData = {
+export type BrowsersData = {
   browsers: AnalyticsCount[];
 }
 
