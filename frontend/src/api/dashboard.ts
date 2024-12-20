@@ -82,8 +82,6 @@ export const locationsQueryOptions = (from: string, to: string) => queryOptions(
 
 
 type Device = {
-  browsers: AnalyticsCount[];
-  operating_system: AnalyticsCount[];
   device_sizes: AnalyticsCount[];
 }
 
@@ -96,4 +94,34 @@ export const fetchDevicesData = async (from: string, to: string) => {
 export const devicesQueryOptions = (from: string, to: string) => queryOptions({
   queryKey: ['devices', from, to],
   queryFn: () => fetchDevicesData(from, to),
+})
+
+type BrowsersData = {
+  browsers: AnalyticsCount[];
+}
+
+export const fetchBrowsersData = async (from: string, to: string) => {
+  return apiClient
+    .get<BrowsersData>(`api/browsers?from=${from}&to=${to}`)
+    .json();
+};
+
+export const browsersQueryOptions = (from: string, to: string) => queryOptions({
+  queryKey: ['browsers', from, to],
+  queryFn: () => fetchBrowsersData(from, to),
+})
+
+type OSData = {
+  operating_systems: AnalyticsCount[];
+}
+
+export const fetchOSData = async (from: string, to: string) => {
+  return apiClient
+    .get<OSData>(`api/os?from=${from}&to=${to}`)
+    .json();
+};
+
+export const osQueryOptions = (from: string, to: string) => queryOptions({
+  queryKey: ['os', from, to],
+  queryFn: () => fetchOSData(from, to),
 })

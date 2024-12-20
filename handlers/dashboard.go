@@ -99,6 +99,104 @@ func (h *DashboardHandler) HandlePages(c echo.Context) error {
 	return c.JSON(http.StatusOK, response)
 }
 
+func (h *DashboardHandler) HandleBrowsers(c echo.Context) error {
+	fromDate, toDate, err := parseDateRange(c.Request())
+	if err != nil {
+		return echo.NewHTTPError(http.StatusBadRequest, err.Error())
+	}
+
+	startAll := time.Now()
+
+	type browserData struct {
+		browsers []services.Browser
+	}
+
+	results := make(chan browserData)
+	errors := make(chan error)
+
+	go func() {
+		start := time.Now()
+		browsers, err := h.analyticsService.GetBrowsers(fromDate, toDate)
+		if err != nil {
+			errors <- err
+			return
+		}
+		fmt.Println(time.Since(start), "browsers query")
+		results <- browserData{browsers: browsers}
+	}()
+
+	var data browserData
+	for i := 0; i < 1; i++ {
+		select {
+		case err := <-errors:
+			return echo.NewHTTPError(http.StatusInternalServerError, err.Error())
+		case result := <-results:
+			if result.browsers != nil {
+				data.browsers = result.browsers
+			}
+		}
+	}
+
+	fmt.Println(time.Since(startAll), "browsers")
+	utils.PrintMemUsage()
+
+	// @TODO: better type for response
+	response := map[string]any{
+		"browsers": data.browsers,
+	}
+
+	return c.JSON(http.StatusOK, response)
+}
+
+func (h *DashboardHandler) HandleOS(c echo.Context) error {
+	fromDate, toDate, err := parseDateRange(c.Request())
+	if err != nil {
+		return echo.NewHTTPError(http.StatusBadRequest, err.Error())
+	}
+
+	startAll := time.Now()
+
+	type osData struct {
+		operatingSystems []services.OperatingSystem
+	}
+
+	results := make(chan osData)
+	errors := make(chan error)
+
+	go func() {
+		start := time.Now()
+		operatingSystems, err := h.analyticsService.GetOperatingSystems(fromDate, toDate)
+		if err != nil {
+			errors <- err
+			return
+		}
+		fmt.Println(time.Since(start), "operating systems query")
+		results <- osData{operatingSystems: operatingSystems}
+	}()
+
+	var data osData
+	for i := 0; i < 1; i++ {
+		select {
+		case err := <-errors:
+			return echo.NewHTTPError(http.StatusInternalServerError, err.Error())
+		case result := <-results:
+			if result.operatingSystems != nil {
+				data.operatingSystems = result.operatingSystems
+			}
+		}
+	}
+
+	fmt.Println(time.Since(startAll), "operating systems")
+	utils.PrintMemUsage()
+
+	// @TODO: better type for response
+	response := map[string]any{
+		"operating_systems": data.operatingSystems,
+	}
+
+	return c.JSON(http.StatusOK, response)
+}
+
 func (h *DashboardHandler) HandleSources(c echo.Context) error {
 	fromDate, toDate, err := parseDateRange(c.Request())
 	if err != nil {
@@ -222,35 +320,11 @@ func (h *DashboardHandler) HandleDevices(c echo.Context) error {
 	startAll := time.Now()
 
 	type deviceData struct {
-		browsers         []services.Browser
-		operatingSystems []services.OperatingSystem
-		deviceSizes      []services.DeviceSize
+		deviceSizes []services.DeviceSize
 	}
 
 	results := make(chan deviceData)
 	errors := make(chan error)
-
-	go func() {
-		start := time.Now()
-		browsers, err := h.analyticsService.GetBrowsers(fromDate, toDate)
-		if err != nil {
-			errors <- err
-			return
-		}
-		fmt.Println(time.Since(start), "browsers query")
-		results <- deviceData{browsers: browsers}
-	}()
-
-	go func() {
-		start := time.Now()
-		operatingSystems, err := h.analyticsService.GetOperatingSystems(fromDate, toDate)
-		fmt.Println(time.Since(start), "operating systems query")
-		if err != nil {
-			errors <- err
-			return
-		}
-		results <- deviceData{operatingSystems: operatingSystems}
-	}()
 
 	go func() {
 		start := time.Now()
@@ -264,31 +338,23 @@ func (h *DashboardHandler) HandleDevices(c echo.Context) error {
 	}()
 
 	var data deviceData
-	for i := 0; i < 3; i++ {
+	for i := 0; i < 1; i++ {
 		select {
 		case err := <-errors:
 			return echo.NewHTTPError(http.StatusInternalServerError, err.Error())
 		case result := <-results:
-			if result.browsers != nil {
-				data.browsers = result.browsers
-			}
-			if result.operatingSystems != nil {
-				data.operatingSystems = result.operatingSystems
-			}
 			if result.deviceSizes != nil {
 				data.deviceSizes = result.deviceSizes
 			}
 		}
 	}
 
-	fmt.Println(time.Since(startAll), "all pages")
+	fmt.Println(time.Since(startAll), "devices")
 	utils.PrintMemUsage()
 
 	// @TODO: better type for response
 	response := map[string]any{
-		"browsers":         data.browsers,
-		"operating_system": data.operatingSystems,
-		"device_sizes":     data.deviceSizes,
+		"device_sizes": data.deviceSizes,
 	}
 
 	return c.JSON(http.StatusOK, response)

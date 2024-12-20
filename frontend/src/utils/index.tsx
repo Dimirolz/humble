@@ -10,6 +10,7 @@ export function exhaustiveCheck(x: never): never {
   throw new Error(`Unhandled case: ${x}`);
 }
 
+// TODO: move to backend and get percentages from all events
 export const calculatePercentages = (sources?: AnalyticsCount[]) => {
   if (!sources) return [];
   const total = sources.reduce((acc, curr) => acc + curr.Count, 0);

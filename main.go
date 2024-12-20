@@ -48,6 +48,8 @@ func main() {
 	dashboardGroup.GET("/pages", dashboardHandler.HandlePages)
 	dashboardGroup.GET("/locations", dashboardHandler.HandleLocations)
 	dashboardGroup.GET("/sources", dashboardHandler.HandleSources)
+	dashboardGroup.GET("/os", dashboardHandler.HandleOS)
+	dashboardGroup.GET("/browsers", dashboardHandler.HandleBrowsers)
 	dashboardGroup.GET("/devices", dashboardHandler.HandleDevices)
 	dashboardGroup.GET("/top-stats", dashboardHandler.HandleTopStats)
 
