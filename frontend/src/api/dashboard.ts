@@ -16,15 +16,15 @@ type DashboardData = {
   metrics: TopStat[];
 };
 
-type Page = {
+export type AnalyticsCount = {
   Title: string;
   Count: number;
 }
 
 type PagesData = {
-  entry_pages: Page[];
-  top_pages: Page[];
-  exit_pages: Page[];
+  entry_pages: AnalyticsCount[];
+  top_pages: AnalyticsCount[];
+  exit_pages: AnalyticsCount[];
 }
 // TODO: handle error
 export const fetchDashboardData = async (from: string, to: string) => {
@@ -36,6 +36,21 @@ export const fetchDashboardData = async (from: string, to: string) => {
 export const dashboardQueryOptions = (from: string, to: string) => queryOptions({
   queryKey: ['dashboard', from, to],
   queryFn: () => fetchDashboardData(from, to),
+})
+
+type SourcesData = {
+  sources: AnalyticsCount[];
+}
+
+export const fetchSourcesData = async (from: string, to: string) => {
+  return apiClient
+    .get<SourcesData>(`api/sources?from=${from}&to=${to}`)
+    .json();
+};
+
+export const sourcesQueryOptions = (from: string, to: string) => queryOptions({
+  queryKey: ['sources', from, to],
+  queryFn: () => fetchSourcesData(from, to),
 })
 
 export const fetchPagesData = async (from: string, to: string) => {
@@ -50,14 +65,8 @@ export const pagesQueryOptions = (from: string, to: string) => queryOptions({
 })
 
 type Location = {
-  cities: {
-    Title: string;
-    Count: number;
-  }[];
-  countries: {
-    Title: string;
-    Count: number;
-  }[];
+  cities: AnalyticsCount[];
+  countries: AnalyticsCount[];
 }
 
 export const fetchLocationsData = async (from: string, to: string) => {
@@ -73,18 +82,9 @@ export const locationsQueryOptions = (from: string, to: string) => queryOptions(
 
 
 type Device = {
-  browsers: {
-    Title: string;
-    Count: number;
-  }[];
-  operating_system: {
-    Title: string;
-    Count: number;
-  }[];
-  device_sizes: {
-    Title: string;
-    Count: number;
-  }[];
+  browsers: AnalyticsCount[];
+  operating_system: AnalyticsCount[];
+  device_sizes: AnalyticsCount[];
 }
 
 export const fetchDevicesData = async (from: string, to: string) => {

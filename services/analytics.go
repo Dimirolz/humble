@@ -16,6 +16,7 @@ type AnalyticsCount struct {
 }
 
 type Page = AnalyticsCount
+type Sources = AnalyticsCount
 type Browser = AnalyticsCount
 type OperatingSystem = AnalyticsCount
 type DeviceSize = AnalyticsCount
@@ -51,6 +52,24 @@ func getCountAnalytics(query string, fromDate, toDate time.Time, db *sqlx.DB) ([
 		return results[i].Count > results[j].Count
 	})
 	return results, nil
+
+}
+
+func (a *AnalyticsService) GetSources(fromDate, toDate time.Time) ([]Sources, error) {
+	query := `
+		SELECT 
+			referrer_hostname as title,
+			COUNT(*) as count
+		FROM 
+			pageviews
+		WHERE 
+			timestamp >= $1 AND 
+			timestamp <= $2
+		GROUP BY
+			referrer_hostname
+	`
+
+	return getCountAnalytics(query, fromDate, toDate, a.db)
 }
 
 func (a *AnalyticsService) GetCities(fromDate, toDate time.Time) ([]City, error) {

@@ -99,6 +99,55 @@ func (h *DashboardHandler) HandlePages(c echo.Context) error {
 	return c.JSON(http.StatusOK, response)
 }
 
+func (h *DashboardHandler) HandleSources(c echo.Context) error {
+	fromDate, toDate, err := parseDateRange(c.Request())
+	if err != nil {
+		return echo.NewHTTPError(http.StatusBadRequest, err.Error())
+	}
+
+	startAll := time.Now()
+
+	type sourceData struct {
+		sources []services.Sources
+	}
+
+	results := make(chan sourceData)
+	errors := make(chan error)
+
+	go func() {
+		start := time.Now()
+		sources, err := h.analyticsService.GetSources(fromDate, toDate)
+		if err != nil {
+			errors <- err
+			return
+		}
+		fmt.Println(time.Since(start), "sources query")
+		results <- sourceData{sources: sources}
+	}()
+
+	var data sourceData
+	for i := 0; i < 1; i++ {
+		select {
+		case err := <-errors:
+			return echo.NewHTTPError(http.StatusInternalServerError, err.Error())
+		case result := <-results:
+			if result.sources != nil {
+				data.sources = result.sources
+			}
+		}
+	}
+
+	fmt.Println(time.Since(startAll), "sources")
+	utils.PrintMemUsage()
+
+	// @TODO: better type for response
+	response := map[string]any{
+		"sources": data.sources,
+	}
+
+	return c.JSON(http.StatusOK, response)
+}
+
 func (h *DashboardHandler) HandleLocations(c echo.Context) error {
 	fromDate, toDate, err := parseDateRange(c.Request())
 	if err != nil {

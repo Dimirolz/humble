@@ -47,6 +47,7 @@ func main() {
 	dashboardGroup.Use(handlers.AuthMiddleware)
 	dashboardGroup.GET("/pages", dashboardHandler.HandlePages)
 	dashboardGroup.GET("/locations", dashboardHandler.HandleLocations)
+	dashboardGroup.GET("/sources", dashboardHandler.HandleSources)
 	dashboardGroup.GET("/devices", dashboardHandler.HandleDevices)
 	dashboardGroup.GET("/top-stats", dashboardHandler.HandleTopStats)
 

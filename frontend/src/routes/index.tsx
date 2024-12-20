@@ -11,7 +11,7 @@ import { TopUTM } from '../components/topCards/TopUTM';
 import { TopEvents } from '../components/topCards/TopEvents';
 import { TopBrowsers } from '../components/topCards/TopBrowsers';
 import { MainChart } from '../components/MainChart';
-import { dashboardQueryOptions, devicesQueryOptions, locationsQueryOptions, pagesQueryOptions } from '../api/dashboard';
+import { dashboardQueryOptions, devicesQueryOptions, locationsQueryOptions, pagesQueryOptions, sourcesQueryOptions } from '../api/dashboard';
 
 const searchSchema = z.object({
   from: z.string().default('2024-01-01'),
@@ -34,6 +34,7 @@ export const Route = createFileRoute('/')({
       queryClient.prefetchQuery(pagesQueryOptions(deps.from, deps.to))
       queryClient.prefetchQuery(locationsQueryOptions(deps.from, deps.to))
       queryClient.prefetchQuery(devicesQueryOptions(deps.from, deps.to))
+      queryClient.prefetchQuery(sourcesQueryOptions(deps.from, deps.to))
       return queryClient.ensureQueryData(
         dashboardQueryOptions(deps.from, deps.to),
       )
