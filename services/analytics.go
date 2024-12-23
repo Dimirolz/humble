@@ -67,6 +67,8 @@ func (a *AnalyticsService) GetSources(fromDate, toDate time.Time) ([]Sources, er
 			timestamp <= $2
 		GROUP BY
 			referrer_hostname
+		ORDER BY
+			count DESC
 		LIMIT 7
 	`
 
@@ -85,6 +87,8 @@ func (a *AnalyticsService) GetCities(fromDate, toDate time.Time) ([]City, error)
 			start <= $2
 		GROUP BY
 			city
+		ORDER BY
+			count DESC
 		LIMIT 7
 	`
 
@@ -103,6 +107,8 @@ func (a *AnalyticsService) GetCountries(fromDate, toDate time.Time) ([]Country, 
 			start <= $2
 		GROUP BY
 			country
+		ORDER BY
+			count DESC
 		LIMIT 7
 	`
 	return getCountAnalytics(query, fromDate, toDate, a.db)
@@ -120,6 +126,8 @@ func (a *AnalyticsService) GetDeviceSizes(fromDate, toDate time.Time) ([]DeviceS
 			start <= $2
 		GROUP BY
 			screen_type
+		ORDER BY
+			count DESC
 		LIMIT 7
 	`
 	return getCountAnalytics(query, fromDate, toDate, a.db)
@@ -137,6 +145,8 @@ func (a *AnalyticsService) GetOperatingSystems(fromDate, toDate time.Time) ([]Op
 			start <= $2
 		GROUP BY
 			OS
+		ORDER BY
+			count DESC
 		LIMIT 7
 	`
 	return getCountAnalytics(query, fromDate, toDate, a.db)
@@ -154,6 +164,8 @@ func (a *AnalyticsService) GetBrowsers(fromDate, toDate time.Time) ([]Browser, e
 			start <= $2
 		GROUP BY
 			browser
+		ORDER BY
+			count DESC
 		LIMIT 7
 	`
 	return getCountAnalytics(query, fromDate, toDate, a.db)
@@ -171,6 +183,8 @@ func (a *AnalyticsService) GetExitPages(fromDate, toDate time.Time) ([]Page, err
 			start <= $2
 		GROUP BY
 			exit_page
+		ORDER BY
+			count DESC
 		LIMIT 7
 	`
 	return getCountAnalytics(query, fromDate, toDate, a.db)
@@ -188,6 +202,8 @@ func (a *AnalyticsService) GetEntryPages(fromDate, toDate time.Time) ([]Page, er
 			start <= $2
 		GROUP BY
 			entry_page
+		ORDER BY
+			count DESC
 		LIMIT 7
 	`
 	return getCountAnalytics(query, fromDate, toDate, a.db)
@@ -205,6 +221,8 @@ func (a *AnalyticsService) GetTopPages(fromDate, toDate time.Time) ([]Page, erro
 			timestamp <= $2
 		GROUP BY
 			pathname
+		ORDER BY
+			count DESC
 		LIMIT 7
 	`
 	return getCountAnalytics(query, fromDate, toDate, a.db)

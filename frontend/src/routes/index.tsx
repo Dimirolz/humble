@@ -13,9 +13,13 @@ import { TopBrowsers } from '../components/topCards/TopBrowsers';
 import { MainChart } from '../components/MainChart';
 import { browsersQueryOptions, dashboardQueryOptions, devicesQueryOptions, locationsQueryOptions, osQueryOptions, pagesQueryOptions, sourcesQueryOptions } from '../api/dashboard';
 
+const today = new Date();
+const todayPretty = today.toISOString().split('T')[0];
+const thirtyDaysAgoPretty = new Date(today.setDate(today.getDate() - 30)).toISOString().split('T')[0];
+
 const searchSchema = z.object({
-  from: z.string().default('2024-01-01'),
-  to: z.string().default('2024-10-06'),
+  from: z.string().default(thirtyDaysAgoPretty),
+  to: z.string().default(todayPretty),
   device: z
     .enum(['browsers', 'operating_system', 'device_sizes'])
     .default('browsers'),

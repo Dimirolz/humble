@@ -16,6 +16,11 @@ import (
 func main() {
 	dp := depot.New()
 
+	// err := SeedDuckDB(dp.Appender())
+	// if err != nil {
+	// 	panic(err)
+	// }
+
 	buffer := buffer.NewBuffer(dp)
 	e := echo.New()
 	e.Use(middleware.BodyLimit("2M"))
