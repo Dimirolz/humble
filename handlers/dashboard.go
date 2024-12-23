@@ -371,22 +371,36 @@ func (h *DashboardHandler) HandleTopStats(c echo.Context) error {
 		dateLabels = append(dateLabels, d.Format("2006-01-02"))
 	}
 
+	dateDiff := toDate.Sub(fromDate)
+	previousFromDate := fromDate.Add(-dateDiff)
+	previousToDate := fromDate
+
 	startAll := time.Now()
 
 	type result struct {
-		uniqueVisitors       map[time.Time]int
-		totalPageviews       map[time.Time]int
-		viewsPerVisit        map[time.Time]float32
-		averageVisitDuration map[time.Time]int
-		bounceRate           map[time.Time]float32
+		uniqueVisitors              map[time.Time]int
+		uniqueVisitorsCompare       int
+		totalPageviews              map[time.Time]int
+		totalPageviewsCompare       int
+		viewsPerVisit               map[time.Time]float32
+		viewsPerVisitCompare        float32
+		averageVisitDuration        map[time.Time]int
+		averageVisitDurationCompare int
+		bounceRate                  map[time.Time]float32
+		bounceRateCompare           float32
 	}
 
 	// Create channels to receive the results from goroutines
 	uniqueVisitorsChan := make(chan map[time.Time]int)
+	uniqueVisitorsCompareChan := make(chan int)
 	totalPageviewsChan := make(chan map[time.Time]int)
+	totalPageviewsCompareChan := make(chan int)
 	viewsPerVisitChan := make(chan map[time.Time]float32)
+	viewsPerVisitCompareChan := make(chan float32)
 	averageVisitDurationChan := make(chan map[time.Time]int)
+	averageVisitDurationCompareChan := make(chan int)
 	bounceRateChan := make(chan map[time.Time]float32)
+	bounceRateCompareChan := make(chan float32)
 	errorChan := make(chan error)
 
 	// Run each query in its own goroutine
@@ -410,6 +424,61 @@ func (h *DashboardHandler) HandleTopStats(c echo.Context) error {
 			return
 		}
 		totalPageviewsChan <- pageviews
+	}()
+
+	go func() {
+		start := time.Now()
+		pageviews, err := h.analyticsService.GetTotalPageviewsCompare(previousFromDate, previousToDate)
+		fmt.Println(time.Since(start), "fetched totalpageviews compare")
+		if err != nil {
+			errorChan <- err
+			return
+		}
+		totalPageviewsCompareChan <- pageviews
+	}()
+
+	go func() {
+		start := time.Now()
+		uniqueVisitorsCompare, err := h.analyticsService.GetUniqueVisitorsCompare(previousFromDate, previousToDate)
+		fmt.Println(time.Since(start), "fetched unique visitors compare")
+		if err != nil {
+			errorChan <- err
+			return
+		}
+		uniqueVisitorsCompareChan <- uniqueVisitorsCompare
+	}()
+
+	go func() {
+		start := time.Now()
+		viewsPerVisitCompare, err := h.analyticsService.GetViewsPerVisitCompare(previousFromDate, previousToDate)
+		fmt.Println(time.Since(start), "fetched views per visit compare")
+		if err != nil {
+			errorChan <- err
+			return
+		}
+		viewsPerVisitCompareChan <- viewsPerVisitCompare
+	}()
+
+	go func() {
+		start := time.Now()
+		averageVisitDurationCompare, err := h.analyticsService.GetAverageVisitDurationCompare(previousFromDate, previousToDate)
+		fmt.Println(time.Since(start), "fetched average visit duration compare")
+		if err != nil {
+			errorChan <- err
+			return
+		}
+		averageVisitDurationCompareChan <- averageVisitDurationCompare
+	}()
+
+	go func() {
+		start := time.Now()
+		bounceRateCompare, err := h.analyticsService.GetBounceRateCompare(previousFromDate, previousToDate)
+		fmt.Println(time.Since(start), "fetched bounce rate compare")
+		if err != nil {
+			errorChan <- err
+			return
+		}
+		bounceRateCompareChan <- bounceRateCompare
 	}()
 
 	go func() {
@@ -447,7 +516,7 @@ func (h *DashboardHandler) HandleTopStats(c echo.Context) error {
 
 	// Collect results
 	var res result
-	for i := 0; i < 5; i++ {
+	for i := 0; i < 10; i++ {
 		select {
 		case err := <-errorChan:
 			return echo.NewHTTPError(http.StatusInternalServerError, err.Error())
@@ -455,12 +524,22 @@ func (h *DashboardHandler) HandleTopStats(c echo.Context) error {
 			res.uniqueVisitors = visitors
 		case pageviews := <-totalPageviewsChan:
 			res.totalPageviews = pageviews
+		case pageviewsCompare := <-totalPageviewsCompareChan:
+			res.totalPageviewsCompare = pageviewsCompare
 		case viewsPerVisit := <-viewsPerVisitChan:
 			res.viewsPerVisit = viewsPerVisit
+		case viewsPerVisitCompare := <-viewsPerVisitCompareChan:
+			res.viewsPerVisitCompare = viewsPerVisitCompare
+		case uniqueVisitorsCompare := <-uniqueVisitorsCompareChan:
+			res.uniqueVisitorsCompare = uniqueVisitorsCompare
 		case averageVisitDuration := <-averageVisitDurationChan:
 			res.averageVisitDuration = averageVisitDuration
+		case averageVisitDurationCompare := <-averageVisitDurationCompareChan:
+			res.averageVisitDurationCompare = averageVisitDurationCompare
 		case bounceRate := <-bounceRateChan:
 			res.bounceRate = bounceRate
+		case bounceRateCompare := <-bounceRateCompareChan:
+			res.bounceRateCompare = bounceRateCompare
 		}
 	}
 
@@ -533,12 +612,12 @@ func (h *DashboardHandler) HandleTopStats(c echo.Context) error {
 			{
 				"value":        totalPageviewsSum,
 				"name":         "Total Views",
-				"change":       0,
+				"change":       totalPageviewsSum - res.totalPageviewsCompare,
 				"graph_metric": "pageviews",
 				"plot":         totalPageviewsPlot,
 			},
 			{
-				"change":       0,
+				"change":       uniqueVisitorsSum - res.uniqueVisitorsCompare,
 				"name":         "Total Visitors",
 				"value":        uniqueVisitorsSum,
 				"graph_metric": "visitors",
@@ -546,21 +625,21 @@ func (h *DashboardHandler) HandleTopStats(c echo.Context) error {
 			},
 			{
 				"value":        float32(int(viewsPerVisitAvg*100)) / float32(100),
-				"change":       0,
+				"change":       float32(int(viewsPerVisitAvg*100))/float32(100) - float32(int(res.viewsPerVisitCompare*100))/float32(100),
 				"name":         "Views per Visits",
 				"graph_metric": "views_per_visit",
 				"plot":         viewsPerVisitPlot,
 			},
 			{
 				"value":        int(averageVisitDurationAvg),
-				"change":       0,
+				"change":       int(averageVisitDurationAvg) - res.averageVisitDurationCompare,
 				"name":         "Visit Duration",
 				"graph_metric": "visit_duration",
 				"plot":         averageVisitDurationPlot,
 			},
 			{
 				"value":        float32(bounceRateAvg * 100),
-				"change":       0,
+				"change":       float32(bounceRateAvg*100) - float32(res.bounceRateCompare*100),
 				"name":         "Engagement rate",
 				"graph_metric": "engagement_rate",
 				"plot":         bounceRatePlot,

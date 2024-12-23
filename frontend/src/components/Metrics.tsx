@@ -20,18 +20,17 @@ export const Metrics = ({ className, metrics }: MetricsProps) => {
     >
       {metrics.map((metric) => (
         <Metric
-          change={metric.change.toString()}
-          value={formatMetricValue(metric)}
+          change={formatMetricValue(metric.graph_metric, metric.change)}
+          changeValue={metric.change}
+          value={formatMetricValue(metric.graph_metric, metric.value)}
           label={metric.name}
           key={metric.graph_metric}
           icon={getMetricIcon(metric.graph_metric)}
-          hasNegativeChange={metric.change <= 0}
         />
       ))}
     </section>
   );
 };
-
 
 const getMetricIcon = (metricName: TopStat['graph_metric']) => {
   const icons: Record<TopStat['graph_metric'], ReactNode> = {
@@ -46,25 +45,36 @@ const getMetricIcon = (metricName: TopStat['graph_metric']) => {
 };
 
 const formatTime = (seconds: number) => {
-  const minutes = Math.floor(seconds / 60);
-  const remainingSeconds = seconds % 60;
+  const isNegative = seconds <= 0;
+  const absSeconds = Math.abs(seconds);
+  const minutes = Math.floor(absSeconds / 60);
+  const remainingSeconds = absSeconds % 60;
 
   const formatStr = (num: number) => (num < 10 ? `0${num}` : num.toString());
-  return `${formatStr(minutes)}:${formatStr(remainingSeconds)}`;
+  return `${isNegative ? '-' : ''}${formatStr(minutes)}:${formatStr(remainingSeconds)}`;
 };
 
-const formatMetricValue = (metric: TopStat) => {
+const formatMetricValue = (
+  metricName: TopStat['graph_metric'],
+  value: number,
+) => {
   const formatter = Intl.NumberFormat('en', {
     notation: 'compact',
     minimumFractionDigits: 1,
     maximumFractionDigits: 1,
   });
-  switch (metric.graph_metric) {
+  switch (metricName) {
+    case 'views_per_visit':
+      return formatter.format(value);
     case 'visit_duration':
-      return formatTime(metric.value);
+      return formatTime(value);
     case 'engagement_rate':
-      return `${formatter.format(metric.value)}%`;
+      return `${formatter.format(value)}%`;
     default:
-      return formatter.format(metric.value);
+      return Math.abs(value) > 1000
+        ? formatter.format(value)
+        : value === 0
+          ? '0'
+          : value.toString();
   }
 };

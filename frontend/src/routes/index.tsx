@@ -1,7 +1,7 @@
-import { createFileRoute } from '@tanstack/react-router';
+import { createFileRoute, redirect } from '@tanstack/react-router';
 import { Metrics } from '../components/Metrics';
 import { Header } from '../components/Header';
-import { z } from 'zod'
+import { z } from 'zod';
 import { TopSources } from '../components/topCards/TopSources';
 import { TopPages } from '../components/topCards/TopPages';
 import { TopDevices } from '../components/topCards/TopDevices';
@@ -11,51 +11,81 @@ import { TopUTM } from '../components/topCards/TopUTM';
 import { TopEvents } from '../components/topCards/TopEvents';
 import { TopBrowsers } from '../components/topCards/TopBrowsers';
 import { MainChart } from '../components/MainChart';
-import { browsersQueryOptions, dashboardQueryOptions, devicesQueryOptions, locationsQueryOptions, osQueryOptions, pagesQueryOptions, sourcesQueryOptions } from '../api/dashboard';
+import {
+  browsersQueryOptions,
+  dashboardQueryOptions,
+  devicesQueryOptions,
+  locationsQueryOptions,
+  osQueryOptions,
+  pagesQueryOptions,
+  sourcesQueryOptions,
+} from '../api/dashboard';
 
 const today = new Date();
 const todayPretty = today.toISOString().split('T')[0];
-const thirtyDaysAgoPretty = new Date(today.setDate(today.getDate() - 30)).toISOString().split('T')[0];
+const thirtyDaysAgoPretty = new Date(today.setDate(today.getDate() - 30))
+  .toISOString()
+  .split('T')[0];
 
 const searchSchema = z.object({
   from: z.string().default(thirtyDaysAgoPretty),
   to: z.string().default(todayPretty),
-  device: z
-    .enum(['browsers', 'operating_system', 'device_sizes'])
-    .default('browsers'),
-  page: z
-    .enum(['entry_pages', 'top_pages', 'exit_pages'])
-    .default('entry_pages'),
-  location: z.enum(['cities', 'countries']).default('cities'),
-})
+  device: z.enum(['browsers', 'operating_system', 'device_sizes']).optional(),
+  page: z.enum(['entry_pages', 'top_pages', 'exit_pages']).optional(),
+  location: z.enum(['cities', 'countries']).optional(),
+});
 
+const searchSchemaWithDefaults = searchSchema.extend({
+  from: z.string().default(thirtyDaysAgoPretty),
+  to: z.string().default(todayPretty),
+  device: z.enum(['browsers', 'operating_system', 'device_sizes']).default('browsers'),
+  page: z.enum(['entry_pages', 'top_pages', 'exit_pages']).default('entry_pages'),
+  location: z.enum(['cities', 'countries']).default('cities'),
+});
 
 export const Route = createFileRoute('/')({
   component: Index,
   validateSearch: (search) => searchSchema.parse(search),
-    loaderDeps: ({ search: { from, to } }) => ({ from, to }),
-    loader: async ({ context: { queryClient }, deps }) => {
-      queryClient.prefetchQuery(pagesQueryOptions(deps.from, deps.to))
-      queryClient.prefetchQuery(locationsQueryOptions(deps.from, deps.to))
-      queryClient.prefetchQuery(devicesQueryOptions(deps.from, deps.to))
-      queryClient.prefetchQuery(osQueryOptions(deps.from, deps.to))
-      queryClient.prefetchQuery(browsersQueryOptions(deps.from, deps.to))
-      queryClient.prefetchQuery(sourcesQueryOptions(deps.from, deps.to))
-      return queryClient.ensureQueryData(
-        dashboardQueryOptions(deps.from, deps.to),
-      )
-    },
+  beforeLoad: ({ search }) => {
+    const parsed = searchSchemaWithDefaults.parse(search);
+    const hasChanges = Object.entries(parsed).some(
+      ([key, value]) => (search as any)[key] !== value,
+    );
+
+    if (hasChanges) {
+      throw redirect({
+        to: '/',
+        search: parsed,
+      });
+    }
+  },
+  loaderDeps: ({ search: { from, to } }) => ({ from, to }),
+  loader: async ({ context: { queryClient }, deps }) => {
+    queryClient.prefetchQuery(pagesQueryOptions(deps.from, deps.to));
+    queryClient.prefetchQuery(locationsQueryOptions(deps.from, deps.to));
+    queryClient.prefetchQuery(devicesQueryOptions(deps.from, deps.to));
+    queryClient.prefetchQuery(osQueryOptions(deps.from, deps.to));
+    queryClient.prefetchQuery(browsersQueryOptions(deps.from, deps.to));
+    queryClient.prefetchQuery(sourcesQueryOptions(deps.from, deps.to));
+    return queryClient.ensureQueryData(
+      dashboardQueryOptions(deps.from, deps.to),
+    );
+  },
 });
 
 function Index() {
-  const dashboardData = Route.useLoaderData()
+  const dashboardData = Route.useLoaderData();
   return (
     <div className="bg-background h-full w-full text-textColor pb-6">
       <div className="container">
         <Header />
-        <div className="mt-6 grid grid-cols-6 gap-6">
+        <div className="grid grid-cols-6 gap-6">
           <Metrics metrics={dashboardData.metrics} className="col-span-6" />
-          <MainChart labels={dashboardData.labels} metrics={dashboardData.metrics} className="col-span-6" />
+          <MainChart
+            labels={dashboardData.labels}
+            metrics={dashboardData.metrics}
+            className="col-span-6"
+          />
           <TopSources className="col-span-3" />
           <TopPages className="col-span-3" />
           <TopBrowsers className="col-span-2" />
@@ -69,4 +99,3 @@ function Index() {
     </div>
   );
 }
-

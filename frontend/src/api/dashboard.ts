@@ -35,6 +35,7 @@ export const fetchDashboardData = async (from: string, to: string) => {
 
 export const dashboardQueryOptions = (from: string, to: string) => queryOptions({
   queryKey: ['dashboard', from, to],
+  staleTime: 1000,
   queryFn: () => fetchDashboardData(from, to),
 })
 

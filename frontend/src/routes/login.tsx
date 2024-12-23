@@ -84,7 +84,7 @@ const PasswordInput = ({ ...rest }) => {
   return (
     <div className="relative">
       <Input className="pr-[44px]" type={isVisiblePassword ? "text" : "password"} {...rest} />
-      <button type="button" className={cn("absolute right-[14px] top-1/2 -translate-y-1/2 text-tertiary", { "text-textColor": isVisiblePassword })}
+      <button type="button" className={cn("absolute right-[14px] top-1/2 -translate-y-1/2 text-tertiaryLight", { "text-textColor": isVisiblePassword })}
         onClick={toggleIsVisiblePassword}>
         <EyeIcon />
       </button>
@@ -98,6 +98,6 @@ interface IInputProps extends InputHTMLAttributes<HTMLInputElement> {
 
 const Input = ({ className, ...rest }: IInputProps) => {
   return (
-    <input {...rest} className={cn("bg-primary w-full text-[20px] font-normal placeholder:text-tertiary p-[14px] rounded-md", className)} />
+    <input {...rest} className={cn("bg-primary w-full text-[20px] font-normal placeholder:text-tertiaryLight p-[14px] rounded-md", className)} />
   )
 }

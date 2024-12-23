@@ -61,16 +61,20 @@ export const MainChart = ({ metrics, labels, className }: MainChartProps) => {
         data: metric.plot,
         borderColor: getMetricColor(metric.graph_metric),
         backgroundColor: getMetricBackgroundColor(metric.graph_metric),
+        borderWidth: 2,
         yAxisID: getYAxisId(metric.graph_metric),
         fill: true,
         tension: 0.4,
         pointRadius: 0,
+        pointHoverBorderWidth: 2,
+        pointHoverBackgroundColor: '#fbfbfb',
+        pointHoverRadius: 5,
       })),
   };
   return (
     <section className={cn('rounded-3xl bg-primary p-7', className)}>
       <div className="flex justify-between">
-        <h2 className="tp-medium">Dashboard</h2>
+        <h2 className="tp-medium" title="Dashboard">Dashboard</h2>
         <div className="flex gap-2">
           <ActionButton
             color="accent"
