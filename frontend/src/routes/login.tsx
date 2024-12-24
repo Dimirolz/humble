@@ -1,11 +1,12 @@
-import { useForm, SubmitHandler } from 'react-hook-form';
-import { createFileRoute, useNavigate } from '@tanstack/react-router';
-import EyeIcon from '../assets/eye.svg?react'
-import { z } from 'zod';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useMutation } from '@tanstack/react-query';
+import { createFileRoute, useNavigate } from '@tanstack/react-router';
+import { useState } from 'react';
+import { useForm } from 'react-hook-form';
+import { z } from 'zod';
 import { loginRequest } from '../api/auth';
-import { InputHTMLAttributes, useState } from 'react';
+import EyeIcon from '../assets/eye.svg?react';
+import Input from '../components/base/Input';
 import { cn } from '../utils';
 
 export const Route = createFileRoute('/login')({
@@ -43,7 +44,7 @@ function Login() {
     },
   });
 
-  const onSubmit: SubmitHandler<LoginInputs> = (data) => {
+  const onSubmit = (data: LoginInputs) => {
     loginMutation.mutate(data);
   };
 
@@ -89,15 +90,5 @@ const PasswordInput = ({ ...rest }) => {
         <EyeIcon />
       </button>
     </div>
-  )
-}
-
-interface IInputProps extends InputHTMLAttributes<HTMLInputElement> {
-  className?: string
-}
-
-const Input = ({ className, ...rest }: IInputProps) => {
-  return (
-    <input {...rest} className={cn("bg-primary w-full text-[20px] font-normal placeholder:text-tertiaryLight p-[14px] rounded-md", className)} />
   )
 }

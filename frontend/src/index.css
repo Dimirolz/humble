@@ -7,6 +7,11 @@ body, html, #root {
     min-height: 100%;
 }
 
+
+#root {
+    isolation: isolate;
+}
+
 /* TODO: consider using Inter for better language support */
 
 @font-face {
