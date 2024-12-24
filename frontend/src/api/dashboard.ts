@@ -3,7 +3,7 @@ import { apiClient } from './client';
 
 export type TopStat = {
   change: number;
-  graph_metric: 'pageviews' | 'visitors' | 'views_per_visit' | 'visit_duration' | 'engagement_rate' | 'events';
+  graph_metric: 'pageviews' | 'visitors' | 'views_per_visit' | 'visit_duration' | 'engagement_rate';
   name: string;
   value: number;
   plot: number[];
@@ -19,6 +19,15 @@ type DashboardData = {
 export type AnalyticsCount = {
   Title: string;
   Count: number;
+}
+
+
+export type ExtendedAnalyticsCount = {
+  Title: string;
+  Views: number;
+  Visitors: number;
+  AvgTime: number;
+  EngagmentRate: number;
 }
 
 type PagesData = {
@@ -115,6 +124,26 @@ export const browsersQueryOptions = (from: string, to: string) => queryOptions({
 type OSData = {
   operating_systems: AnalyticsCount[];
 }
+
+export type UTMData = {
+  campaigns: ExtendedAnalyticsCount[];
+  sources: ExtendedAnalyticsCount[];
+  medium: ExtendedAnalyticsCount[];
+  content: ExtendedAnalyticsCount[];
+  terms: ExtendedAnalyticsCount[];
+}
+
+export const fetchUTMData = async (from: string, to: string) => {
+  return apiClient
+    .get<UTMData>(`api/utm?from=${from}&to=${to}`)
+    .json();
+};
+
+export const utmQueryOptions = (from: string, to: string) => queryOptions({
+  queryKey: ['utm', from, to], 
+  queryFn: () => fetchUTMData(from, to),
+})
+
 
 export type EventsData = {
   events: AnalyticsCount[];

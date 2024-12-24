@@ -56,6 +56,7 @@ func main() {
 	dashboardGroup.GET("/events", dashboardHandler.HandleEvents)
 	dashboardGroup.GET("/os", dashboardHandler.HandleOS)
 	dashboardGroup.GET("/browsers", dashboardHandler.HandleBrowsers)
+	dashboardGroup.GET("/utm", dashboardHandler.HandleUTM)
 	dashboardGroup.GET("/devices", dashboardHandler.HandleDevices)
 	dashboardGroup.GET("/top-stats", dashboardHandler.HandleTopStats)
 

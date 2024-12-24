@@ -9,10 +9,17 @@ import (
 	_ "github.com/marcboeker/go-duckdb"
 )
 
-// Common data structure for count-based analytics
 type AnalyticsCount struct {
 	Title string
 	Count int
+}
+
+type ExtendedAnalyticsCount struct {
+	Title         string  `db:"title"`
+	Views         int     `db:"views"`
+	Visitors      int     `db:"visitors"`
+	AvgTime       float32 `db:"avg_duration"`
+	EngagmentRate float32 `db:"engagement_rate"`
 }
 
 type Page = AnalyticsCount
@@ -22,6 +29,12 @@ type OperatingSystem = AnalyticsCount
 type DeviceSize = AnalyticsCount
 type Country = AnalyticsCount
 type City = AnalyticsCount
+
+type UTMCampaign = ExtendedAnalyticsCount
+type UTMSources = ExtendedAnalyticsCount
+type UTMTerms = ExtendedAnalyticsCount
+type UTMContent = ExtendedAnalyticsCount
+type UTMMedium = ExtendedAnalyticsCount
 
 type AnalyticsService struct {
 	db *sqlx.DB
@@ -62,6 +75,66 @@ func getCountAnalytics(query string, fromDate, toDate time.Time, db *sqlx.DB) ([
 	})
 	return results, nil
 
+}
+
+func (a *AnalyticsService) GetUTMCampaigns(fromDate, toDate time.Time) ([]UTMCampaign, error) {
+	query := `
+		SELECT 
+            COALESCE(e.utm_campaign, '(none)') as title,
+            COALESCE(approx_count_distinct(e.user_id), 0) as visitors,
+            COUNT(*) as views,
+            AVG(CASE 
+                WHEN s.duration IS NOT NULL THEN s.duration 
+                ELSE 0 
+            END) as avg_duration,
+            SUM(CASE 
+                WHEN s.is_bounce THEN 1 
+                ELSE 0 
+            END)::float / COALESCE(approx_count_distinct(e.session_id), 0) as engagement_rate
+        FROM events e
+        LEFT JOIN sessions s USING(session_id)
+        WHERE timestamp BETWEEN ? AND ?
+            AND event_type = 'pageview'
+        GROUP BY e.utm_campaign
+        HAVING title != '(none)'
+        ORDER BY visitors DESC
+	`
+
+	var campaigns []UTMCampaign
+
+	err := a.db.Select(&campaigns, query, fromDate, toDate)
+
+	return campaigns, err
+}
+
+func (a *AnalyticsService) GetUTMSources(fromDate, toDate time.Time) ([]UTMSources, error) {
+	query := `
+		SELECT 
+            COALESCE(e.utm_source, '(none)') as title,
+            COALESCE(COUNT(approx_count_distinct(user_id)), 0) as visitors,
+            COUNT(*) as views,
+            AVG(CASE 
+                WHEN s.duration IS NOT NULL THEN s.duration 
+                ELSE 0 
+            END) as avg_duration,
+            SUM(CASE 
+                WHEN s.is_bounce THEN 1 
+                ELSE 0 
+            END)::float / COALESCE(COUNT(approx_count_distinct(session_id)), 0) as engagement_rate
+        FROM events e
+        LEFT JOIN sessions s USING(session_id)
+        WHERE timestamp BETWEEN ? AND ?
+            AND event_type = 'pageview'
+        GROUP BY e.utm_source
+        HAVING title != '(none)'
+        ORDER BY visitors DESC
+	`
+
+	var sources []UTMSources
+
+	err := a.db.Select(&sources, query, fromDate, toDate)
+
+	return sources, err
 }
 
 func (a *AnalyticsService) GetSources(fromDate, toDate time.Time) ([]Sources, error) {
@@ -362,7 +435,7 @@ func (a *AnalyticsService) GetViewsPerVisitCompare(fromDate, toDate time.Time) (
 }
 
 func (a *AnalyticsService) GetViewsPerVisit(fromDate, toDate time.Time) (map[time.Time]float32, error) {
-	// TODO: do we need order by?
+	// TODO: do we need order by day, we can order later in frontend (or not)?
 	query := `
 		SELECT 
 			avg(pageviews),

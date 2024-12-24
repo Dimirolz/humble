@@ -1,4 +1,7 @@
-import { utmData } from "../../utils/data"
+import { utmQueryOptions } from "../../api/dashboard"
+import { useRangeData } from "../../hooks/useRangeData"
+import { calculatePercentages } from "../../utils"
+// import { utmData } from "../../utils/data"
 import { BarItem } from "../base/BarItem"
 import { Card } from "../base/Card"
 import { ValueWithPercent } from "../base/ValueWithPercent"
@@ -9,6 +12,9 @@ type TopUTMProps = {
 
 // TODO: move to separate when finished
 const DataTable = () => {
+  const { data } = useRangeData(utmQueryOptions);
+  // const utmData = calculatePercentages(data?.campaigns);
+
   return (
     <table>
       <thead>
@@ -21,22 +27,28 @@ const DataTable = () => {
         </tr>
       </thead>
       <tbody>
-        {utmData.map((utm) => (
-          <tr className="group" key={utm.title}>
+        {data?.campaigns.map((utm) => (
+          <tr className="group" key={utm.Title}>
             <td className="pb-2">
-              <BarItem className="min-h-[24px] py-[10px]" isLong title={utm.title} percent={utm.views.percent} />
+              <BarItem className="min-h-[24px] py-[10px]" isLong title={utm.Title} 
+              // percent={utm.views.percent}
+               />
             </td>
             <td>
-              <ValueWithPercent className="justify-end" value={utm.views.value} percent={utm.views.percent} />
+              <ValueWithPercent className="justify-end" value={utm.Views.toString()}
+              //  percent={utm.views.percent}
+                />
             </td>
             <td >
-              <ValueWithPercent className="justify-end" value={utm.visitors.value} percent={utm.visitors.percent} />
+              <ValueWithPercent className="justify-end" value={utm.Visitors.toString()}
+              //  percent={utm.visitors.percent}
+                />
             </td>
             <td>
-              <ValueWithPercent className="justify-end" value={utm.avgTime} />
+              <ValueWithPercent className="justify-end" value={utm.AvgTime.toString()} />
             </td>
             <td>
-              <ValueWithPercent className="justify-end" value={`${utm.engagement}%`} />
+              <ValueWithPercent className="justify-end" value={`${utm.EngagmentRate}%`} />
             </td>
           </tr>
         ))}

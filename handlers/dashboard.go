@@ -19,6 +19,113 @@ func NewDashboardHandler(analyticsService *services.AnalyticsService) *Dashboard
 	return &DashboardHandler{analyticsService: analyticsService}
 }
 
+func (h *DashboardHandler) HandleUTM(c echo.Context) error {
+	fromDate, toDate, err := parseDateRange(c.Request())
+	if err != nil {
+		return echo.NewHTTPError(http.StatusBadRequest, err.Error())
+	}
+
+	startAll := time.Now()
+
+	type utmData struct {
+		campaigns []services.UTMCampaign
+		sources   []services.UTMSources
+		medium    []services.UTMMedium
+		content   []services.UTMContent
+		terms     []services.UTMTerms
+	}
+
+	results := make(chan utmData)
+	errors := make(chan error)
+
+	go func() {
+		start := time.Now()
+		campaigns, err := h.analyticsService.GetUTMCampaigns(fromDate, toDate)
+		if err != nil {
+			errors <- err
+			return
+		}
+		fmt.Println(time.Since(start), "utm campaigns query")
+		results <- utmData{campaigns: campaigns}
+	}()
+
+	// go func() {
+	// 	start := time.Now()
+	// 	sources, err := h.analyticsService.GetUTMSources(fromDate, toDate)
+	// 	if err != nil {
+	// 		errors <- err
+	// 		return
+	// 	}
+	// 	fmt.Println(time.Since(start), "utm sources query")
+	// 	results <- utmData{sources: sources}
+	// }()
+
+	// go func() {
+	// 	start := time.Now()
+	// 	medium, err := h.analyticsService.GetUTMMedium(fromDate, toDate)
+	// 	if err != nil {
+	// 		errors <- err
+	// 		return
+	// 	}
+	// 	fmt.Println(time.Since(start), "utm medium query")
+	// 	results <- utmData{medium: medium}
+	// }()
+
+	// go func() {
+	// 	start := time.Now()
+	// 	content, err := h.analyticsService.GetUTMContent(fromDate, toDate)
+	// 	if err != nil {
+	// 		errors <- err
+	// 		return
+	// 	}
+	// 	fmt.Println(time.Since(start), "utm content query")
+	// 	results <- utmData{content: content}
+	// }()
+
+	// go func() {
+	// 	start := time.Now()
+	// 	terms, err := h.analyticsService.GetUTMTerms(fromDate, toDate)
+	// 	if err != nil {
+	// 		errors <- err
+	// 		return
+	// 	}
+	// 	fmt.Println(time.Since(start), "utm terms query")
+	// 	results <- utmData{terms: terms}
+	// }()
+
+	var data utmData
+	for i := 0; i < 1; i++ {
+		select {
+		case err := <-errors:
+			return echo.NewHTTPError(http.StatusInternalServerError, err.Error())
+		case result := <-results:
+			if result.campaigns != nil {
+				data.campaigns = result.campaigns
+			} else if result.content != nil {
+				data.content = result.content
+			} else if result.medium != nil {
+				data.medium = result.medium
+			} else if result.sources != nil {
+				data.sources = result.sources
+			} else if result.terms != nil {
+				data.terms = result.terms
+			}
+		}
+	}
+
+	fmt.Println(time.Since(startAll), "all utm")
+
+	response := map[string][]services.ExtendedAnalyticsCount{
+		"campaigns": data.campaigns,
+		"sources":   data.sources,
+		"medium":    data.medium,
+		"content":   data.content,
+		"terms":     data.terms,
+	}
+
+	return c.JSON(http.StatusOK, response)
+}
+
 func (h *DashboardHandler) HandlePages(c echo.Context) error {
 	fromDate, toDate, err := parseDateRange(c.Request())
 	if err != nil {
