@@ -14,8 +14,8 @@ import (
 )
 
 type data struct {
-	pageview *models.Pageview
-	session  *models.Session
+	event   *models.Event
+	session *models.Session
 }
 
 // @TODO: should I name it BufferStore?
@@ -23,7 +23,7 @@ type Buffer struct {
 	conn            driver.Conn
 	db              *sqlx.DB
 	workerCh        chan data
-	pageviews       []*models.Pageview
+	events          []*models.Event
 	newSessions     []*models.Session
 	updatedSessions []*models.Session
 	// @TODO: implement gracefull shutdown. we should carefully flush all data
@@ -56,8 +56,8 @@ func (b *Buffer) worker() {
 	for {
 		select {
 		case <-ticker.C:
-			if len(b.pageviews) > 0 {
-				b.flushPageviews()
+			if len(b.events) > 0 {
+				b.flushEvents()
 			}
 			if len(b.newSessions) > 0 {
 				b.flushNewSessions()
@@ -66,14 +66,14 @@ func (b *Buffer) worker() {
 				b.flushUpdatedSessions()
 			}
 		case data := <-b.workerCh:
-			b.pageviews = append(b.pageviews, data.pageview)
+			b.events = append(b.events, data.event)
 			if data.session.IsUpdated {
 				b.updatedSessions = append(b.updatedSessions, data.session)
 			} else {
 				b.newSessions = append(b.newSessions, data.session)
 			}
-			if len(b.pageviews) > 1_000 {
-				b.flushPageviews()
+			if len(b.events) > 1_000 {
+				b.flushEvents()
 			}
 			if len(b.newSessions) > 1_000 {
 				b.flushNewSessions()
@@ -161,21 +161,21 @@ func (b *Buffer) flushNewSessions() {
 }
 
 // @TODO: should return error
-func (b *Buffer) flushPageviews() {
+func (b *Buffer) flushEvents() {
 
 	start := time.Now()
 
-	appender, err := duckdb.NewAppenderFromConn(b.conn, "", "pageviews")
+	appender, err := duckdb.NewAppenderFromConn(b.conn, "", "events")
 	if err != nil {
 		panic(err)
 	}
 
-	for _, pageview := range b.pageviews {
+	for _, event := range b.events {
 		err := appender.AppendRow(
-			pageview.UserID, pageview.SiteID, pageview.SessionID, pageview.Timestamp, pageview.Pathname, pageview.Hostname,
-			pageview.Country, pageview.City, pageview.ReferrerHostname, pageview.ReferrerPathname, pageview.OS, pageview.OSVersion,
-			pageview.Browser, pageview.BrowserVersion, pageview.ScreenType, pageview.UTMMedium, pageview.UTMSource,
-			pageview.UTMCampaign, pageview.UTMContent, pageview.UTMTerm,
+			event.EventType, event.UserID, event.SiteID, event.SessionID, event.Timestamp, event.Pathname, event.Hostname,
+			event.Country, event.City, event.ReferrerHostname, event.ReferrerPathname, event.OS, event.OSVersion,
+			event.Browser, event.BrowserVersion, event.ScreenType, event.Properties, event.UTMMedium, event.UTMSource,
+			event.UTMCampaign, event.UTMContent, event.UTMTerm,
 		)
 
 		if err != nil {
@@ -188,11 +188,11 @@ func (b *Buffer) flushPageviews() {
 		panic(err)
 	}
 
-	fmt.Println("flushPageviews", len(b.pageviews), time.Since(start))
-	b.pageviews = []*models.Pageview{}
+	fmt.Println("flushEvents", len(b.events), time.Since(start))
+	b.events = []*models.Event{}
 
 }
 
-func (b *Buffer) AddData(pageview *models.Pageview, session *models.Session) {
-	b.workerCh <- data{pageview: pageview, session: session}
+func (b *Buffer) AddData(event *models.Event, session *models.Session) {
+	b.workerCh <- data{event: event, session: session}
 }

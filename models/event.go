@@ -20,7 +20,8 @@ import (
 var key0 = rand.Uint64()
 var key1 = rand.Uint64()
 
-type Pageview struct {
+type Event struct {
+	EventType string
 	UserID    duckdb.UUID
 	SiteID    string
 	SessionID duckdb.UUID
@@ -41,6 +42,7 @@ type Pageview struct {
 	Browser        string
 	BrowserVersion string
 	ScreenType     string
+	Properties     string
 	UTMMedium      string
 	UTMSource      string
 	UTMCampaign    string
@@ -121,7 +123,7 @@ func generateUserId(request *Request, cache *sqlx.DB) (duckdb.UUID, error) {
 }
 
 // @TODO: I'm pretty sure that NewPageview shouldn't return session. smells bad, but ok for now
-func NewPageview(request *Request, cache *sqlx.DB, geoDB *geoip2.Reader) (*Session, *Pageview, error) {
+func NewPageview(request *Request, cache *sqlx.DB, geoDB *geoip2.Reader) (*Session, *Event, error) {
 
 	os, osVersion, browser, browserVersion, device := parseUserAgent(request.UserAgent)
 
@@ -139,7 +141,8 @@ func NewPageview(request *Request, cache *sqlx.DB, geoDB *geoip2.Reader) (*Sessi
 		return nil, nil, err
 	}
 
-	pageview := &Pageview{
+	pageviewEvent := &Event{
+		EventType:        "pageview",
 		UserID:           userUUID,
 		SiteID:           request.SiteID,
 		Timestamp:        request.Timestamp,
@@ -154,6 +157,7 @@ func NewPageview(request *Request, cache *sqlx.DB, geoDB *geoip2.Reader) (*Sessi
 		Browser:          browser,
 		BrowserVersion:   browserVersion,
 		ScreenType:       device,
+		Properties:       "",
 		UTMMedium:        utmMedium,
 		UTMSource:        utmSource,
 		UTMCampaign:      utmCampaign,
@@ -166,14 +170,14 @@ func NewPageview(request *Request, cache *sqlx.DB, geoDB *geoip2.Reader) (*Sessi
 	// what is the best design for such things?
 	// newSession, oldSession
 	// session, isUpdated - as a field?
-	session, err := updateOrCreateSession(pageview, cache)
+	session, err := updateOrCreateSession(pageviewEvent, cache)
 
 	if err != nil {
 		fmt.Println("error updating or creating session", err)
 		return nil, nil, err
 	}
 
-	pageview.SessionID = session.SessionID
+	pageviewEvent.SessionID = session.SessionID
 
-	return session, pageview, nil
+	return session, pageviewEvent, nil
 }

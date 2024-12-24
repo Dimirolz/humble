@@ -302,7 +302,7 @@ func testGetTopPages(t *testing.T, analyticsService *AnalyticsService) {
 		[]interface{}{time.Date(2023, 1, 6, 0, 0, 0, 0, time.UTC), "/contact"},
 	}
 
-	insertTestData(t, analyticsService.db, "INSERT INTO pageviews (timestamp, pathname) VALUES (?, ?)", testData)
+	insertTestData(t, analyticsService.db, "INSERT INTO events (timestamp, pathname) VALUES (?, ?)", testData)
 
 	// Test GetTopPages method
 	fromDate := time.Date(2023, 1, 1, 0, 0, 0, 0, time.UTC)
@@ -466,7 +466,7 @@ func testGetTotalPageviews(t *testing.T, analyticsService *AnalyticsService) {
 		[]interface{}{time.Date(2023, 1, 6, 0, 0, 0, 0, time.UTC)},
 	}
 
-	insertTestData(t, analyticsService.db, "INSERT INTO pageviews (timestamp) VALUES (?)", testData)
+	insertTestData(t, analyticsService.db, "INSERT INTO events (timestamp) VALUES (?)", testData)
 
 	// Test GetTotalPageviews method
 	fromDate := time.Date(2023, 1, 1, 0, 0, 0, 0, time.UTC)
@@ -511,7 +511,7 @@ func testGetUniqueVisitors(t *testing.T, analyticsService *AnalyticsService) {
 		[]interface{}{time.Date(2023, 1, 6, 0, 0, 0, 0, time.UTC), 2},
 	}
 
-	insertTestData(t, analyticsService.db, "INSERT INTO pageviews (timestamp, user_id) VALUES (?, ?)", testData)
+	insertTestData(t, analyticsService.db, "INSERT INTO events (timestamp, user_id) VALUES (?, ?)", testData)
 
 	// Test GetUniqueVisitors method
 	fromDate := time.Date(2023, 1, 1, 0, 0, 0, 0, time.UTC)

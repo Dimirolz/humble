@@ -6,65 +6,41 @@ import (
 
 func MigrateDuckDB(db *sqlx.DB) error {
 	queries := []string{
-		// TODO: move to single `events` table
-		`CREATE TABLE IF NOT EXISTS pageviews (
+		// TODO: do we need event_id?
+		`CREATE TABLE IF NOT EXISTS events (
+			event_type STRING,        -- 'pageview', 'click', 'custom', etc.
 			user_id UUID,
-			site_id VARCHAR,
+			site_id STRING,
 			session_id UUID,
 			timestamp TIMESTAMP,
-			pathname VARCHAR,
-			hostname VARCHAR,
-			country VARCHAR,
-			city VARCHAR,
-			referrer_hostname VARCHAR,
-			referrer_pathname VARCHAR,
-			os VARCHAR,
-			os_version VARCHAR,
-			browser VARCHAR,
-			browser_version VARCHAR,
-			screen_type VARCHAR,
-			utm_medium VARCHAR,
-			utm_source VARCHAR,
-			utm_campaign VARCHAR,
-			utm_content VARCHAR,
-			utm_term VARCHAR
+
+			-- Common properties
+			pathname STRING,
+			hostname STRING,
+			country STRING,
+			city STRING,
+
+			-- Optional: frequently queried event-specific columns
+			referrer_hostname STRING, -- Specific to pageviews
+			referrer_pathname STRING,  -- Specific to pageviews
+
+			-- Device info
+			os STRING,
+			os_version STRING,
+			browser STRING,
+			browser_version STRING,
+			screen_type STRING,
+
+			-- Event specific data
+			properties JSON,           -- Store event-specific attributes
+
+			-- UTM parameters
+			utm_medium STRING,
+			utm_source STRING,
+			utm_campaign STRING,
+			utm_content STRING,
+			utm_term STRING
 		)`,
-		// TODO: do we need event_id?
-		// `CREATE TABLE IF NOT EXISTS events (
-		// 	event_id UUID,
-		// 	event_type VARCHAR,        -- 'pageview', 'click', 'custom', etc.
-		// 	user_id UUID,
-		// 	site_id VARCHAR,
-		// 	session_id UUID,
-		// 	timestamp TIMESTAMP,
-
-		// 	-- Common properties
-		// 	pathname VARCHAR,
-		// 	hostname VARCHAR,
-		// 	country VARCHAR,
-		// 	city VARCHAR,
-
-		// 	-- UTM parameters
-		// 	utm_medium VARCHAR,
-		// 	utm_source VARCHAR,
-		// 	utm_campaign VARCHAR,
-		// 	utm_content VARCHAR,
-		// 	utm_term VARCHAR,
-
-		// 	-- Device info
-		// 	os VARCHAR,
-		// 	os_version VARCHAR,
-		// 	browser VARCHAR,
-		// 	browser_version VARCHAR,
-		// 	screen_type VARCHAR,
-
-		// 	-- Event specific data
-		// 	properties JSON,           -- Store event-specific attributes
-
-		// 	-- Optional: frequently queried event-specific columns
-		// 	referrer_hostname VARCHAR, -- Specific to pageviews
-		// 	referrer_pathname VARCHAR  -- Specific to pageviews
-		// )`,
 		// @TODO: i should bench it somehow
 		// size of db
 		// query speedup

@@ -42,19 +42,19 @@ type Session struct {
 	BrowserVersion string
 }
 
-func createUpdatedSession(sessionID uuid.UUID, pageview *Pageview) *Session {
+func createUpdatedSession(sessionID uuid.UUID, event *Event) *Session {
 	// @TODO: which other fields do we need to have there?
 	// feels like it should be another struct, to not merge the data
 	return &Session{
 		IsUpdated:         true,
 		SessionID:         duckdb.UUID(sessionID),
-		PageviewTimestamp: pageview.Timestamp,
+		PageviewTimestamp: event.Timestamp,
 		IsBounce:          false,
-		ExitPage:          pageview.Pathname,
+		ExitPage:          event.Pathname,
 	}
 }
 
-func createSessionFromPageview(pageview *Pageview) *Session {
+func createSessionFromPageview(pageview *Event) *Session {
 	sessionID := uuid.New()
 
 	// @TODO: should we add to the buffer there. or bubble it to the pageview?
@@ -122,7 +122,7 @@ func encodeHex(dst []byte, uuid duckdb.UUID) {
 	hex.Encode(dst[24:], uuid[10:])
 }
 
-func updateOrCreateSession(pageview *Pageview, cache *sqlx.DB) (*Session, error) {
+func updateOrCreateSession(pageview *Event, cache *sqlx.DB) (*Session, error) {
 	userID, err := uuid.Parse(ToString(pageview.UserID))
 	if err != nil {
 		fmt.Println("error parsing userID", err)

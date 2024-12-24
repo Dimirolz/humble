@@ -74,7 +74,7 @@ package handlers
 // 	}
 // 	insertTestData(t, db, "INSERT INTO sessions (start, entry_page, exit_page) VALUES (?, ?, ?)", testData)
 
-// 	insertTestData(t, db, "INSERT INTO pageviews (timestamp, pathname) VALUES (?, ?)", []interface{}{
+// 	insertTestData(t, db, "INSERT INTO events (timestamp, pathname) VALUES (?, ?)", []interface{}{
 // 		[]interface{}{time.Date(2023, 5, 1, 0, 0, 0, 0, time.UTC), "/home"},
 // 		[]interface{}{time.Date(2023, 5, 1, 1, 0, 0, 0, time.UTC), "/products"},
 // 		[]interface{}{time.Date(2023, 5, 2, 0, 0, 0, 0, time.UTC), "/about"},

@@ -70,8 +70,9 @@ func (a *AnalyticsService) GetSources(fromDate, toDate time.Time) ([]Sources, er
 			referrer_hostname as title,
 			COUNT(*) as count
 		FROM 
-			pageviews
+			events
 		WHERE 
+			event_type = 'pageview' AND
 			timestamp >= $1 AND 
 			timestamp <= $2
 		GROUP BY
@@ -224,8 +225,9 @@ func (a *AnalyticsService) GetTopPages(fromDate, toDate time.Time) ([]Page, erro
 			pathname as title,
 			COUNT(*) as count
 		FROM 
-			pageviews
+			events
 		WHERE 
+			event_type = 'pageview' AND
 			timestamp >= $1 AND 
 			timestamp <= $2
 		GROUP BY
@@ -362,8 +364,9 @@ func (a *AnalyticsService) GetTotalPageviewsCompare(fromDate, toDate time.Time) 
 		SELECT
 			COALESCE(COUNT(*), 0) as count,
 		FROM 
-			pageviews 
+			events 
 		WHERE 
+			event_type = 'pageview' AND
 			timestamp >= $1 AND 
 			timestamp <= $2
 	`
@@ -376,8 +379,9 @@ func (a *AnalyticsService) GetTotalPageviews(fromDate, toDate time.Time) (map[ti
 			COUNT(*),
 			date_trunc('day', timestamp) AS date
 		FROM 
-			pageviews 
+			events 
 		WHERE 
+			event_type = 'pageview' AND
 			timestamp >= $1 AND 
 			timestamp <= $2
 		GROUP BY
@@ -393,8 +397,9 @@ func (a *AnalyticsService) GetUniqueVisitorsCompare(fromDate, toDate time.Time) 
 		SELECT
 			COALESCE(approx_count_distinct(user_id), 0) as count,
 		FROM 
-			pageviews 
+			events 
 		WHERE 
+			event_type = 'pageview' AND
 			timestamp >= $1 AND 
 			timestamp <= $2
 	`
@@ -407,8 +412,9 @@ func (a *AnalyticsService) GetUniqueVisitors(fromDate, toDate time.Time) (map[ti
 			approx_count_distinct(user_id),
 			date_trunc('day', timestamp) AS date
 		FROM 
-			pageviews 
+			events 
 		WHERE 
+			event_type = 'pageview' AND
 			timestamp >= $1 AND 
 			timestamp <= $2 
 		GROUP BY 

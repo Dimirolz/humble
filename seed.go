@@ -11,8 +11,8 @@ import (
 	"golang.org/x/exp/rand"
 )
 
-func seedPageviews() []*models.Pageview {
-	var pageviews []*models.Pageview
+func seedPageviews() []*models.Event {
+	var pageviews []*models.Event
 
 	pathnames := []string{"/", "/dashboard", "/sites", "/dashboard/settings/general", "/share/dashboard", "/register", "/docs"}
 	referrers := []string{"", "bing.com", "google.com", "github.com", "twitter.com", "linkedin.com",
@@ -40,7 +40,8 @@ func seedPageviews() []*models.Pageview {
 	for i := 0; i < days; i++ {
 		randInt := rand.Intn(1_000) + 300
 		for j := 0; j < randInt; j++ {
-			pageviews = append(pageviews, &models.Pageview{
+			pageviews = append(pageviews, &models.Event{
+				EventType:        "pageview",
 				UserID:           uniqueUserIDs[rand.Intn(len(uniqueUserIDs))],
 				SiteID:           "site_id",
 				Timestamp:        time.Now().Add(-time.Duration(i) * 24 * time.Hour),
@@ -56,6 +57,7 @@ func seedPageviews() []*models.Pageview {
 				Browser:          browsers[rand.Intn(len(browsers))],
 				BrowserVersion:   "browser_version",
 				ScreenType:       devices[rand.Intn(len(devices))],
+				Properties:       "",
 				Country:          countries[rand.Intn(len(countries))],
 				City:             cities[rand.Intn(len(cities))],
 				ReferrerHostname: referrers[rand.Intn(len(referrers))],
@@ -67,36 +69,36 @@ func seedPageviews() []*models.Pageview {
 	return pageviews
 }
 
-func seedSessions(pageviews []*models.Pageview) []*models.Session {
+func seedSessions(events []*models.Event) []*models.Session {
 	var sessions []*models.Session
 
-	for _, pageview := range pageviews {
+	for _, event := range events {
 		session := &models.Session{
 			SessionID:      duckdb.UUID(uuid.New()),
-			Hostname:       pageview.Hostname,
+			Hostname:       event.Hostname,
 			Duration:       uint32(rand.Intn(500)),
-			Start:          pageview.Timestamp,
+			Start:          event.Timestamp,
 			Pageviews:      uint32(rand.Intn(10)),
 			IsBounce:       rand.Intn(10) > 3,
-			EntryPage:      pageview.Pathname,
-			ExitPage:       pageview.Pathname,
-			SiteID:         pageview.SiteID,
-			UserID:         pageview.UserID,
-			Country:        pageview.Country,
-			City:           pageview.City,
-			ScreenType:     pageview.ScreenType,
-			UTMMedium:      pageview.UTMMedium,
-			UTMSource:      pageview.UTMSource,
-			UTMCampaign:    pageview.UTMCampaign,
-			UTMContent:     pageview.UTMContent,
-			UTMTerm:        pageview.UTMTerm,
-			OS:             pageview.OS,
-			OSVersion:      pageview.OSVersion,
-			Browser:        pageview.Browser,
-			BrowserVersion: pageview.BrowserVersion,
+			EntryPage:      event.Pathname,
+			ExitPage:       event.Pathname,
+			SiteID:         event.SiteID,
+			UserID:         event.UserID,
+			Country:        event.Country,
+			City:           event.City,
+			ScreenType:     event.ScreenType,
+			UTMMedium:      event.UTMMedium,
+			UTMSource:      event.UTMSource,
+			UTMCampaign:    event.UTMCampaign,
+			UTMContent:     event.UTMContent,
+			UTMTerm:        event.UTMTerm,
+			OS:             event.OS,
+			OSVersion:      event.OSVersion,
+			Browser:        event.Browser,
+			BrowserVersion: event.BrowserVersion,
 		}
 		sessions = append(sessions, session)
-		pageview.SessionID = session.SessionID
+		event.SessionID = session.SessionID
 	}
 
 	return sessions
@@ -130,16 +132,16 @@ func SeedDuckDB(conn driver.Conn) error {
 		return err
 	}
 
-	pageviewAppender, err := duckdb.NewAppenderFromConn(conn, "", "pageviews")
+	pageviewAppender, err := duckdb.NewAppenderFromConn(conn, "", "events")
 	if err != nil {
 		return err
 	}
 
 	for _, pageview := range newPageviews {
 		err := pageviewAppender.AppendRow(
-			pageview.UserID, pageview.SiteID, pageview.SessionID, pageview.Timestamp, pageview.Pathname, pageview.Hostname,
+			pageview.EventType, pageview.UserID, pageview.SiteID, pageview.SessionID, pageview.Timestamp, pageview.Pathname, pageview.Hostname,
 			pageview.Country, pageview.City, pageview.ReferrerHostname, pageview.ReferrerPathname, pageview.OS, pageview.OSVersion,
-			pageview.Browser, pageview.BrowserVersion, pageview.ScreenType, pageview.UTMMedium, pageview.UTMSource,
+			pageview.Browser, pageview.BrowserVersion, pageview.ScreenType, pageview.Properties, pageview.UTMMedium, pageview.UTMSource,
 			pageview.UTMCampaign, pageview.UTMContent, pageview.UTMTerm,
 		)
 

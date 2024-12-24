@@ -35,13 +35,13 @@ func (h *IngestHandler) HandleIngest(c echo.Context) error {
 		return echo.NewHTTPError(http.StatusBadRequest, "Something went wrong creating request")
 	}
 
-	session, pageview, err := models.NewPageview(request, h.cacheDB, h.geoDB)
+	session, pageviewEvent, err := models.NewPageview(request, h.cacheDB, h.geoDB)
 	if err != nil {
 		// TODO: should we even handle this error? What is the best way?
 		return echo.NewHTTPError(http.StatusBadRequest, "Something went wrong creating pageview")
 	}
 
-	h.buffer.AddData(pageview, session)
+	h.buffer.AddData(pageviewEvent, session)
 
 	// Steps:
 	// 1. We ingest data from http.Request to a struct Request. Validate on the way +-
