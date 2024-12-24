@@ -85,6 +85,27 @@ func (a *AnalyticsService) GetSources(fromDate, toDate time.Time) ([]Sources, er
 	return getCountAnalytics(query, fromDate, toDate, a.db)
 }
 
+func (a *AnalyticsService) GetEvents(fromDate, toDate time.Time) ([]AnalyticsCount, error) {
+	query := `
+		SELECT 
+			event_type as title,
+			COUNT(*) as count
+		FROM 
+			events
+		WHERE 
+			event_type != 'pageview' AND
+			timestamp >= $1 AND 
+			timestamp <= $2
+		GROUP BY
+			event_type
+		ORDER BY
+			count DESC
+		LIMIT 7
+	`
+
+	return getCountAnalytics(query, fromDate, toDate, a.db)
+}
+
 func (a *AnalyticsService) GetCities(fromDate, toDate time.Time) ([]City, error) {
 	query := `
 		SELECT 

@@ -3,7 +3,7 @@ import { apiClient } from './client';
 
 export type TopStat = {
   change: number;
-  graph_metric: 'pageviews' | 'visitors' | 'views_per_visit' | 'visit_duration' | 'engagement_rate';
+  graph_metric: 'pageviews' | 'visitors' | 'views_per_visit' | 'visit_duration' | 'engagement_rate' | 'events';
   name: string;
   value: number;
   plot: number[];
@@ -115,6 +115,21 @@ export const browsersQueryOptions = (from: string, to: string) => queryOptions({
 type OSData = {
   operating_systems: AnalyticsCount[];
 }
+
+export type EventsData = {
+  events: AnalyticsCount[];
+}
+
+export const fetchEventsData = async (from: string, to: string) => {
+  return apiClient
+    .get<EventsData>(`api/events?from=${from}&to=${to}`)
+    .json();
+};
+
+export const eventsQueryOptions = (from: string, to: string) => queryOptions({
+  queryKey: ['events', from, to],
+  queryFn: () => fetchEventsData(from, to),
+})
 
 export const fetchOSData = async (from: string, to: string) => {
   return apiClient

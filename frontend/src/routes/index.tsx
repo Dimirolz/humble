@@ -15,6 +15,7 @@ import {
   browsersQueryOptions,
   dashboardQueryOptions,
   devicesQueryOptions,
+  eventsQueryOptions,
   locationsQueryOptions,
   osQueryOptions,
   pagesQueryOptions,
@@ -64,6 +65,7 @@ export const Route = createFileRoute('/')({
     queryClient.prefetchQuery(pagesQueryOptions(deps.from, deps.to));
     queryClient.prefetchQuery(locationsQueryOptions(deps.from, deps.to));
     queryClient.prefetchQuery(devicesQueryOptions(deps.from, deps.to));
+    queryClient.prefetchQuery(eventsQueryOptions(deps.from, deps.to));
     queryClient.prefetchQuery(osQueryOptions(deps.from, deps.to));
     queryClient.prefetchQuery(browsersQueryOptions(deps.from, deps.to));
     queryClient.prefetchQuery(sourcesQueryOptions(deps.from, deps.to));

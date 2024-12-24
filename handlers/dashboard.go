@@ -99,6 +99,55 @@ func (h *DashboardHandler) HandlePages(c echo.Context) error {
 	return c.JSON(http.StatusOK, response)
 }
 
+func (h *DashboardHandler) HandleEvents(c echo.Context) error {
+	fromDate, toDate, err := parseDateRange(c.Request())
+	if err != nil {
+		return echo.NewHTTPError(http.StatusBadRequest, err.Error())
+	}
+
+	startAll := time.Now()
+
+	type eventData struct {
+		events []services.AnalyticsCount
+	}
+
+	results := make(chan eventData)
+	errors := make(chan error)
+
+	go func() {
+		start := time.Now()
+		events, err := h.analyticsService.GetEvents(fromDate, toDate)
+		if err != nil {
+			errors <- err
+			return
+		}
+		fmt.Println(time.Since(start), "events query")
+		results <- eventData{events: events}
+	}()
+
+	var data eventData
+	for i := 0; i < 1; i++ {
+		select {
+		case err := <-errors:
+			return echo.NewHTTPError(http.StatusInternalServerError, err.Error())
+		case result := <-results:
+			if result.events != nil {
+				data.events = result.events
+			}
+		}
+	}
+
+	fmt.Println(time.Since(startAll), "events")
+	utils.PrintMemUsage()
+
+	// @TODO: better type for response
+	response := map[string]any{
+		"events": data.events,
+	}
+
+	return c.JSON(http.StatusOK, response)
+}
+
 func (h *DashboardHandler) HandleBrowsers(c echo.Context) error {
 	fromDate, toDate, err := parseDateRange(c.Request())
 	if err != nil {

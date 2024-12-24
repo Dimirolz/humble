@@ -66,6 +66,37 @@ func seedPageviews() []*models.Event {
 		}
 	}
 
+	otherEventTypes := []string{"Logged in", "Affiliate", "Logged out", "Registration", "Member invited", "Resent registration email"}
+	for _, eventType := range otherEventTypes {
+		numEvents := rand.Intn(21) + 190
+		for i := 0; i < numEvents; i++ {
+			daysAgo := rand.Intn(days)
+			pageviews = append(pageviews, &models.Event{
+				EventType:        eventType,
+				UserID:           uniqueUserIDs[rand.Intn(len(uniqueUserIDs))],
+				SiteID:           "site_id",
+				Timestamp:        time.Now().Add(-time.Duration(daysAgo) * 24 * time.Hour),
+				Pathname:         pathnames[rand.Intn(len(pathnames))],
+				Hostname:         "example.com",
+				UTMMedium:        utmMediums[rand.Intn(len(utmMediums))],
+				UTMSource:        utmSources[rand.Intn(len(utmSources))],
+				UTMCampaign:      utmCampaigns[rand.Intn(len(utmCampaigns))],
+				UTMContent:       utmContents[rand.Intn(len(utmContents))],
+				UTMTerm:          utmTerms[rand.Intn(len(utmTerms))],
+				OS:               os[rand.Intn(len(os))],
+				OSVersion:        "os_version",
+				Browser:          browsers[rand.Intn(len(browsers))],
+				BrowserVersion:   "browser_version",
+				ScreenType:       devices[rand.Intn(len(devices))],
+				Properties:       "",
+				Country:          countries[rand.Intn(len(countries))],
+				City:             cities[rand.Intn(len(cities))],
+				ReferrerHostname: referrers[rand.Intn(len(referrers))],
+				ReferrerPathname: referrerPathnames[rand.Intn(len(referrerPathnames))],
+			})
+		}
+	}
+
 	return pageviews
 }
 
