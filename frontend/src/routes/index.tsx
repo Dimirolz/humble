@@ -16,9 +16,9 @@ import {
   dashboardQueryOptions,
   devicesQueryOptions,
   eventsQueryOptions,
-  locationsQueryOptions,
-  osQueryOptions,
-  pagesQueryOptions,
+  countriesQueryOptions,
+  operatingSystemsQueryOptions,
+  entryPagesQueryOptions,
   sourcesQueryOptions,
 } from '../api/dashboard';
 
@@ -62,11 +62,11 @@ export const Route = createFileRoute('/')({
   },
   loaderDeps: ({ search: { from, to } }) => ({ from, to }),
   loader: async ({ context: { queryClient }, deps }) => {
-    queryClient.prefetchQuery(pagesQueryOptions(deps.from, deps.to));
-    queryClient.prefetchQuery(locationsQueryOptions(deps.from, deps.to));
+    queryClient.prefetchQuery(entryPagesQueryOptions(deps.from, deps.to));
+    queryClient.prefetchQuery(countriesQueryOptions(deps.from, deps.to));
     queryClient.prefetchQuery(devicesQueryOptions(deps.from, deps.to));
     queryClient.prefetchQuery(eventsQueryOptions(deps.from, deps.to));
-    queryClient.prefetchQuery(osQueryOptions(deps.from, deps.to));
+    queryClient.prefetchQuery(operatingSystemsQueryOptions(deps.from, deps.to));
     queryClient.prefetchQuery(browsersQueryOptions(deps.from, deps.to));
     queryClient.prefetchQuery(sourcesQueryOptions(deps.from, deps.to));
     return queryClient.ensureQueryData(

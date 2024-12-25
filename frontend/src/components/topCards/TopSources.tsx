@@ -11,7 +11,7 @@ type TopSourcesProps = {
 
 export const TopSources = ({ className }: TopSourcesProps) => {
   const { data } = useRangeData(sourcesQueryOptions);
-  const sourcesData = calculatePercentages(data?.sources);
+  const sourcesData = calculatePercentages(data);
   return (
     <Card className={className} title="Sources">
       {sourcesData?.map((source) => (

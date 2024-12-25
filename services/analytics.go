@@ -117,6 +117,96 @@ func (a *AnalyticsService) GetUTMCampaigns(fromDate, toDate time.Time) ([]UTMVal
 	return campaigns, err
 }
 
+func (a *AnalyticsService) GetUTMTerms(fromDate, toDate time.Time) ([]UTMValue, error) {
+	query := `
+		SELECT 
+            COALESCE(e.utm_term, '(none)') as title,
+            COALESCE(approx_count_distinct(e.user_id), 0) as visitors,
+            COUNT(*) as views,
+            AVG(CASE 
+                WHEN s.duration IS NOT NULL THEN s.duration 
+                ELSE 0 
+            END) as avg_duration,
+            SUM(CASE 
+                WHEN s.is_bounce THEN 1 
+                ELSE 0 
+            END)::float / COALESCE(approx_count_distinct(e.session_id), 0) as engagement_rate
+        FROM events e
+        LEFT JOIN sessions s USING(session_id)
+        WHERE timestamp BETWEEN ? AND ?
+            AND event_type = 'pageview'
+        GROUP BY e.utm_term
+        HAVING title != '(none)'
+        ORDER BY visitors DESC
+	`
+
+	var terms []UTMValue
+
+	err := a.db.Select(&terms, query, fromDate, toDate)
+
+	return terms, err
+}
+
+func (a *AnalyticsService) GetUTMContent(fromDate, toDate time.Time) ([]UTMValue, error) {
+	query := `
+		SELECT 
+            COALESCE(e.utm_content, '(none)') as title,
+            COALESCE(approx_count_distinct(e.user_id), 0) as visitors,
+            COUNT(*) as views,
+            AVG(CASE 
+                WHEN s.duration IS NOT NULL THEN s.duration 
+                ELSE 0 
+            END) as avg_duration,
+            SUM(CASE 
+                WHEN s.is_bounce THEN 1 
+                ELSE 0 
+            END)::float / COALESCE(approx_count_distinct(e.session_id), 0) as engagement_rate
+        FROM events e
+        LEFT JOIN sessions s USING(session_id)
+        WHERE timestamp BETWEEN ? AND ?
+            AND event_type = 'pageview'
+        GROUP BY e.utm_content
+        HAVING title != '(none)'
+        ORDER BY visitors DESC
+	`
+
+	var content []UTMValue
+
+	err := a.db.Select(&content, query, fromDate, toDate)
+
+	return content, err
+}
+
+func (a *AnalyticsService) GetUTMMedium(fromDate, toDate time.Time) ([]UTMValue, error) {
+	query := `
+		SELECT 
+            COALESCE(e.utm_medium, '(none)') as title,
+            COALESCE(approx_count_distinct(e.user_id), 0) as visitors,
+            COUNT(*) as views,
+            AVG(CASE 
+                WHEN s.duration IS NOT NULL THEN s.duration 
+                ELSE 0 
+            END) as avg_duration,
+            SUM(CASE 
+                WHEN s.is_bounce THEN 1 
+                ELSE 0 
+            END)::float / COALESCE(approx_count_distinct(e.session_id), 0) as engagement_rate
+        FROM events e
+        LEFT JOIN sessions s USING(session_id)
+        WHERE timestamp BETWEEN ? AND ?
+            AND event_type = 'pageview'
+        GROUP BY e.utm_medium
+        HAVING title != '(none)'
+        ORDER BY visitors DESC
+	`
+
+	var medium []UTMValue
+
+	err := a.db.Select(&medium, query, fromDate, toDate)
+
+	return medium, err
+}
+
 func (a *AnalyticsService) GetUTMSources(fromDate, toDate time.Time) ([]UTMValue, error) {
 	query := `
 		SELECT 

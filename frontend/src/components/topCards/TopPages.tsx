@@ -1,4 +1,4 @@
-import { pagesQueryOptions } from '../../api/dashboard';
+import { entryPagesQueryOptions } from '../../api/dashboard';
 import { useRangeData } from '../../hooks/useRangeData';
 import { calculatePercentages } from '../../utils';
 import { Card } from '../base/Card';
@@ -9,8 +9,8 @@ type TopPagesProps = {
 };
 
 export const TopPages = ({ className }: TopPagesProps) => {
-  const { data } = useRangeData(pagesQueryOptions);
-  const pagesData = calculatePercentages(data?.top_pages);
+  const { data } = useRangeData(entryPagesQueryOptions);
+  const pagesData = calculatePercentages(data);
   return (
     <Card className={className} title="Top Pages">
       {pagesData?.map((page) => (

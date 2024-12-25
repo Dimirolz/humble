@@ -10,7 +10,7 @@ type TopBrowsersProps = {
 
 export const TopBrowsers = ({ className }: TopBrowsersProps) => {
   const { data } = useRangeData(browsersQueryOptions);
-  const browsersData = calculatePercentages(data?.browsers);
+  const browsersData = calculatePercentages(data);
   return (
     <Card className={className} title="Browsers">
       {browsersData.map((browser) => (

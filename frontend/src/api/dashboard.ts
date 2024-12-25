@@ -1,9 +1,14 @@
 import { queryOptions } from '@tanstack/react-query';
 import { apiClient } from './client';
 
-export type TopStat = {
+type TopStat = {
   change: number;
-  graph_metric: 'pageviews' | 'visitors' | 'views_per_visit' | 'visit_duration' | 'engagement_rate';
+  graph_metric:
+    | 'pageviews'
+    | 'visitors'
+    | 'views_per_visit'
+    | 'visit_duration'
+    | 'engagement_rate';
   name: string;
   value: number;
   plot: number[];
@@ -16,157 +21,111 @@ type DashboardData = {
   metrics: TopStat[];
 };
 
-export type AnalyticsCount = {
+type AnalyticsCount = {
   Title: string;
   Count: number;
-}
+};
 
-
-export type ExtendedAnalyticsCount = {
+type ExtendedAnalyticsCount = {
   Title: string;
   Views: number;
   Visitors: number;
   AvgTime: number;
   EngagmentRate: number;
-}
-
-type PagesData = {
-  entry_pages: AnalyticsCount[];
-  top_pages: AnalyticsCount[];
-  exit_pages: AnalyticsCount[];
-}
-// TODO: handle error
-export const fetchDashboardData = async (from: string, to: string) => {
-  return apiClient
-    .get<DashboardData>(`api/top-stats?from=${from}&to=${to}`)
-    .json();
 };
 
-export const dashboardQueryOptions = (from: string, to: string) => queryOptions({
-  queryKey: ['dashboard', from, to],
-  staleTime: 1000,
-  queryFn: () => fetchDashboardData(from, to),
-})
-
-type SourcesData = {
-  sources: AnalyticsCount[];
-}
-
-export const fetchSourcesData = async (from: string, to: string) => {
-  return apiClient
-    .get<SourcesData>(`api/sources?from=${from}&to=${to}`)
-    .json();
+const createApiRequest = <T>(endpoint: string) => {
+  return async (from: string, to: string): Promise<T> => {
+    return apiClient.get<T>(`api/${endpoint}?from=${from}&to=${to}`).json();
+  };
 };
 
-export const sourcesQueryOptions = (from: string, to: string) => queryOptions({
-  queryKey: ['sources', from, to],
-  queryFn: () => fetchSourcesData(from, to),
-})
-
-export const fetchPagesData = async (from: string, to: string) => {
-  return apiClient
-    .get<PagesData>(`api/pages?from=${from}&to=${to}`)
-    .json();
+// Create a generic function to generate query options
+const createQueryOptions = <T>(endpoint: string, staleTime?: number) => {
+  const fetcher = createApiRequest<T>(endpoint);
+  return (from: string, to: string) =>
+    queryOptions({
+      queryKey: [endpoint, from, to],
+      queryFn: () => fetcher(from, to),
+      staleTime,
+    });
 };
 
-export const pagesQueryOptions = (from: string, to: string) => queryOptions({
-  queryKey: ['pages', from, to],
-  queryFn: () => fetchPagesData(from, to),
-})
-
-export type Location = {
-  cities: AnalyticsCount[];
-  countries: AnalyticsCount[];
-}
-
-export const fetchLocationsData = async (from: string, to: string) => {
-  return apiClient
-    .get<Location>(`api/locations?from=${from}&to=${to}`)
-    .json();
+// Define endpoints configuration
+type EndpointConfig<T> = {
+  path: string;
+  staleTime?: number;
 };
 
-export const locationsQueryOptions = (from: string, to: string) => queryOptions({
-  queryKey: ['locations', from, to],
-  queryFn: () => fetchLocationsData(from, to),
-})
+const endpoints = {
+  dashboard: {
+    path: 'top-stats',
+    staleTime: 1000,
+  } as EndpointConfig<DashboardData>,
+  entryPages: { path: 'entry-pages' } as EndpointConfig<AnalyticsCount[]>,
+  exitPages: { path: 'exit-pages' } as EndpointConfig<AnalyticsCount[]>,
+  topPages: { path: 'top-pages' } as EndpointConfig<AnalyticsCount[]>,
+  sources: { path: 'sources' } as EndpointConfig<AnalyticsCount[]>,
+  devices: { path: 'devices' } as EndpointConfig<AnalyticsCount[]>,
+  browsers: { path: 'browsers' } as EndpointConfig<AnalyticsCount[]>,
+  operatingSystems: { path: 'operating-systems' } as EndpointConfig<
+    AnalyticsCount[]
+  >,
+  events: { path: 'events' } as EndpointConfig<AnalyticsCount[]>,
+  cities: { path: 'cities' } as EndpointConfig<AnalyticsCount[]>,
+  countries: { path: 'countries' } as EndpointConfig<AnalyticsCount[]>,
+  utmCampaigns: { path: 'utm-campaigns' } as EndpointConfig<
+    ExtendedAnalyticsCount[]
+  >,
+  utmSources: { path: 'utm-sources' } as EndpointConfig<
+    ExtendedAnalyticsCount[]
+  >,
+  utmMedium: { path: 'utm-medium' } as EndpointConfig<ExtendedAnalyticsCount[]>,
+  utmContent: { path: 'utm-content' } as EndpointConfig<
+    ExtendedAnalyticsCount[]
+  >,
+  utmTerms: { path: 'utm-terms' } as EndpointConfig<ExtendedAnalyticsCount[]>,
+} as const;
 
+// Generate API functions and query options
+type Endpoints = typeof endpoints;
+type EndpointKeys = keyof Endpoints;
 
-type Device = {
-  device_sizes: AnalyticsCount[];
-}
-
-export const fetchDevicesData = async (from: string, to: string) => {
-  return apiClient
-    .get<Device>(`api/devices?from=${from}&to=${to}`)
-    .json();
+type ApiQueries = {
+  [K in EndpointKeys as `${K}QueryOptions`]: ReturnType<
+    typeof createQueryOptions<
+      Endpoints[K] extends EndpointConfig<infer T> ? T : never
+    >
+  >;
 };
 
-export const devicesQueryOptions = (from: string, to: string) => queryOptions({
-  queryKey: ['devices', from, to],
-  queryFn: () => fetchDevicesData(from, to),
-})
+// Generate all API functions and query options
+const api = Object.entries(endpoints).reduce((acc, [key, config]) => {
+  return {
+    ...acc,
+    [`${key}QueryOptions`]: createQueryOptions(config.path, config.staleTime),
+  };
+}, {}) as ApiQueries;
 
-export type BrowsersData = {
-  browsers: AnalyticsCount[];
-}
+// Export all generated functions
+export const {
+  dashboardQueryOptions,
+  entryPagesQueryOptions,
+  exitPagesQueryOptions,
+  topPagesQueryOptions,
+  sourcesQueryOptions,
+  devicesQueryOptions,
+  browsersQueryOptions,
+  operatingSystemsQueryOptions,
+  eventsQueryOptions,
+  citiesQueryOptions,
+  countriesQueryOptions,
+  utmCampaignsQueryOptions,
+  utmSourcesQueryOptions,
+  utmMediumQueryOptions,
+  utmContentQueryOptions,
+  utmTermsQueryOptions,
+} = api;
 
-export const fetchBrowsersData = async (from: string, to: string) => {
-  return apiClient
-    .get<BrowsersData>(`api/browsers?from=${from}&to=${to}`)
-    .json();
-};
-
-export const browsersQueryOptions = (from: string, to: string) => queryOptions({
-  queryKey: ['browsers', from, to],
-  queryFn: () => fetchBrowsersData(from, to),
-})
-
-type OSData = {
-  operating_systems: AnalyticsCount[];
-}
-
-export type UTMData = {
-  campaigns: ExtendedAnalyticsCount[];
-  sources: ExtendedAnalyticsCount[];
-  medium: ExtendedAnalyticsCount[];
-  content: ExtendedAnalyticsCount[];
-  terms: ExtendedAnalyticsCount[];
-}
-
-export const fetchUTMData = async (from: string, to: string) => {
-  return apiClient
-    .get<UTMData>(`api/utm?from=${from}&to=${to}`)
-    .json();
-};
-
-export const utmQueryOptions = (from: string, to: string) => queryOptions({
-  queryKey: ['utm', from, to], 
-  queryFn: () => fetchUTMData(from, to),
-})
-
-
-export type EventsData = {
-  events: AnalyticsCount[];
-}
-
-export const fetchEventsData = async (from: string, to: string) => {
-  return apiClient
-    .get<EventsData>(`api/events?from=${from}&to=${to}`)
-    .json();
-};
-
-export const eventsQueryOptions = (from: string, to: string) => queryOptions({
-  queryKey: ['events', from, to],
-  queryFn: () => fetchEventsData(from, to),
-})
-
-export const fetchOSData = async (from: string, to: string) => {
-  return apiClient
-    .get<OSData>(`api/os?from=${from}&to=${to}`)
-    .json();
-};
-
-export const osQueryOptions = (from: string, to: string) => queryOptions({
-  queryKey: ['os', from, to],
-  queryFn: () => fetchOSData(from, to),
-})
+// Re-export types that are used by consumers
+export type { TopStat, AnalyticsCount, ExtendedAnalyticsCount };

@@ -1,16 +1,35 @@
 import ky from 'ky';
 import { refreshTokenRequest } from './auth';
 
+const AUTH_STORAGE = {
+  getAccessToken: () => localStorage.getItem('accessToken'),
+  getRefreshToken: () => localStorage.getItem('refreshToken'),
+  setTokens: (accessToken: string, refreshToken: string) => {
+    localStorage.setItem('accessToken', accessToken);
+    localStorage.setItem('refreshToken', refreshToken);
+  },
+  clearTokens: () => {
+    localStorage.removeItem('accessToken');
+    localStorage.removeItem('refreshToken');
+  }
+};
+
+const redirectToLogin = () => window.location.href = '/login';
+
+const isTokenExpiringSoon = (token: string): boolean => {
+  const tokenData = parseToken(token);
+  const expiresAt = tokenData.exp * 1000;
+  return Date.now() + 5 * 60 * 1000 > expiresAt; // 5 minutes before expiration
+};
+
 export const kyInstance = ky.create({
   prefixUrl: import.meta.env.DEV ? 'http://localhost:8080' : '/',
   hooks: {
     afterResponse: [
-      async (request, options, response) => {
+      async (_request, _options, response) => {
         if (response.status === 401) {
-          // Clear tokens and redirect to login
-          localStorage.removeItem('accessToken');
-          localStorage.removeItem('refreshToken');
-          window.location.href = '/login';
+          AUTH_STORAGE.clearTokens();
+          redirectToLogin();
         }
         return response;
       },
@@ -33,21 +52,16 @@ export const apiClient = kyInstance.extend({
   hooks: {
     beforeRequest: [
       async (request) => {
-        const accessToken = localStorage.getItem('accessToken');
+        const accessToken = AUTH_STORAGE.getAccessToken();
         if (!accessToken) {
-          window.location.href = '/login';
+          redirectToLogin();
           return;
         }
 
-        const tokenData = parseToken(accessToken);
-        const expiresAt = tokenData.exp * 1000; // Convert to milliseconds
-        const currentTime = Date.now();
-
-        if (expiresAt < currentTime + 5 * 60 * 1000) {
-          // 5 minutes before expiration
-          const refreshToken = localStorage.getItem('refreshToken');
+        if (isTokenExpiringSoon(accessToken)) {
+          const refreshToken = AUTH_STORAGE.getRefreshToken();
           if (!refreshToken) {
-            window.location.href = '/login';
+            redirectToLogin();
             return;
           }
 
@@ -56,14 +70,12 @@ export const apiClient = kyInstance.extend({
           }
 
           try {
-            const { accessToken: newToken, refreshToken: newRefreshToken } =
-              await refreshTokenPromise;
-            localStorage.setItem('accessToken', newToken);
-            localStorage.setItem('refreshToken', newRefreshToken);
+            const { accessToken: newToken, refreshToken: newRefreshToken } = await refreshTokenPromise;
+            AUTH_STORAGE.setTokens(newToken, newRefreshToken);
             request.headers.set('Authorization', `Bearer ${newToken}`);
           } catch (error) {
             console.error('Failed to refresh token:', error);
-            window.location.href = '/login';
+            redirectToLogin();
             return;
           } finally {
             refreshTokenPromise = null;

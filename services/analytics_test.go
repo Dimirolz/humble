@@ -90,7 +90,7 @@ func testGetCities(t *testing.T, analyticsService *AnalyticsService) {
 	assert.NoError(t, err)
 
 	// Assert results
-	expectedCities := []City{
+	expectedCities := []Location{
 		{Title: "London", Count: 2},
 		{Title: "New York", Count: 1},
 		{Title: "Paris", Count: 1},
@@ -122,7 +122,7 @@ func testGetCountries(t *testing.T, analyticsService *AnalyticsService) {
 	assert.NoError(t, err)
 
 	// Assert results
-	expectedCountries := []Country{
+	expectedCountries := []Location{
 		{Title: "UK", Count: 2},
 		{Title: "USA", Count: 1},
 		{Title: "France", Count: 1},

@@ -10,7 +10,7 @@ type TopEventsProps = {
 
 export const TopEvents = ({ className }: TopEventsProps) => {
   const { data } = useRangeData(eventsQueryOptions);
-  const eventsData = calculatePercentages(data?.events);
+  const eventsData = calculatePercentages(data);
   return (
     <Card className={className} title="Events">
       {eventsData.map((event) => (

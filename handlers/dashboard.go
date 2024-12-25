@@ -18,134 +18,83 @@ func NewDashboardHandler(analyticsService *services.AnalyticsService) *Dashboard
 	return &DashboardHandler{analyticsService: analyticsService}
 }
 
-type QueryResult[T any] struct {
-	Name  string
-	Value T
-}
-
-// TODO: can we make it generic, btw?
 type QueryFunc[T any] func(from, to time.Time) (T, error)
 
-func handleQueries[T any](c echo.Context, queries map[string]QueryFunc[T]) (map[string]T, error) {
+func handleQuery[T any](c echo.Context, query QueryFunc[T], queryName string) error {
+	start := time.Now()
 	fromDate, toDate, err := parseDateRange(c.Request())
 	if err != nil {
-		return nil, echo.NewHTTPError(http.StatusBadRequest, err.Error())
+		return echo.NewHTTPError(http.StatusBadRequest, err.Error())
 	}
 
-	startAll := time.Now()
-	results := make(chan QueryResult[T], len(queries))
-	errors := make(chan error, len(queries))
-
-	for name, queryFn := range queries {
-		go func(name string, fn QueryFunc[T]) {
-			start := time.Now()
-			result, err := fn(fromDate, toDate)
-			if err != nil {
-				errors <- err
-				return
-			}
-
-			fmt.Printf("%v %s query\n", time.Since(start), name)
-			results <- QueryResult[T]{Name: name, Value: result}
-		}(name, queryFn)
-	}
-
-	response := make(map[string]T)
-	for i := 0; i < len(queries); i++ {
-		select {
-		case err := <-errors:
-			// TODO: not sure that we are droping all queries if only one is broken..
-			return nil, echo.NewHTTPError(http.StatusInternalServerError, err.Error())
-		case result := <-results:
-			response[result.Name] = result.Value
-		}
-	}
-
-	fmt.Printf("%v all queries\n", time.Since(startAll))
-	utils.PrintMemUsage()
-
-	return response, nil
-}
-
-func responseWithQueries[T any](c echo.Context, queries map[string]QueryFunc[T]) error {
-	response, err := handleQueries(c, queries)
-
+	result, err := query(fromDate, toDate)
 	if err != nil {
-		return err
+		return echo.NewHTTPError(http.StatusInternalServerError, err.Error())
 	}
 
-	return c.JSON(http.StatusOK, response)
+	fmt.Printf("%v %s\n", time.Since(start), queryName)
+
+	return c.JSON(http.StatusOK, result)
 }
 
-func (h *DashboardHandler) HandleUTM(c echo.Context) error {
-	utmQueries := map[string]QueryFunc[[]services.UTMValue]{
-		"campaigns": h.analyticsService.GetUTMCampaigns,
-		"sources":   h.analyticsService.GetUTMSources,
-		// "medium":    h.analyticsService.GetUTM
-		// "content":   data.content,
-		// "terms":     data.terms,
-	}
-
-	return responseWithQueries(c, utmQueries)
+func (h *DashboardHandler) HandleUTMCampaigns(c echo.Context) error {
+	return handleQuery(c, h.analyticsService.GetUTMCampaigns, "UTMCampaigns")
 }
 
-func (h *DashboardHandler) HandlePages(c echo.Context) error {
-	pageQueries := map[string]QueryFunc[[]services.Page]{
-		"entry_page": h.analyticsService.GetEntryPages,
-		"top_pages":  h.analyticsService.GetTopPages,
-		"exit_page":  h.analyticsService.GetExitPages,
-	}
+func (h *DashboardHandler) HandleUTMSources(c echo.Context) error {
+	return handleQuery(c, h.analyticsService.GetUTMSources, "UTMSources")
+}
 
-	return responseWithQueries(c, pageQueries)
+func (h *DashboardHandler) HandleUTMContent(c echo.Context) error {
+	return handleQuery(c, h.analyticsService.GetUTMContent, "UTMContent")
+}
+
+func (h *DashboardHandler) HandleUTMTerms(c echo.Context) error {
+	return handleQuery(c, h.analyticsService.GetUTMTerms, "UTMTerms")
+}
+
+func (h *DashboardHandler) HandleUTMMedium(c echo.Context) error {
+	return handleQuery(c, h.analyticsService.GetUTMMedium, "UTMMedium")
+}
+
+func (h *DashboardHandler) HandleEntryPages(c echo.Context) error {
+	return handleQuery(c, h.analyticsService.GetEntryPages, "EntryPages")
+}
+
+func (h *DashboardHandler) HandleExitPages(c echo.Context) error {
+	return handleQuery(c, h.analyticsService.GetExitPages, "ExitPages")
+}
+
+func (h *DashboardHandler) HandleTopPages(c echo.Context) error {
+	return handleQuery(c, h.analyticsService.GetTopPages, "TopPages")
 }
 
 func (h *DashboardHandler) HandleEvents(c echo.Context) error {
-	eventsQueries := map[string]QueryFunc[[]services.AnalyticsCount]{
-		"events": h.analyticsService.GetEvents,
-	}
-
-	return responseWithQueries(c, eventsQueries)
+	return handleQuery(c, h.analyticsService.GetEvents, "Events")
 }
 
 func (h *DashboardHandler) HandleBrowsers(c echo.Context) error {
-	browserQueries := map[string]QueryFunc[[]services.Browser]{
-		"browsers": h.analyticsService.GetBrowsers,
-	}
-
-	return responseWithQueries(c, browserQueries)
+	return handleQuery(c, h.analyticsService.GetBrowsers, "Browsers")
 }
 
-func (h *DashboardHandler) HandleOS(c echo.Context) error {
-	osQueries := map[string]QueryFunc[[]services.OperatingSystem]{
-		"operating_systems": h.analyticsService.GetOperatingSystems,
-	}
-
-	return responseWithQueries(c, osQueries)
+func (h *DashboardHandler) HandleOperatingSystems(c echo.Context) error {
+	return handleQuery(c, h.analyticsService.GetOperatingSystems, "OperatingSystems")
 }
 
 func (h *DashboardHandler) HandleSources(c echo.Context) error {
-	sourceQueries := map[string]QueryFunc[[]services.Sources]{
-		"sources": h.analyticsService.GetSources,
-	}
-
-	return responseWithQueries(c, sourceQueries)
+	return handleQuery(c, h.analyticsService.GetSources, "Sources")
 }
 
-func (h *DashboardHandler) HandleLocations(c echo.Context) error {
-	locationQueries := map[string]QueryFunc[[]services.Location]{
-		"cities":    h.analyticsService.GetCities,
-		"countries": h.analyticsService.GetCountries,
-	}
+func (h *DashboardHandler) HandleCities(c echo.Context) error {
+	return handleQuery(c, h.analyticsService.GetCities, "Cities")
+}
 
-	return responseWithQueries(c, locationQueries)
+func (h *DashboardHandler) HandleCountries(c echo.Context) error {
+	return handleQuery(c, h.analyticsService.GetCountries, "Countries")
 }
 
 func (h *DashboardHandler) HandleDevices(c echo.Context) error {
-	deviceQueries := map[string]QueryFunc[[]services.DeviceSize]{
-		"device_sizes": h.analyticsService.GetDeviceSizes,
-	}
-
-	return responseWithQueries(c, deviceQueries)
+	return handleQuery(c, h.analyticsService.GetDeviceSizes, "Devices")
 }
 
 func generateDateLabels(fromDate, toDate time.Time) []string {
@@ -157,14 +106,6 @@ func generateDateLabels(fromDate, toDate time.Time) []string {
 	return dateLabels
 }
 
-// TODO: not sure just yet about this struct
-type ComparisonResult[T any] struct {
-	Current  services.TimeSeriesData[T]
-	Previous T
-	Plot     []T
-}
-
-// TODO: think about generic there
 type TopStatsMetric struct {
 	Value       any    `json:"value"`
 	Name        string `json:"name"`

@@ -1,4 +1,4 @@
-import { osQueryOptions } from '../../api/dashboard';
+import { operatingSystemsQueryOptions } from '../../api/dashboard';
 import { useRangeData } from '../../hooks/useRangeData';
 import { calculatePercentages } from '../../utils';
 import { Card } from '../base/Card';
@@ -9,8 +9,8 @@ type TopOSProps = {
 };
 
 export const TopOS = ({ className }: TopOSProps) => {
-  const { data } = useRangeData(osQueryOptions);
-  const osData = calculatePercentages(data?.operating_systems);
+  const { data } = useRangeData(operatingSystemsQueryOptions);
+  const osData = calculatePercentages(data);
   return (
     <Card className={className} title="OS">
       {osData.map((os) => (

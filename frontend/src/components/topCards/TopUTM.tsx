@@ -1,4 +1,4 @@
-import { utmQueryOptions } from "../../api/dashboard"
+import { utmCampaignsQueryOptions } from "../../api/dashboard"
 import { useRangeData } from "../../hooks/useRangeData"
 import { calculatePercentages } from "../../utils"
 // import { utmData } from "../../utils/data"
@@ -12,7 +12,7 @@ type TopUTMProps = {
 
 // TODO: move to separate when finished
 const DataTable = () => {
-  const { data } = useRangeData(utmQueryOptions);
+  const { data } = useRangeData(utmCampaignsQueryOptions);
   // const utmData = calculatePercentages(data?.campaigns);
 
   return (
@@ -27,7 +27,7 @@ const DataTable = () => {
         </tr>
       </thead>
       <tbody>
-        {data?.campaigns.map((utm) => (
+        {data?.map((utm) => (
           <tr className="group" key={utm.Title}>
             <td className="pb-2">
               <BarItem className="min-h-[24px] py-[10px]" isLong title={utm.Title} 

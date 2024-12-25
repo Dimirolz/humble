@@ -10,7 +10,7 @@ type TopDevicesProps = {
 
 export const TopDevices = ({ className }: TopDevicesProps) => {
     const { data } = useRangeData(devicesQueryOptions);
-    const devicesData = calculatePercentages(data?.device_sizes);
+    const devicesData = calculatePercentages(data);
     return (
         <Card className={className} title="Devices">
             {devicesData.map((device) => (
