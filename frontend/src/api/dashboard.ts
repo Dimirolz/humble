@@ -41,13 +41,18 @@ const createApiRequest = <T>(endpoint: string) => {
 };
 
 // Create a generic function to generate query options
-const createQueryOptions = <T>(endpoint: string, staleTime?: number) => {
+const createQueryOptions = <T>(
+  endpoint: string,
+  staleTime?: number,
+  refetchInterval?: number,
+) => {
   const fetcher = createApiRequest<T>(endpoint);
   return (from: string, to: string) =>
     queryOptions({
       queryKey: [endpoint, from, to],
       queryFn: () => fetcher(from, to),
       staleTime,
+      refetchInterval,
     });
 };
 
@@ -55,6 +60,7 @@ const createQueryOptions = <T>(endpoint: string, staleTime?: number) => {
 type EndpointConfig<T> = {
   path: string;
   staleTime?: number;
+  refetchInterval?: number;
 };
 
 const endpoints = {
@@ -67,6 +73,10 @@ const endpoints = {
   topPages: { path: 'top-pages' } as EndpointConfig<AnalyticsCount[]>,
   sources: { path: 'sources' } as EndpointConfig<AnalyticsCount[]>,
   devices: { path: 'devices' } as EndpointConfig<AnalyticsCount[]>,
+  online: {
+    path: 'online',
+    staleTime: 1000,
+  } as EndpointConfig<number>,
   browsers: { path: 'browsers' } as EndpointConfig<AnalyticsCount[]>,
   operatingSystems: { path: 'operating-systems' } as EndpointConfig<
     AnalyticsCount[]
@@ -103,7 +113,11 @@ type ApiQueries = {
 const api = Object.entries(endpoints).reduce((acc, [key, config]) => {
   return {
     ...acc,
-    [`${key}QueryOptions`]: createQueryOptions(config.path, config.staleTime),
+    [`${key}QueryOptions`]: createQueryOptions(
+      config.path,
+      config.staleTime,
+      config.refetchInterval,
+    ),
   };
 }, {}) as ApiQueries;
 
@@ -125,6 +139,7 @@ export const {
   utmMediumQueryOptions,
   utmContentQueryOptions,
   utmTermsQueryOptions,
+  onlineQueryOptions,
 } = api;
 
 // Re-export types that are used by consumers

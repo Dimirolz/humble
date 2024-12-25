@@ -97,6 +97,10 @@ func (h *DashboardHandler) HandleDevices(c echo.Context) error {
 	return handleQuery(c, h.analyticsService.GetDeviceSizes, "Devices")
 }
 
+func (h *DashboardHandler) HandleOnline(c echo.Context) error {
+	return handleQuery(c, h.analyticsService.GetOnline, "Online")
+}
+
 func generateDateLabels(fromDate, toDate time.Time) []string {
 	var dateLabels []string
 	for d := fromDate; !d.After(toDate); d = d.AddDate(0, 0, 1) {

@@ -5,8 +5,11 @@ import FilterIcon from '../assets/filter.svg?react';
 import GlobeIcon from '../assets/globe.svg?react';
 import MoonIcon from '../assets/moon.svg?react';
 import { Button } from './base/Button';
+import { useRangeData } from '../hooks/useRangeData';
+import { onlineQueryOptions } from '../api/dashboard';
 
 export const Header = () => {
+  let { data } = useRangeData(onlineQueryOptions)
   return (
     <header className="flex justify-between py-10">
       <div className="flex gap-3 items-center">
@@ -17,7 +20,8 @@ export const Header = () => {
           </span>
           <div className="flex items-center gap-2 mb-1">
             <div className="w-2 h-2 bg-green rounded-full" />
-            <span className="leading-none">4 online</span>
+            {data === undefined && <div className="w-2 h-2" />}
+            <span className="leading-none">{data} online</span>
           </div>
         </div>
       </div>

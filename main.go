@@ -63,6 +63,7 @@ func main() {
 	dashboardGroup.GET("/utm-medium", dashboardHandler.HandleUTMMedium)
 	dashboardGroup.GET("/sources", dashboardHandler.HandleSources)
 	dashboardGroup.GET("/cities", dashboardHandler.HandleCities)
+	dashboardGroup.GET("/online", dashboardHandler.HandleOnline)
 	dashboardGroup.GET("/countries", dashboardHandler.HandleCountries)
 	dashboardGroup.GET("/devices", dashboardHandler.HandleDevices)
 	dashboardGroup.GET("/top-stats", dashboardHandler.HandleTopStats)

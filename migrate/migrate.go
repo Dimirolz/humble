@@ -41,6 +41,7 @@ func MigrateDuckDB(db *sqlx.DB) error {
 			utm_content STRING,
 			utm_term STRING
 		)`,
+		`CREATE INDEX IF NOT EXISTS idx_events_type_timestamp ON events(event_type, timestamp);`,
 		// @TODO: i should bench it somehow
 		// size of db
 		// query speedup

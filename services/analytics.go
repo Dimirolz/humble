@@ -41,7 +41,7 @@ func NewAnalyticsService(db *sqlx.DB) *AnalyticsService {
 	return &AnalyticsService{db: db}
 }
 
-func getCompareAnalytics[T int | float32](query string, fromDate, toDate time.Time, db *sqlx.DB) (T, error) {
+func queryNumericValue[T int | float32](query string, fromDate, toDate time.Time, db *sqlx.DB) (T, error) {
 	var item T
 	err := db.QueryRow(query, fromDate, toDate).Scan(&item)
 	if err != nil {
@@ -454,7 +454,7 @@ func (a *AnalyticsService) GetBounceRateCompare(fromDate, toDate time.Time) (int
 			start >= $1 AND 
 			start <= $2
 	`
-	return convertToInt(getCompareAnalytics[float32](query, fromDate, toDate, a.db))
+	return convertToInt(queryNumericValue[float32](query, fromDate, toDate, a.db))
 }
 
 // TODO: we need to change bounce rate -> engagement rate
@@ -485,7 +485,7 @@ func (a *AnalyticsService) GetAverageVisitDurationCompare(fromDate, toDate time.
 			start >= $1 AND 
 			start <= $2
 	`
-	return convertToInt(getCompareAnalytics[float32](query, fromDate, toDate, a.db))
+	return convertToInt(queryNumericValue[float32](query, fromDate, toDate, a.db))
 }
 
 func (a *AnalyticsService) GetAverageVisitDuration(fromDate, toDate time.Time) (TimeSeriesData[int], error) {
@@ -516,7 +516,7 @@ func (a *AnalyticsService) GetViewsPerVisitCompare(fromDate, toDate time.Time) (
 			start >= $1 AND 
 			start <= $2
 	`
-	return convertToInt(getCompareAnalytics[float32](query, fromDate, toDate, a.db))
+	return convertToInt(queryNumericValue[float32](query, fromDate, toDate, a.db))
 }
 
 func (a *AnalyticsService) GetViewsPerVisit(fromDate, toDate time.Time) (TimeSeriesData[int], error) {
@@ -549,7 +549,7 @@ func (a *AnalyticsService) GetTotalPageviewsCompare(fromDate, toDate time.Time) 
 			timestamp >= $1 AND 
 			timestamp <= $2
 	`
-	return getCompareAnalytics[int](query, fromDate, toDate, a.db)
+	return queryNumericValue[int](query, fromDate, toDate, a.db)
 }
 
 func (a *AnalyticsService) GetTotalPageviews(fromDate, toDate time.Time) (TimeSeriesData[int], error) {
@@ -582,7 +582,7 @@ func (a *AnalyticsService) GetUniqueVisitorsCompare(fromDate, toDate time.Time) 
 			timestamp >= $1 AND 
 			timestamp <= $2
 	`
-	return getCompareAnalytics[int](query, fromDate, toDate, a.db)
+	return queryNumericValue[int](query, fromDate, toDate, a.db)
 }
 
 func (a *AnalyticsService) GetUniqueVisitors(fromDate, toDate time.Time) (TimeSeriesData[int], error) {
@@ -602,4 +602,21 @@ func (a *AnalyticsService) GetUniqueVisitors(fromDate, toDate time.Time) (TimeSe
 			date_trunc('day', timestamp)
 	`
 	return getTimeBasedAnalytics[int](query, fromDate, toDate, a.db)
+}
+
+func (a *AnalyticsService) GetOnline(_, _ time.Time) (int, error) {
+	now := time.Now()
+	fiveMinutesAgo := now.Add(-5 * time.Minute)
+
+	query := `
+		SELECT
+			COALESCE(approx_count_distinct(user_id), 0) as count
+		FROM 
+			events 
+		WHERE 
+			event_type = 'pageview' AND
+			timestamp >= $1 AND
+			timestamp <= $2
+	`
+	return queryNumericValue[int](query, fiveMinutesAgo, now, a.db)
 }
