@@ -17,8 +17,8 @@ export const TopLocations = ({ className }: TopLocationsProps) => {
         <DataRow
           hasBgAccent3Color
           key={location.Title}
-        //   isFlagIcon
-        //   icon={location.icon}
+          isFlagIcon
+          icon={location.Title}
           title={location.Title}
           value={location.Count.toString()}
           percent={location.Percent}

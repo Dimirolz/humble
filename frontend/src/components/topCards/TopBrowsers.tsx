@@ -8,6 +8,14 @@ type TopBrowsersProps = {
   className?: string;
 };
 
+const browserIcons: Record<string, string> = {
+  'chrome': 'chrome.svg',
+  'firefox': 'firefox.svg',
+  'safari': 'safari.svg',
+  'opera': 'opera.svg',
+  'tor': 'tor.svg',
+}
+
 export const TopBrowsers = ({ className }: TopBrowsersProps) => {
   const { data } = useRangeData(browsersQueryOptions);
   const browsersData = calculatePercentages(data);
@@ -16,7 +24,7 @@ export const TopBrowsers = ({ className }: TopBrowsersProps) => {
       {browsersData.map((browser) => (
         <DataRow
           key={browser.Title}
-          // icon={browser.icon}
+          icon={browserIcons[browser.Title.toLowerCase()] || ''}
           variant="short"
           title={browser.Title}
           value={browser.Count.toString()}

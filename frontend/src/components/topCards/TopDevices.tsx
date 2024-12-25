@@ -8,6 +8,13 @@ type TopDevicesProps = {
     className?: string
 }
 
+const deviceIcons: Record<string, string> = {
+    'desktop': 'desktop.svg',
+    'mobile': 'mobile.svg',
+    'tablet': 'tablet.svg',
+    'laptop': 'laptop.svg',
+}
+
 export const TopDevices = ({ className }: TopDevicesProps) => {
     const { data } = useRangeData(devicesQueryOptions);
     const devicesData = calculatePercentages(data);
@@ -15,7 +22,7 @@ export const TopDevices = ({ className }: TopDevicesProps) => {
         <Card className={className} title="Devices">
             {devicesData.map((device) => (
                 <DataRow
-                    // icon={device.icon}
+                    icon={deviceIcons[device.Title.toLowerCase()] || ''}
                     key={device.Title}
                     variant="short"
                     title={device.Title}

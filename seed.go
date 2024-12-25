@@ -18,7 +18,8 @@ func seedPageviews() []*models.Event {
 	referrers := []string{"", "bing.com", "google.com", "github.com", "twitter.com", "linkedin.com",
 		"duckduckgo.com", "reddit.com", "chat.openai.com"}
 	referrerPathnames := []string{"/", "/about", "/contact", "/pricing", "/blog", "/blog/1", "/blog/2", "/blog/3", "/blog/4", "/blog/5"}
-	browsers := []string{"Chrome", "Firefox", "Safari", "Edge", "Opera", "Brave", "Vivaldi", "Yandex", "Samsung Internet", "UC Browser", "QQ Browser", "Maxthon", "Sogou Explorer", "2345 Explorer", "TheWorld", "Xiaomi Browser", "Wechat", "Weibo", "Sleipnir", "Avant", "Green Browser", "Sleipnir", "Avant", "Green Browser"}
+
+	browsers := []string{"Chrome", "Firefox", "Safari", "Edge", "Opera", "Brave", "Vivaldi", "Yandex", "Samsung Internet"}
 	devices := []string{"desktop", "mobile", "tablet", "laptop"}
 	os := []string{"Windows", "macOS", "Linux", "iOS", "Android"}
 	countries := []string{"United States", "Canada", "United Kingdom", "Australia", "Germany", "France", "Japan", "China", "India", "Brazil", "Mexico", "Argentina", "Chile", "South Africa", "Egypt", "Nigeria", "Kenya", "Uganda", "Tanzania", "Zambia", "Zimbabwe"}
