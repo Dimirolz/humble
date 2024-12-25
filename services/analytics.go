@@ -27,14 +27,9 @@ type Sources = AnalyticsCount
 type Browser = AnalyticsCount
 type OperatingSystem = AnalyticsCount
 type DeviceSize = AnalyticsCount
-type Country = AnalyticsCount
-type City = AnalyticsCount
+type Location = AnalyticsCount
 
-type UTMCampaign = ExtendedAnalyticsCount
-type UTMSources = ExtendedAnalyticsCount
-type UTMTerms = ExtendedAnalyticsCount
-type UTMContent = ExtendedAnalyticsCount
-type UTMMedium = ExtendedAnalyticsCount
+type UTMValue = ExtendedAnalyticsCount
 
 type AnalyticsService struct {
 	db *sqlx.DB
@@ -77,7 +72,7 @@ func getCountAnalytics(query string, fromDate, toDate time.Time, db *sqlx.DB) ([
 
 }
 
-func (a *AnalyticsService) GetUTMCampaigns(fromDate, toDate time.Time) ([]UTMCampaign, error) {
+func (a *AnalyticsService) GetUTMCampaigns(fromDate, toDate time.Time) ([]UTMValue, error) {
 	query := `
 		SELECT 
             COALESCE(e.utm_campaign, '(none)') as title,
@@ -100,14 +95,14 @@ func (a *AnalyticsService) GetUTMCampaigns(fromDate, toDate time.Time) ([]UTMCam
         ORDER BY visitors DESC
 	`
 
-	var campaigns []UTMCampaign
+	var campaigns []UTMValue
 
 	err := a.db.Select(&campaigns, query, fromDate, toDate)
 
 	return campaigns, err
 }
 
-func (a *AnalyticsService) GetUTMSources(fromDate, toDate time.Time) ([]UTMSources, error) {
+func (a *AnalyticsService) GetUTMSources(fromDate, toDate time.Time) ([]UTMValue, error) {
 	query := `
 		SELECT 
             COALESCE(e.utm_source, '(none)') as title,
@@ -130,7 +125,7 @@ func (a *AnalyticsService) GetUTMSources(fromDate, toDate time.Time) ([]UTMSourc
         ORDER BY visitors DESC
 	`
 
-	var sources []UTMSources
+	var sources []UTMValue
 
 	err := a.db.Select(&sources, query, fromDate, toDate)
 
@@ -179,7 +174,7 @@ func (a *AnalyticsService) GetEvents(fromDate, toDate time.Time) ([]AnalyticsCou
 	return getCountAnalytics(query, fromDate, toDate, a.db)
 }
 
-func (a *AnalyticsService) GetCities(fromDate, toDate time.Time) ([]City, error) {
+func (a *AnalyticsService) GetCities(fromDate, toDate time.Time) ([]Location, error) {
 	query := `
 		SELECT 
 			city as title,
@@ -199,7 +194,7 @@ func (a *AnalyticsService) GetCities(fromDate, toDate time.Time) ([]City, error)
 	return getCountAnalytics(query, fromDate, toDate, a.db)
 }
 
-func (a *AnalyticsService) GetCountries(fromDate, toDate time.Time) ([]Country, error) {
+func (a *AnalyticsService) GetCountries(fromDate, toDate time.Time) ([]Location, error) {
 	query := `
 		SELECT 
 			country as title,

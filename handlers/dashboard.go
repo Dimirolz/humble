@@ -19,519 +19,210 @@ func NewDashboardHandler(analyticsService *services.AnalyticsService) *Dashboard
 	return &DashboardHandler{analyticsService: analyticsService}
 }
 
-func (h *DashboardHandler) HandleUTM(c echo.Context) error {
+type QueryResult[T any] struct {
+	Name  string
+	Value T
+}
+
+// TODO: can we make it generic, btw?
+type QueryFunc[T any] func(from, to time.Time) (T, error)
+
+func handleQueries[T any](c echo.Context, queries map[string]QueryFunc[T]) (map[string]T, error) {
 	fromDate, toDate, err := parseDateRange(c.Request())
 	if err != nil {
-		return echo.NewHTTPError(http.StatusBadRequest, err.Error())
+		return nil, echo.NewHTTPError(http.StatusBadRequest, err.Error())
 	}
 
 	startAll := time.Now()
+	results := make(chan QueryResult[T], len(queries))
+	errors := make(chan error, len(queries))
 
-	type utmData struct {
-		campaigns []services.UTMCampaign
-		sources   []services.UTMSources
-		medium    []services.UTMMedium
-		content   []services.UTMContent
-		terms     []services.UTMTerms
+	for name, queryFn := range queries {
+		go func(name string, fn QueryFunc[T]) {
+			start := time.Now()
+			result, err := fn(fromDate, toDate)
+			if err != nil {
+				errors <- err
+				return
+			}
+
+			fmt.Printf("%v %s query\n", time.Since(start), name)
+			results <- QueryResult[T]{Name: name, Value: result}
+		}(name, queryFn)
 	}
 
-	results := make(chan utmData)
-	errors := make(chan error)
-
-	go func() {
-		start := time.Now()
-		campaigns, err := h.analyticsService.GetUTMCampaigns(fromDate, toDate)
-		if err != nil {
-			errors <- err
-			return
-		}
-		fmt.Println(time.Since(start), "utm campaigns query")
-		results <- utmData{campaigns: campaigns}
-	}()
-
-	// go func() {
-	// 	start := time.Now()
-	// 	sources, err := h.analyticsService.GetUTMSources(fromDate, toDate)
-	// 	if err != nil {
-	// 		errors <- err
-	// 		return
-	// 	}
-	// 	fmt.Println(time.Since(start), "utm sources query")
-	// 	results <- utmData{sources: sources}
-	// }()
-
-	// go func() {
-	// 	start := time.Now()
-	// 	medium, err := h.analyticsService.GetUTMMedium(fromDate, toDate)
-	// 	if err != nil {
-	// 		errors <- err
-	// 		return
-	// 	}
-	// 	fmt.Println(time.Since(start), "utm medium query")
-	// 	results <- utmData{medium: medium}
-	// }()
-
-	// go func() {
-	// 	start := time.Now()
-	// 	content, err := h.analyticsService.GetUTMContent(fromDate, toDate)
-	// 	if err != nil {
-	// 		errors <- err
-	// 		return
-	// 	}
-	// 	fmt.Println(time.Since(start), "utm content query")
-	// 	results <- utmData{content: content}
-	// }()
-
-	// go func() {
-	// 	start := time.Now()
-	// 	terms, err := h.analyticsService.GetUTMTerms(fromDate, toDate)
-	// 	if err != nil {
-	// 		errors <- err
-	// 		return
-	// 	}
-	// 	fmt.Println(time.Since(start), "utm terms query")
-	// 	results <- utmData{terms: terms}
-	// }()
-
-	var data utmData
-	for i := 0; i < 1; i++ {
+	response := make(map[string]T)
+	for i := 0; i < len(queries); i++ {
 		select {
 		case err := <-errors:
-			return echo.NewHTTPError(http.StatusInternalServerError, err.Error())
+			// TODO: not sure that we are droping all queries if only one is broken..
+			return nil, echo.NewHTTPError(http.StatusInternalServerError, err.Error())
 		case result := <-results:
-			if result.campaigns != nil {
-				data.campaigns = result.campaigns
-			} else if result.content != nil {
-				data.content = result.content
-			} else if result.medium != nil {
-				data.medium = result.medium
-			} else if result.sources != nil {
-				data.sources = result.sources
-			} else if result.terms != nil {
-				data.terms = result.terms
-			}
+			response[result.Name] = result.Value
 		}
 	}
 
-	fmt.Println(time.Since(startAll), "all utm")
+	fmt.Printf("%v all queries\n", time.Since(startAll))
+	utils.PrintMemUsage()
 
-	response := map[string][]services.ExtendedAnalyticsCount{
-		"campaigns": data.campaigns,
-		"sources":   data.sources,
-		"medium":    data.medium,
-		"content":   data.content,
-		"terms":     data.terms,
+	return response, nil
+}
+
+func responseWithQueries[T any](c echo.Context, queries map[string]QueryFunc[T]) error {
+	response, err := handleQueries(c, queries)
+
+	if err != nil {
+		return err
 	}
 
 	return c.JSON(http.StatusOK, response)
+}
+
+func (h *DashboardHandler) HandleUTM(c echo.Context) error {
+	utmQueries := map[string]QueryFunc[[]services.UTMValue]{
+		"campaigns": h.analyticsService.GetUTMCampaigns,
+		"sources":   h.analyticsService.GetUTMSources,
+		// "medium":    h.analyticsService.GetUTM
+		// "content":   data.content,
+		// "terms":     data.terms,
+	}
+
+	return responseWithQueries(c, utmQueries)
 }
 
 func (h *DashboardHandler) HandlePages(c echo.Context) error {
-	fromDate, toDate, err := parseDateRange(c.Request())
-	if err != nil {
-		return echo.NewHTTPError(http.StatusBadRequest, err.Error())
+	pageQueries := map[string]QueryFunc[[]services.Page]{
+		"entry_page": h.analyticsService.GetEntryPages,
+		"top_pages":  h.analyticsService.GetTopPages,
+		"exit_page":  h.analyticsService.GetExitPages,
 	}
 
-	startAll := time.Now()
-
-	type pageData struct {
-		entryPages []services.Page
-		topPages   []services.Page
-		exitPages  []services.Page
-	}
-
-	results := make(chan pageData)
-	errors := make(chan error)
-
-	go func() {
-		start := time.Now()
-		pages, err := h.analyticsService.GetEntryPages(fromDate, toDate)
-		if err != nil {
-			errors <- err
-			return
-		}
-		fmt.Println(time.Since(start), "entry pages query")
-		results <- pageData{entryPages: pages}
-	}()
-
-	go func() {
-		start := time.Now()
-		pages, err := h.analyticsService.GetTopPages(fromDate, toDate)
-		fmt.Println(time.Since(start), "top pages query")
-		if err != nil {
-			errors <- err
-			return
-		}
-		results <- pageData{topPages: pages}
-	}()
-
-	go func() {
-		start := time.Now()
-		pages, err := h.analyticsService.GetExitPages(fromDate, toDate)
-		fmt.Println(time.Since(start), "exit pages query")
-		if err != nil {
-			errors <- err
-			return
-		}
-		results <- pageData{exitPages: pages}
-	}()
-
-	var data pageData
-	for i := 0; i < 3; i++ {
-		select {
-		case err := <-errors:
-			return echo.NewHTTPError(http.StatusInternalServerError, err.Error())
-		case result := <-results:
-			if result.entryPages != nil {
-				data.entryPages = result.entryPages
-			}
-			if result.topPages != nil {
-				data.topPages = result.topPages
-			}
-			if result.exitPages != nil {
-				data.exitPages = result.exitPages
-			}
-		}
-	}
-
-	fmt.Println(time.Since(startAll), "all pages")
-	utils.PrintMemUsage()
-
-	response := map[string][]services.Page{
-		"entry_pages": data.entryPages,
-		"top_pages":   data.topPages,
-		"exit_pages":  data.exitPages,
-	}
-
-	return c.JSON(http.StatusOK, response)
+	return responseWithQueries(c, pageQueries)
 }
 
 func (h *DashboardHandler) HandleEvents(c echo.Context) error {
-	fromDate, toDate, err := parseDateRange(c.Request())
-	if err != nil {
-		return echo.NewHTTPError(http.StatusBadRequest, err.Error())
+	eventsQueries := map[string]QueryFunc[[]services.AnalyticsCount]{
+		"events": h.analyticsService.GetEvents,
 	}
 
-	startAll := time.Now()
-
-	type eventData struct {
-		events []services.AnalyticsCount
-	}
-
-	results := make(chan eventData)
-	errors := make(chan error)
-
-	go func() {
-		start := time.Now()
-		events, err := h.analyticsService.GetEvents(fromDate, toDate)
-		if err != nil {
-			errors <- err
-			return
-		}
-		fmt.Println(time.Since(start), "events query")
-		results <- eventData{events: events}
-	}()
-
-	var data eventData
-	for i := 0; i < 1; i++ {
-		select {
-		case err := <-errors:
-			return echo.NewHTTPError(http.StatusInternalServerError, err.Error())
-		case result := <-results:
-			if result.events != nil {
-				data.events = result.events
-			}
-		}
-	}
-
-	fmt.Println(time.Since(startAll), "events")
-	utils.PrintMemUsage()
-
-	// @TODO: better type for response
-	response := map[string]any{
-		"events": data.events,
-	}
-
-	return c.JSON(http.StatusOK, response)
+	return responseWithQueries(c, eventsQueries)
 }
 
 func (h *DashboardHandler) HandleBrowsers(c echo.Context) error {
-	fromDate, toDate, err := parseDateRange(c.Request())
-	if err != nil {
-		return echo.NewHTTPError(http.StatusBadRequest, err.Error())
+	browserQueries := map[string]QueryFunc[[]services.Browser]{
+		"browsers": h.analyticsService.GetBrowsers,
 	}
 
-	startAll := time.Now()
-
-	type browserData struct {
-		browsers []services.Browser
-	}
-
-	results := make(chan browserData)
-	errors := make(chan error)
-
-	go func() {
-		start := time.Now()
-		browsers, err := h.analyticsService.GetBrowsers(fromDate, toDate)
-		if err != nil {
-			errors <- err
-			return
-		}
-		fmt.Println(time.Since(start), "browsers query")
-		results <- browserData{browsers: browsers}
-	}()
-
-	var data browserData
-	for i := 0; i < 1; i++ {
-		select {
-		case err := <-errors:
-			return echo.NewHTTPError(http.StatusInternalServerError, err.Error())
-		case result := <-results:
-			if result.browsers != nil {
-				data.browsers = result.browsers
-			}
-		}
-	}
-
-	fmt.Println(time.Since(startAll), "browsers")
-	utils.PrintMemUsage()
-
-	// @TODO: better type for response
-	response := map[string]any{
-		"browsers": data.browsers,
-	}
-
-	return c.JSON(http.StatusOK, response)
+	return responseWithQueries(c, browserQueries)
 }
 
 func (h *DashboardHandler) HandleOS(c echo.Context) error {
-	fromDate, toDate, err := parseDateRange(c.Request())
-	if err != nil {
-		return echo.NewHTTPError(http.StatusBadRequest, err.Error())
+	osQueries := map[string]QueryFunc[[]services.OperatingSystem]{
+		"operating_systems": h.analyticsService.GetOperatingSystems,
 	}
 
-	startAll := time.Now()
-
-	type osData struct {
-		operatingSystems []services.OperatingSystem
-	}
-
-	results := make(chan osData)
-	errors := make(chan error)
-
-	go func() {
-		start := time.Now()
-		operatingSystems, err := h.analyticsService.GetOperatingSystems(fromDate, toDate)
-		if err != nil {
-			errors <- err
-			return
-		}
-		fmt.Println(time.Since(start), "operating systems query")
-		results <- osData{operatingSystems: operatingSystems}
-	}()
-
-	var data osData
-	for i := 0; i < 1; i++ {
-		select {
-		case err := <-errors:
-			return echo.NewHTTPError(http.StatusInternalServerError, err.Error())
-		case result := <-results:
-			if result.operatingSystems != nil {
-				data.operatingSystems = result.operatingSystems
-			}
-		}
-	}
-
-	fmt.Println(time.Since(startAll), "operating systems")
-	utils.PrintMemUsage()
-
-	// @TODO: better type for response
-	response := map[string]any{
-		"operating_systems": data.operatingSystems,
-	}
-
-	return c.JSON(http.StatusOK, response)
+	return responseWithQueries(c, osQueries)
 }
 
 func (h *DashboardHandler) HandleSources(c echo.Context) error {
-	fromDate, toDate, err := parseDateRange(c.Request())
-	if err != nil {
-		return echo.NewHTTPError(http.StatusBadRequest, err.Error())
+	sourceQueries := map[string]QueryFunc[[]services.Sources]{
+		"sources": h.analyticsService.GetSources,
 	}
 
-	startAll := time.Now()
-
-	type sourceData struct {
-		sources []services.Sources
-	}
-
-	results := make(chan sourceData)
-	errors := make(chan error)
-
-	go func() {
-		start := time.Now()
-		sources, err := h.analyticsService.GetSources(fromDate, toDate)
-		if err != nil {
-			errors <- err
-			return
-		}
-		fmt.Println(time.Since(start), "sources query")
-		results <- sourceData{sources: sources}
-	}()
-
-	var data sourceData
-	for i := 0; i < 1; i++ {
-		select {
-		case err := <-errors:
-			return echo.NewHTTPError(http.StatusInternalServerError, err.Error())
-		case result := <-results:
-			if result.sources != nil {
-				data.sources = result.sources
-			}
-		}
-	}
-
-	fmt.Println(time.Since(startAll), "sources")
-	utils.PrintMemUsage()
-
-	// @TODO: better type for response
-	response := map[string]any{
-		"sources": data.sources,
-	}
-
-	return c.JSON(http.StatusOK, response)
+	return responseWithQueries(c, sourceQueries)
 }
 
 func (h *DashboardHandler) HandleLocations(c echo.Context) error {
-	fromDate, toDate, err := parseDateRange(c.Request())
-	if err != nil {
-		return echo.NewHTTPError(http.StatusBadRequest, err.Error())
+	locationQueries := map[string]QueryFunc[[]services.Location]{
+		"cities":    h.analyticsService.GetCities,
+		"countries": h.analyticsService.GetCountries,
 	}
 
-	startAll := time.Now()
-
-	type locationData struct {
-		cities    []services.City
-		countries []services.Country
-	}
-
-	results := make(chan locationData)
-	errors := make(chan error)
-
-	go func() {
-		start := time.Now()
-		cities, err := h.analyticsService.GetCities(fromDate, toDate)
-		if err != nil {
-			errors <- err
-			return
-		}
-		fmt.Println(time.Since(start), "cities query")
-		results <- locationData{cities: cities}
-	}()
-
-	go func() {
-		start := time.Now()
-		countries, err := h.analyticsService.GetCountries(fromDate, toDate)
-		fmt.Println(time.Since(start), "countries query")
-		if err != nil {
-			errors <- err
-			return
-		}
-		results <- locationData{countries: countries}
-	}()
-
-	var data locationData
-	for i := 0; i < 2; i++ {
-		select {
-		case err := <-errors:
-			return echo.NewHTTPError(http.StatusInternalServerError, err.Error())
-		case result := <-results:
-			if result.cities != nil {
-				data.cities = result.cities
-			}
-			if result.countries != nil {
-				data.countries = result.countries
-			}
-		}
-	}
-
-	fmt.Println(time.Since(startAll), "all pages")
-	utils.PrintMemUsage()
-
-	// @TODO: better type for response
-	response := map[string]any{
-		"cities":    data.cities,
-		"countries": data.countries,
-	}
-
-	return c.JSON(http.StatusOK, response)
+	return responseWithQueries(c, locationQueries)
 }
 
 func (h *DashboardHandler) HandleDevices(c echo.Context) error {
-	fromDate, toDate, err := parseDateRange(c.Request())
-	if err != nil {
-		return echo.NewHTTPError(http.StatusBadRequest, err.Error())
+	deviceQueries := map[string]QueryFunc[[]services.DeviceSize]{
+		"device_sizes": h.analyticsService.GetDeviceSizes,
 	}
 
-	startAll := time.Now()
-
-	type deviceData struct {
-		deviceSizes []services.DeviceSize
-	}
-
-	results := make(chan deviceData)
-	errors := make(chan error)
-
-	go func() {
-		start := time.Now()
-		deviceSizes, err := h.analyticsService.GetDeviceSizes(fromDate, toDate)
-		fmt.Println(time.Since(start), "device sizes query")
-		if err != nil {
-			errors <- err
-			return
-		}
-		results <- deviceData{deviceSizes: deviceSizes}
-	}()
-
-	var data deviceData
-	for i := 0; i < 1; i++ {
-		select {
-		case err := <-errors:
-			return echo.NewHTTPError(http.StatusInternalServerError, err.Error())
-		case result := <-results:
-			if result.deviceSizes != nil {
-				data.deviceSizes = result.deviceSizes
-			}
-		}
-	}
-
-	fmt.Println(time.Since(startAll), "devices")
-	utils.PrintMemUsage()
-
-	// @TODO: better type for response
-	response := map[string]any{
-		"device_sizes": data.deviceSizes,
-	}
-
-	return c.JSON(http.StatusOK, response)
+	return responseWithQueries(c, deviceQueries)
 }
 
-func (h *DashboardHandler) HandleTopStats(c echo.Context) error {
-	fromDate, toDate, err := parseDateRange(c.Request())
-	if err != nil {
-		return echo.NewHTTPError(http.StatusBadRequest, err.Error())
-	}
-
+func generateDateLabels(fromDate, toDate time.Time) []string {
 	var dateLabels []string
 	for d := fromDate; !d.After(toDate); d = d.AddDate(0, 0, 1) {
 		dateLabels = append(dateLabels, d.Format("2006-01-02"))
+	}
+
+	return dateLabels
+}
+
+type TimeSeriesData[T any] map[time.Time]T
+
+// TODO: not sure just yet about this struct
+type ComparisonResult[T any] struct {
+	Current  TimeSeriesData[T]
+	Previous T
+	Plot     []T
+}
+
+// TODO: think about generic there
+type TopStatsMetric struct {
+	Value       any    `json:"value"`
+	Name        string `json:"name"`
+	Change      any    `json:"change"`
+	GraphMetric string `json:"graph_metric"`
+	Plot        any    `json:"plot"`
+}
+
+func processTimeSeries(data TimeSeriesData[int], labels []string) []int {
+	result := make([]int, len(labels))
+	for i, label := range labels {
+		date, _ := time.Parse("2006-01-02", label)
+		if count, exists := data[date]; exists {
+			result[i] = count
+		}
+	}
+
+	return result
+}
+
+func (h *DashboardHandler) HandleTopStats(c echo.Context) error {
+	startAll := time.Now()
+
+	fromDate, toDate, err := parseDateRange(c.Request())
+	if err != nil {
+		return echo.NewHTTPError(http.StatusBadRequest, err.Error())
 	}
 
 	dateDiff := toDate.Sub(fromDate)
 	previousFromDate := fromDate.Add(-dateDiff)
 	previousToDate := fromDate
 
-	startAll := time.Now()
+	dateLabels := generateDateLabels(fromDate, toDate)
+
+	queries := map[string]struct {
+		current  QueryFunc[TimeSeriesData[int]]
+		previous QueryFunc[int]
+		process  func(TimeSeriesData[int], int, []string) TopStatsMetric
+	}{
+		"visitors": {
+			current:  h.analyticsService.GetUniqueVisitors,
+			previous: h.analyticsService.GetUniqueVisitorsCompare,
+			process: func(current TimeSeriesData[int], previous int, labels []string) TopStatsMetric {
+				plot := processTimeSeries(current, labels)
+				sum := utils.Sum(current)
+				return TopStatsMetric{
+					Value:       sum,
+					Name:        "Total Visitors",
+					Change:      sum - previous,
+					GraphMetric: "visitors",
+					Plot:        plot,
+				}
+			},
+		},
+	}
 
 	type result struct {
 		uniqueVisitors              map[time.Time]int
