@@ -22,6 +22,8 @@ type ExtendedAnalyticsCount struct {
 	EngagmentRate float32 `db:"engagement_rate"`
 }
 
+type TimeSeriesData[T any] map[time.Time]T
+
 type Page = AnalyticsCount
 type Sources = AnalyticsCount
 type Browser = AnalyticsCount
@@ -72,6 +74,19 @@ func getCountAnalytics(query string, fromDate, toDate time.Time, db *sqlx.DB) ([
 
 }
 
+func convertToInt(value float32, err error) (int, error) {
+	return int(value * 100), err
+}
+
+func convertToInts(data TimeSeriesData[float32], err error) (TimeSeriesData[int], error) {
+	intResults := make(TimeSeriesData[int], len(data))
+	for key, v := range data {
+		intResults[key] = int(v * 100)
+	}
+
+	return intResults, err
+}
+
 func (a *AnalyticsService) GetUTMCampaigns(fromDate, toDate time.Time) ([]UTMValue, error) {
 	query := `
 		SELECT 
@@ -106,7 +121,7 @@ func (a *AnalyticsService) GetUTMSources(fromDate, toDate time.Time) ([]UTMValue
 	query := `
 		SELECT 
             COALESCE(e.utm_source, '(none)') as title,
-            COALESCE(COUNT(approx_count_distinct(user_id)), 0) as visitors,
+            COALESCE(approx_count_distinct(e.user_id), 0) as visitors,
             COUNT(*) as views,
             AVG(CASE 
                 WHEN s.duration IS NOT NULL THEN s.duration 
@@ -115,7 +130,7 @@ func (a *AnalyticsService) GetUTMSources(fromDate, toDate time.Time) ([]UTMValue
             SUM(CASE 
                 WHEN s.is_bounce THEN 1 
                 ELSE 0 
-            END)::float / COALESCE(COUNT(approx_count_distinct(session_id)), 0) as engagement_rate
+            END)::float / COALESCE(approx_count_distinct(e.session_id), 0) as engagement_rate
         FROM events e
         LEFT JOIN sessions s USING(session_id)
         WHERE timestamp BETWEEN ? AND ?
@@ -329,7 +344,7 @@ func (a *AnalyticsService) GetTopPages(fromDate, toDate time.Time) ([]Page, erro
 }
 
 // Generic method for time-based analytics
-func getTimeBasedAnalytics[T float32 | int](query string, fromDate, toDate time.Time, db *sqlx.DB) (map[time.Time]T, error) {
+func getTimeBasedAnalytics[T float32 | int](query string, fromDate, toDate time.Time, db *sqlx.DB) (TimeSeriesData[T], error) {
 	rows, err := db.Query(query, fromDate, toDate)
 	if err != nil {
 		return nil, err
@@ -339,7 +354,7 @@ func getTimeBasedAnalytics[T float32 | int](query string, fromDate, toDate time.
 	return utils.ScanRows[T](rows)
 }
 
-func (a *AnalyticsService) GetBounceRateCompare(fromDate, toDate time.Time) (float32, error) {
+func (a *AnalyticsService) GetBounceRateCompare(fromDate, toDate time.Time) (int, error) {
 	query := `
 		SELECT
 			COALESCE(avg(cast(is_bounce as integer)), 0) as count,
@@ -349,11 +364,11 @@ func (a *AnalyticsService) GetBounceRateCompare(fromDate, toDate time.Time) (flo
 			start >= $1 AND 
 			start <= $2
 	`
-	return getCompareAnalytics[float32](query, fromDate, toDate, a.db)
+	return convertToInt(getCompareAnalytics[float32](query, fromDate, toDate, a.db))
 }
 
 // TODO: we need to change bounce rate -> engagement rate
-func (a *AnalyticsService) GetBounceRate(fromDate, toDate time.Time) (map[time.Time]float32, error) {
+func (a *AnalyticsService) GetBounceRate(fromDate, toDate time.Time) (TimeSeriesData[int], error) {
 	query := `
 		SELECT 
 			avg(cast(is_bounce as integer)),
@@ -368,9 +383,8 @@ func (a *AnalyticsService) GetBounceRate(fromDate, toDate time.Time) (map[time.T
 		ORDER BY
 			date_trunc('day', start)
 	`
-	return getTimeBasedAnalytics[float32](query, fromDate, toDate, a.db)
+	return convertToInts(getTimeBasedAnalytics[float32](query, fromDate, toDate, a.db))
 }
-
 func (a *AnalyticsService) GetAverageVisitDurationCompare(fromDate, toDate time.Time) (int, error) {
 	query := `
 		SELECT
@@ -381,14 +395,10 @@ func (a *AnalyticsService) GetAverageVisitDurationCompare(fromDate, toDate time.
 			start >= $1 AND 
 			start <= $2
 	`
-	count, err := getCompareAnalytics[float32](query, fromDate, toDate, a.db)
-	if err != nil {
-		return 0, err
-	}
-	return int(count), nil
+	return convertToInt(getCompareAnalytics[float32](query, fromDate, toDate, a.db))
 }
 
-func (a *AnalyticsService) GetAverageVisitDuration(fromDate, toDate time.Time) (map[time.Time]int, error) {
+func (a *AnalyticsService) GetAverageVisitDuration(fromDate, toDate time.Time) (TimeSeriesData[int], error) {
 	query := `
 		SELECT 
 			avg(duration),
@@ -403,20 +413,10 @@ func (a *AnalyticsService) GetAverageVisitDuration(fromDate, toDate time.Time) (
 		ORDER BY
 			date_trunc('day', start)
 	`
-	averageVisitDuration, err := getTimeBasedAnalytics[float32](query, fromDate, toDate, a.db)
-	if err != nil {
-		return nil, err
-	}
-
-	averageVisitDurationInts := make(map[time.Time]int)
-	for date, v := range averageVisitDuration {
-		averageVisitDurationInts[date] = int(v)
-	}
-
-	return averageVisitDurationInts, nil
+	return convertToInts(getTimeBasedAnalytics[float32](query, fromDate, toDate, a.db))
 }
 
-func (a *AnalyticsService) GetViewsPerVisitCompare(fromDate, toDate time.Time) (float32, error) {
+func (a *AnalyticsService) GetViewsPerVisitCompare(fromDate, toDate time.Time) (int, error) {
 	query := `
 		SELECT
 			COALESCE(avg(pageviews), 0) as count,
@@ -426,10 +426,10 @@ func (a *AnalyticsService) GetViewsPerVisitCompare(fromDate, toDate time.Time) (
 			start >= $1 AND 
 			start <= $2
 	`
-	return getCompareAnalytics[float32](query, fromDate, toDate, a.db)
+	return convertToInt(getCompareAnalytics[float32](query, fromDate, toDate, a.db))
 }
 
-func (a *AnalyticsService) GetViewsPerVisit(fromDate, toDate time.Time) (map[time.Time]float32, error) {
+func (a *AnalyticsService) GetViewsPerVisit(fromDate, toDate time.Time) (TimeSeriesData[int], error) {
 	// TODO: do we need order by day, we can order later in frontend (or not)?
 	query := `
 		SELECT 
@@ -445,7 +445,7 @@ func (a *AnalyticsService) GetViewsPerVisit(fromDate, toDate time.Time) (map[tim
 		ORDER BY
 			date_trunc('day', start)
 	`
-	return getTimeBasedAnalytics[float32](query, fromDate, toDate, a.db)
+	return convertToInts(getTimeBasedAnalytics[float32](query, fromDate, toDate, a.db))
 }
 
 func (a *AnalyticsService) GetTotalPageviewsCompare(fromDate, toDate time.Time) (int, error) {
@@ -462,7 +462,7 @@ func (a *AnalyticsService) GetTotalPageviewsCompare(fromDate, toDate time.Time) 
 	return getCompareAnalytics[int](query, fromDate, toDate, a.db)
 }
 
-func (a *AnalyticsService) GetTotalPageviews(fromDate, toDate time.Time) (map[time.Time]int, error) {
+func (a *AnalyticsService) GetTotalPageviews(fromDate, toDate time.Time) (TimeSeriesData[int], error) {
 	query := `
 		SELECT 
 			COUNT(*),
@@ -495,7 +495,7 @@ func (a *AnalyticsService) GetUniqueVisitorsCompare(fromDate, toDate time.Time) 
 	return getCompareAnalytics[int](query, fromDate, toDate, a.db)
 }
 
-func (a *AnalyticsService) GetUniqueVisitors(fromDate, toDate time.Time) (map[time.Time]int, error) {
+func (a *AnalyticsService) GetUniqueVisitors(fromDate, toDate time.Time) (TimeSeriesData[int], error) {
 	query := `
 		SELECT 
 			approx_count_distinct(user_id),

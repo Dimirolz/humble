@@ -13,12 +13,21 @@ type MetricsProps = {
   metrics: TopStat[];
 };
 
+const metricOrder = ['pageviews', 'visitors', 'views_per_visit', 'visit_duration', 'engagement_rate'];
+
+const sortMetrics = (metrics: TopStat[]) => {
+  return metrics.sort((a, b) => {
+    return metricOrder.indexOf(a.graph_metric) - metricOrder.indexOf(b.graph_metric);
+  });
+};
+
 export const Metrics = ({ className, metrics }: MetricsProps) => {
+  const sortedMetrics = sortMetrics(metrics);
   return (
     <section
       className={cn('flex rounded-3xl overflow-hidden gap-1', className)}
     >
-      {metrics.map((metric) => (
+      {sortedMetrics.map((metric) => (
         <Metric
           change={formatMetricValue(metric.graph_metric, metric.change)}
           changeValue={metric.change}
