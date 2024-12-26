@@ -1,6 +1,7 @@
 /cache
 fly.toml
 .dockerignore
+routeTree.gen.ts
 *.mmdb
 *.db*
 

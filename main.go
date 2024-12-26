@@ -15,7 +15,7 @@ import (
 	_ "github.com/mattn/go-sqlite3"
 )
 
-//go:embed frontend/dist
+//go:embed frontend/public
 var embeddedFiles embed.FS
 
 // @TODO: api versioning think about it
@@ -54,6 +54,7 @@ func main() {
 	authHandler := handlers.NewAuthHandler(dp)
 	analyticsService := services.NewAnalyticsService(dp.ADB())
 	dashboardHandler := handlers.NewDashboardHandler(analyticsService)
+	websiteHandler := handlers.NewWebsiteHandler(dp)
 
 	apiGroup := e.Group("/api")
 	apiGroup.POST("/hit", ingestHandler.HandleIngest)
@@ -63,6 +64,12 @@ func main() {
 	authGroup.POST("/login", authHandler.HandleLogin)
 	authGroup.POST("/logout", authHandler.HandleLogout)
 	authGroup.POST("/logout/all", authHandler.HandleLogoutAll)
+
+	// Add website routes with auth middleware
+	websiteGroup := apiGroup.Group("")
+	websiteGroup.Use(handlers.AuthMiddleware)
+	websiteGroup.POST("/websites", websiteHandler.HandleCreateWebsite)
+	websiteGroup.GET("/websites", websiteHandler.HandleGetWebsites)
 
 	dashboardGroup := apiGroup.Group("")
 	// Apply AuthMiddleware to dashboard handlers
