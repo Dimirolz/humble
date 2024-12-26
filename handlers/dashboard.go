@@ -24,11 +24,13 @@ func handleQuery[T any](c echo.Context, query QueryFunc[T], queryName string) er
 	start := time.Now()
 	fromDate, toDate, err := parseDateRange(c.Request())
 	if err != nil {
+		c.Logger().Error(err)
 		return echo.NewHTTPError(http.StatusBadRequest, err.Error())
 	}
 
 	result, err := query(fromDate, toDate)
 	if err != nil {
+		c.Logger().Error(err)
 		return echo.NewHTTPError(http.StatusInternalServerError, err.Error())
 	}
 
@@ -149,6 +151,7 @@ func (h *DashboardHandler) HandleTopStats(c echo.Context) error {
 
 	fromDate, toDate, err := parseDateRange(c.Request())
 	if err != nil {
+		c.Logger().Error(err)
 		return echo.NewHTTPError(http.StatusBadRequest, err.Error())
 	}
 
@@ -264,6 +267,7 @@ func (h *DashboardHandler) HandleTopStats(c echo.Context) error {
 	for i := 0; i < len(metrics); i++ {
 		select {
 		case err := <-errors:
+			c.Logger().Error(err)
 			return echo.NewHTTPError(http.StatusInternalServerError, err.Error())
 		case metric := <-resultsChan:
 			results = append(results, metric)

@@ -1,10 +1,10 @@
 import { utmCampaignsQueryOptions } from '../../api/dashboard';
 import { useRangeData } from '../../hooks/useRangeData';
+import { useIntersectionObserver } from '../../hooks/useIntersectionObserver';
 import TimeIcon from '../../assets/timeQuarter.svg?react';
 import EngagementIcon from '../../assets/engagement.svg?react';
 import UserIcon from '../../assets/user.svg?react';
 import EyeIcon from '../../assets/eyeSmall.svg?react';
-// import { utmData } from "../../utils/data"
 import { BarItem } from '../base/BarItem';
 import { Card } from '../base/Card';
 import { ValueWithPercent } from '../base/ValueWithPercent';
@@ -13,20 +13,46 @@ type TopUTMProps = {
   className?: string;
 };
 
-// TODO: move to separate when finished
 const DataTable = () => {
-  const { data } = useRangeData(utmCampaignsQueryOptions);
-  // const utmData = calculatePercentages(data?.campaigns);
+  const { targetRef, isIntersecting } =
+    useIntersectionObserver<HTMLTableElement>({
+      threshold: 0.1,
+      rootMargin: '100px',
+    });
+
+  const { data } = useRangeData(utmCampaignsQueryOptions, {
+    enabled: isIntersecting,
+  });
 
   return (
-    <table>
+    <table ref={targetRef} className="min-h-[200px]">
       <thead>
         <tr className="text-textDark tp-normal">
           <th className="text-left w-1/2 pb-4">Sources</th>
-          <th className="text-right"><span className="flex justify-end items-center gap-2"><UserIcon />Visitors</span></th>
-          <th className="text-right"><span className="flex justify-end items-center gap-2"><EyeIcon />Views</span></th>
-          <th className="text-right"><span className="flex justify-end items-center gap-2"><TimeIcon />Avg time</span></th>
-          <th className="text-right"><span className="flex justify-end items-center gap-2"><EngagementIcon />Engagement</span></th>
+          <th className="text-right">
+            <span className="flex justify-end items-center gap-2">
+              <UserIcon />
+              Visitors
+            </span>
+          </th>
+          <th className="text-right">
+            <span className="flex justify-end items-center gap-2">
+              <EyeIcon />
+              Views
+            </span>
+          </th>
+          <th className="text-right">
+            <span className="flex justify-end items-center gap-2">
+              <TimeIcon />
+              Avg time
+            </span>
+          </th>
+          <th className="text-right">
+            <span className="flex justify-end items-center gap-2">
+              <EngagementIcon />
+              Engagement
+            </span>
+          </th>
         </tr>
       </thead>
       <tbody>

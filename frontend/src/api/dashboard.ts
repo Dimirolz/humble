@@ -71,33 +71,62 @@ const endpoints = {
     path: 'top-stats',
     staleTime: 1000,
   } as EndpointConfig<DashboardData>,
-  entryPages: { path: 'entry-pages' } as EndpointConfig<AnalyticsCount[]>,
-  exitPages: { path: 'exit-pages' } as EndpointConfig<AnalyticsCount[]>,
-  topPages: { path: 'top-pages' } as EndpointConfig<AnalyticsCount[]>,
-  sources: { path: 'sources' } as EndpointConfig<AnalyticsCount[]>,
-  devices: { path: 'devices' } as EndpointConfig<AnalyticsCount[]>,
+  entryPages: { path: 'entry-pages', staleTime: 2000 } as EndpointConfig<
+    AnalyticsCount[]
+  >,
+  exitPages: { path: 'exit-pages', staleTime: 2000 } as EndpointConfig<
+    AnalyticsCount[]
+  >,
+  topPages: { path: 'top-pages', staleTime: 2000 } as EndpointConfig<
+    AnalyticsCount[]
+  >,
+  sources: { path: 'sources', staleTime: 2000 } as EndpointConfig<
+    AnalyticsCount[]
+  >,
+  devices: { path: 'devices', staleTime: 2000 } as EndpointConfig<
+    AnalyticsCount[]
+  >,
   online: {
     path: 'online',
     staleTime: 1000,
   } as EndpointConfig<number>,
-  browsers: { path: 'browsers' } as EndpointConfig<AnalyticsCount[]>,
-  operatingSystems: { path: 'operating-systems' } as EndpointConfig<
+  browsers: { path: 'browsers', staleTime: 2000 } as EndpointConfig<
     AnalyticsCount[]
   >,
-  events: { path: 'events' } as EndpointConfig<AnalyticsCount[]>,
-  cities: { path: 'cities' } as EndpointConfig<AnalyticsCount[]>,
-  countries: { path: 'countries' } as EndpointConfig<AnalyticsCount[]>,
-  utmCampaigns: { path: 'utm-campaigns' } as EndpointConfig<
-    ExtendedAnalyticsCount[]
+  operatingSystems: {
+    path: 'operating-systems',
+    staleTime: 2000,
+  } as EndpointConfig<AnalyticsCount[]>,
+  events: { path: 'events', staleTime: 2000 } as EndpointConfig<
+    AnalyticsCount[]
   >,
-  utmSources: { path: 'utm-sources' } as EndpointConfig<
-    ExtendedAnalyticsCount[]
+  cities: { path: 'cities', staleTime: 2000 } as EndpointConfig<
+    AnalyticsCount[]
   >,
-  utmMedium: { path: 'utm-medium' } as EndpointConfig<ExtendedAnalyticsCount[]>,
-  utmContent: { path: 'utm-content' } as EndpointConfig<
-    ExtendedAnalyticsCount[]
-  >,
-  utmTerms: { path: 'utm-terms' } as EndpointConfig<ExtendedAnalyticsCount[]>,
+  countries: {
+    path: 'countries',
+    staleTime: 2000,
+  } as EndpointConfig<AnalyticsCount[]>,
+  utmCampaigns: {
+    path: 'utm-campaigns',
+    staleTime: 2000,
+  } as EndpointConfig<ExtendedAnalyticsCount[]>,
+  utmSources: {
+    path: 'utm-sources',
+    staleTime: 2000,
+  } as EndpointConfig<ExtendedAnalyticsCount[]>,
+  utmMedium: {
+    path: 'utm-medium',
+    staleTime: 2000,
+  } as EndpointConfig<ExtendedAnalyticsCount[]>,
+  utmContent: {
+    path: 'utm-content',
+    staleTime: 2000,
+  } as EndpointConfig<ExtendedAnalyticsCount[]>,
+  utmTerms: {
+    path: 'utm-terms',
+    staleTime: 2000,
+  } as EndpointConfig<ExtendedAnalyticsCount[]>,
 } as const;
 
 // Generate API functions and query options

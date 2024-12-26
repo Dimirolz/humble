@@ -5,9 +5,13 @@ export function useRangeData<T>(
   queryOptions: (from: string, to: string) => UseQueryOptions<T, Error, T, string[]> & {
     initialData?: InitialDataFunction<T>;
   },
+  options?: { enabled?: boolean }
 ): { data: T | undefined; isLoading: boolean; error: Error | null } {
   const { from, to } = useSearch({ from: '/' });
-  const query = useQuery(queryOptions(from, to));
+  const query = useQuery({
+    ...queryOptions(from, to),
+    enabled: options?.enabled !== false,
+  });
   const data = query.data;
 
   return {

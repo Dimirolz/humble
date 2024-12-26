@@ -27,17 +27,20 @@ func (h *IngestHandler) HandleIngest(c echo.Context) error {
 	var bodyPayload payloads.BodyPayload
 	err := (&echo.DefaultBinder{}).BindBody(c, &bodyPayload)
 	if err != nil {
+		c.Logger().Error(err)
 		return echo.NewHTTPError(http.StatusBadRequest, "Something went wrong parsing body")
 	}
 
 	request, err := models.NewRequest(c, bodyPayload)
 	if err != nil {
+		c.Logger().Error(err)
 		return echo.NewHTTPError(http.StatusBadRequest, "Something went wrong creating request")
 	}
 
 	session, pageviewEvent, err := models.NewPageview(request, h.cacheDB, h.geoDB)
 	if err != nil {
 		// TODO: should we even handle this error? What is the best way?
+		c.Logger().Error(err)
 		return echo.NewHTTPError(http.StatusBadRequest, "Something went wrong creating pageview")
 	}
 
