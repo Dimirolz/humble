@@ -24,12 +24,24 @@ func main() {
 	buffer := buffer.NewBuffer(dp)
 	e := echo.New()
 	e.Use(middleware.BodyLimit("2M"))
-	e.Use(middleware.CORS())
+	e.Use(middleware.CORSWithConfig(middleware.CORSConfig{
+		AllowOrigins:     []string{"http://localhost:3000"},
+		AllowCredentials: true,
+		AllowHeaders:     []string{echo.HeaderOrigin, echo.HeaderContentType, echo.HeaderAccept},
+	}))
 	// TODO: check that this is working
 	e.Use(middleware.TimeoutWithConfig(middleware.TimeoutConfig{
 		ErrorMessage: "Timeout",
 		Timeout:      30 * time.Second,
 	}))
+
+	// Add database to context
+	e.Use(func(next echo.HandlerFunc) echo.HandlerFunc {
+		return func(c echo.Context) error {
+			c.Set("db", dp.DB())
+			return next(c)
+		}
+	})
 
 	// TODO: I'm not sure about sending everywhere directly depot
 	ingestHandler := handlers.NewIngestHandler(dp, buffer)
@@ -41,11 +53,10 @@ func main() {
 	apiGroup.POST("/hit", ingestHandler.HandleIngest)
 
 	authGroup := apiGroup.Group("")
-	authGroup.GET("/users", authHandler.HandleUsers)
 	authGroup.POST("/users", authHandler.HandleCreateUser)
-	authGroup.POST("/refresh", authHandler.HandleRefreshToken)
 	authGroup.POST("/login", authHandler.HandleLogin)
 	authGroup.POST("/logout", authHandler.HandleLogout)
+	authGroup.POST("/logout/all", authHandler.HandleLogoutAll)
 
 	dashboardGroup := apiGroup.Group("")
 	// Apply AuthMiddleware to dashboard handlers

@@ -28,9 +28,7 @@ function Login() {
 
   const loginMutation = useMutation({
     mutationFn: loginRequest,
-    onSuccess: ({ accessToken, refreshToken }) => {
-      localStorage.setItem('accessToken', accessToken);
-      localStorage.setItem('refreshToken', refreshToken);
+    onSuccess: () => {
       navigate({
         to: '/',
         search: {
@@ -58,18 +56,24 @@ function Login() {
               Email
               <Input {...register("email")} type="email" id="email" placeholder="user@site.com" />
             </label>
+            {errors.email && <span className="text-red text-sm mt-1">{errors.email.message}</span>}
           </div>
           <div className="flex flex-col">
             <label className="gap-2 flex flex-col text-textColor tp-semibold">
               Password
               <PasswordInput {...register("password")} id="password" placeholder="********" />
             </label>
+            {errors.password && <span className="text-red text-sm mt-1">{errors.password.message}</span>}
           </div>
           {loginMutation.isError && (
             <div className="text-red text-center -mb-[10px]">{loginMutation.error.message}</div>
           )}
-          <button className="bg-button text-textColor py-[14px] px-[24px] rounded-md">
-            Log in
+          <button 
+            type="submit" 
+            disabled={loginMutation.isPending}
+            className="bg-button text-textColor py-[14px] px-[24px] rounded-md disabled:opacity-50"
+          >
+            {loginMutation.isPending ? 'Logging in...' : 'Log in'}
           </button>
         </form>
       </div>
