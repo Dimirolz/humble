@@ -24,6 +24,7 @@ type DashboardData = {
 type AnalyticsCount = {
   Title: string;
   Count: number;
+  Percent?: number;
 };
 
 type ExtendedAnalyticsCount = {
@@ -32,6 +33,8 @@ type ExtendedAnalyticsCount = {
   Visitors: number;
   AvgTime: number;
   EngagmentRate: number;
+  ViewsPercent: number;
+  VisitorsPercent: number;
 };
 
 const createApiRequest = <T>(endpoint: string) => {

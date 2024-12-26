@@ -10,16 +10,19 @@ import (
 )
 
 type AnalyticsCount struct {
-	Title string
-	Count int
+	Title   string
+	Count   int
+	Percent float32
 }
 
 type ExtendedAnalyticsCount struct {
-	Title         string  `db:"title"`
-	Views         int     `db:"views"`
-	Visitors      int     `db:"visitors"`
-	AvgTime       float32 `db:"avg_duration"`
-	EngagmentRate float32 `db:"engagement_rate"`
+	Title           string  `db:"title"`
+	Views           int     `db:"views"`
+	Visitors        int     `db:"visitors"`
+	AvgTime         float32 `db:"avg_duration"`
+	ViewsPercent    float32 `db:"views_percent"`
+	VisitorsPercent float32 `db:"visitors_percent"`
+	EngagmentRate   float32 `db:"engagement_rate"`
 }
 
 type TimeSeriesData[T any] map[time.Time]T
@@ -51,7 +54,7 @@ func queryNumericValue[T int | float32](query string, fromDate, toDate time.Time
 }
 
 // Generic method for fetching count-based analytics
-func getCountAnalytics(query string, fromDate, toDate time.Time, db *sqlx.DB) ([]AnalyticsCount, error) {
+func getCountAnalytics(query string, fromDate, toDate time.Time, db *sqlx.DB, withPercent bool) ([]AnalyticsCount, error) {
 	rows, err := db.Query(query, fromDate, toDate)
 	if err != nil {
 		return nil, err
@@ -61,8 +64,14 @@ func getCountAnalytics(query string, fromDate, toDate time.Time, db *sqlx.DB) ([
 	var results []AnalyticsCount
 	for rows.Next() {
 		var item AnalyticsCount
-		if err := rows.Scan(&item.Title, &item.Count); err != nil {
-			return nil, err
+		if withPercent {
+			if err := rows.Scan(&item.Title, &item.Count, &item.Percent); err != nil {
+				return nil, err
+			}
+		} else {
+			if err := rows.Scan(&item.Title, &item.Count); err != nil {
+				return nil, err
+			}
 		}
 		results = append(results, item)
 	}
@@ -100,14 +109,17 @@ func (a *AnalyticsService) GetUTMCampaigns(fromDate, toDate time.Time) ([]UTMVal
             SUM(CASE 
                 WHEN s.is_bounce THEN 1 
                 ELSE 0 
-            END)::float / COALESCE(approx_count_distinct(e.session_id), 0) as engagement_rate
+            END)::float / COALESCE(approx_count_distinct(e.session_id), 0) as engagement_rate,
+			ROUND(COUNT(*)::float / SUM(COUNT(*)) OVER() * 100, 2) as views_percent,
+			ROUND(COALESCE(approx_count_distinct(e.user_id), 0)::float / SUM(COALESCE(approx_count_distinct(e.user_id), 0)) OVER() * 100, 2) as visitors_percent
         FROM events e
         LEFT JOIN sessions s USING(session_id)
         WHERE timestamp BETWEEN ? AND ?
             AND event_type = 'pageview'
         GROUP BY e.utm_campaign
         HAVING title != '(none)'
-        ORDER BY visitors DESC
+        ORDER BY views DESC
+		LIMIT 7
 	`
 
 	var campaigns []UTMValue
@@ -241,7 +253,8 @@ func (a *AnalyticsService) GetSources(fromDate, toDate time.Time) ([]Sources, er
 	query := `
 		SELECT 
 			referrer_hostname as title,
-			COUNT(*) as count
+			COUNT(*) as count,
+			ROUND(COUNT(*)::float / SUM(COUNT(*)) OVER() * 100, 2) as percent
 		FROM 
 			events
 		WHERE 
@@ -255,7 +268,7 @@ func (a *AnalyticsService) GetSources(fromDate, toDate time.Time) ([]Sources, er
 		LIMIT 7
 	`
 
-	return getCountAnalytics(query, fromDate, toDate, a.db)
+	return getCountAnalytics(query, fromDate, toDate, a.db, true)
 }
 
 func (a *AnalyticsService) GetEvents(fromDate, toDate time.Time) ([]AnalyticsCount, error) {
@@ -276,14 +289,15 @@ func (a *AnalyticsService) GetEvents(fromDate, toDate time.Time) ([]AnalyticsCou
 		LIMIT 7
 	`
 
-	return getCountAnalytics(query, fromDate, toDate, a.db)
+	return getCountAnalytics(query, fromDate, toDate, a.db, false)
 }
 
 func (a *AnalyticsService) GetCities(fromDate, toDate time.Time) ([]Location, error) {
 	query := `
 		SELECT 
 			city as title,
-			COUNT(*) as count
+			COUNT(*) as count,
+			ROUND(COUNT(*)::float / SUM(COUNT(*)) OVER() * 100, 2) as percent
 		FROM 
 			sessions
 		WHERE 
@@ -296,14 +310,15 @@ func (a *AnalyticsService) GetCities(fromDate, toDate time.Time) ([]Location, er
 		LIMIT 7
 	`
 
-	return getCountAnalytics(query, fromDate, toDate, a.db)
+	return getCountAnalytics(query, fromDate, toDate, a.db, true)
 }
 
 func (a *AnalyticsService) GetCountries(fromDate, toDate time.Time) ([]Location, error) {
 	query := `
 		SELECT 
 			country as title,
-			COUNT(*) as count
+			COUNT(*) as count,
+			ROUND(COUNT(*)::float / SUM(COUNT(*)) OVER() * 100, 2) as percent
 		FROM 
 			sessions
 		WHERE 
@@ -315,14 +330,15 @@ func (a *AnalyticsService) GetCountries(fromDate, toDate time.Time) ([]Location,
 			count DESC
 		LIMIT 7
 	`
-	return getCountAnalytics(query, fromDate, toDate, a.db)
+	return getCountAnalytics(query, fromDate, toDate, a.db, true)
 }
 
 func (a *AnalyticsService) GetDeviceSizes(fromDate, toDate time.Time) ([]DeviceSize, error) {
 	query := `
 		SELECT 
 			screen_type as title,
-			COUNT(*) as count
+			COUNT(*) as count,
+			ROUND(COUNT(*)::float / SUM(COUNT(*)) OVER() * 100, 2) as percent
 		FROM 
 			sessions
 		WHERE 
@@ -334,14 +350,15 @@ func (a *AnalyticsService) GetDeviceSizes(fromDate, toDate time.Time) ([]DeviceS
 			count DESC
 		LIMIT 7
 	`
-	return getCountAnalytics(query, fromDate, toDate, a.db)
+	return getCountAnalytics(query, fromDate, toDate, a.db, true)
 }
 
 func (a *AnalyticsService) GetOperatingSystems(fromDate, toDate time.Time) ([]OperatingSystem, error) {
 	query := `
 		SELECT 
 			OS as title,
-			COUNT(*) as count
+			COUNT(*) as count,
+			ROUND(COUNT(*)::float / SUM(COUNT(*)) OVER() * 100, 2) as percent
 		FROM 
 			sessions
 		WHERE 
@@ -353,14 +370,15 @@ func (a *AnalyticsService) GetOperatingSystems(fromDate, toDate time.Time) ([]Op
 			count DESC
 		LIMIT 7
 	`
-	return getCountAnalytics(query, fromDate, toDate, a.db)
+	return getCountAnalytics(query, fromDate, toDate, a.db, true)
 }
 
 func (a *AnalyticsService) GetBrowsers(fromDate, toDate time.Time) ([]Browser, error) {
 	query := `
 		SELECT 
 			browser as title,
-			COUNT(*) as count
+			COUNT(*) as count,
+			ROUND(COUNT(*)::float / SUM(COUNT(*)) OVER() * 100, 2) as percent
 		FROM 
 			sessions
 		WHERE 
@@ -372,14 +390,15 @@ func (a *AnalyticsService) GetBrowsers(fromDate, toDate time.Time) ([]Browser, e
 			count DESC
 		LIMIT 7
 	`
-	return getCountAnalytics(query, fromDate, toDate, a.db)
+	return getCountAnalytics(query, fromDate, toDate, a.db, true)
 }
 
 func (a *AnalyticsService) GetExitPages(fromDate, toDate time.Time) ([]Page, error) {
 	query := `
 		SELECT 
 			exit_page as title,
-			COUNT(*) as count
+			COUNT(*) as count,
+			ROUND(COUNT(*)::float / SUM(COUNT(*)) OVER() * 100, 2) as percent
 		FROM 
 			sessions
 		WHERE 
@@ -391,14 +410,15 @@ func (a *AnalyticsService) GetExitPages(fromDate, toDate time.Time) ([]Page, err
 			count DESC
 		LIMIT 7
 	`
-	return getCountAnalytics(query, fromDate, toDate, a.db)
+	return getCountAnalytics(query, fromDate, toDate, a.db, true)
 }
 
 func (a *AnalyticsService) GetEntryPages(fromDate, toDate time.Time) ([]Page, error) {
 	query := `
 		SELECT 
 			entry_page as title,
-			COUNT(*) as count
+			COUNT(*) as count,
+			ROUND(COUNT(*)::float / SUM(COUNT(*)) OVER() * 100, 2) as percent
 		FROM 
 			sessions
 		WHERE 
@@ -410,14 +430,15 @@ func (a *AnalyticsService) GetEntryPages(fromDate, toDate time.Time) ([]Page, er
 			count DESC
 		LIMIT 7
 	`
-	return getCountAnalytics(query, fromDate, toDate, a.db)
+	return getCountAnalytics(query, fromDate, toDate, a.db, true)
 }
 
 func (a *AnalyticsService) GetTopPages(fromDate, toDate time.Time) ([]Page, error) {
 	query := `
 		SELECT 
 			pathname as title,
-			COUNT(*) as count
+			COUNT(*) as count,
+			ROUND(COUNT(*)::float / SUM(COUNT(*)) OVER() * 100, 2) as percent
 		FROM 
 			events
 		WHERE 
@@ -430,7 +451,7 @@ func (a *AnalyticsService) GetTopPages(fromDate, toDate time.Time) ([]Page, erro
 			count DESC
 		LIMIT 7
 	`
-	return getCountAnalytics(query, fromDate, toDate, a.db)
+	return getCountAnalytics(query, fromDate, toDate, a.db, true)
 }
 
 // Generic method for time-based analytics

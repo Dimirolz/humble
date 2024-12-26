@@ -1,6 +1,5 @@
 import { operatingSystemsQueryOptions } from '../../api/dashboard';
 import { useRangeData } from '../../hooks/useRangeData';
-import { calculatePercentages } from '../../utils';
 import { Card } from '../base/Card';
 import { DataRow } from '../base/DataRow';
 
@@ -18,10 +17,9 @@ const osIcons: Record<string, string> = {
 
 export const TopOS = ({ className }: TopOSProps) => {
   const { data } = useRangeData(operatingSystemsQueryOptions);
-  const osData = calculatePercentages(data);
   return (
     <Card className={className} title="OS">
-      {osData.map((os) => (
+      {data?.map((os) => (
         <DataRow
           key={os.Title}
           icon={osIcons[os.Title.toLowerCase()] || ''}

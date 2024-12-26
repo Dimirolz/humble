@@ -1,6 +1,5 @@
 import { sourcesQueryOptions } from '../../api/dashboard';
 import { useRangeData } from '../../hooks/useRangeData';
-import { calculatePercentages } from '../../utils';
 import { Card } from '../base/Card';
 import { DataRow } from '../base/DataRow';
 
@@ -55,10 +54,9 @@ const sourceIcons: Record<string, string> = {
 
 export const TopSources = ({ className }: TopSourcesProps) => {
   const { data } = useRangeData(sourcesQueryOptions);
-  const sourcesData = calculatePercentages(data);
   return (
     <Card className={className} title="Sources">
-      {sourcesData?.map((source) => (
+      {data?.map((source) => (
         <DataRow
           hasBgAccent3Color
           key={source.Title}

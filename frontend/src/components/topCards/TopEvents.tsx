@@ -1,6 +1,5 @@
 import { eventsQueryOptions } from '../../api/dashboard';
 import { useRangeData } from '../../hooks/useRangeData';
-import { calculatePercentages } from '../../utils';
 import { Card } from '../base/Card';
 import { DataRow } from '../base/DataRow';
 
@@ -10,15 +9,18 @@ type TopEventsProps = {
 
 export const TopEvents = ({ className }: TopEventsProps) => {
   const { data } = useRangeData(eventsQueryOptions);
-  const eventsData = calculatePercentages(data);
   return (
     <Card className={className} title="Events">
-      {eventsData.map((event) => (
+      {data?.map((event) => (
         <DataRow
           variant="short"
           key={event.Title}
           title={event.Title}
-          value={event.Count.toString()}
+          value={Math.floor(event.Count).toString()}
+          valueFormatter={(value) => {
+            const num = Number(value);
+            return num > 1000 ? `${(num / 1000).toFixed(1)}k` : value;
+          }}
         />
       ))}
     </Card>

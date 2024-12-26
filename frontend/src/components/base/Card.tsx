@@ -14,9 +14,10 @@ export const Card = ({ className, title, children }: CardProps) => {
       <div className="flex flex-col flex-1 gap-2 mb-4 mt-7">
         {children}
       </div>
-      <div className="flex w-full justify-end">
+      {/* TODO: create modal with more info */}
+      {/* <div className="flex w-full justify-end">
         <ShowMoreButton />
-      </div>
+      </div> */}
     </section>
   )
 }

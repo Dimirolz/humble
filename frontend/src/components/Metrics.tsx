@@ -53,7 +53,8 @@ const getMetricIcon = (metricName: TopStat['graph_metric']) => {
   return icons[metricName];
 };
 
-const formatTime = (seconds: number) => {
+export const formatTime = (seconds: number) => {
+  seconds = Math.floor(seconds);
   const isNegative = seconds <= 0;
   const absSeconds = Math.abs(seconds);
   const minutes = Math.floor(absSeconds / 60);

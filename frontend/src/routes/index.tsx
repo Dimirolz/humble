@@ -20,6 +20,7 @@ import {
   operatingSystemsQueryOptions,
   entryPagesQueryOptions,
   sourcesQueryOptions,
+  topPagesQueryOptions,
 } from '../api/dashboard';
 
 const today = new Date();
@@ -62,7 +63,7 @@ export const Route = createFileRoute('/')({
   },
   loaderDeps: ({ search: { from, to } }) => ({ from, to }),
   loader: async ({ context: { queryClient }, deps }) => {
-    queryClient.prefetchQuery(entryPagesQueryOptions(deps.from, deps.to));
+    queryClient.prefetchQuery(topPagesQueryOptions(deps.from, deps.to));
     queryClient.prefetchQuery(countriesQueryOptions(deps.from, deps.to));
     queryClient.prefetchQuery(devicesQueryOptions(deps.from, deps.to));
     queryClient.prefetchQuery(eventsQueryOptions(deps.from, deps.to));

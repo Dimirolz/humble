@@ -1,14 +1,17 @@
-import { utmCampaignsQueryOptions } from "../../api/dashboard"
-import { useRangeData } from "../../hooks/useRangeData"
-import { calculatePercentages } from "../../utils"
+import { utmCampaignsQueryOptions } from '../../api/dashboard';
+import { useRangeData } from '../../hooks/useRangeData';
+import TimeIcon from '../../assets/timeQuarter.svg?react';
+import EngagementIcon from '../../assets/engagement.svg?react';
+import UserIcon from '../../assets/user.svg?react';
+import EyeIcon from '../../assets/eyeSmall.svg?react';
 // import { utmData } from "../../utils/data"
-import { BarItem } from "../base/BarItem"
-import { Card } from "../base/Card"
-import { ValueWithPercent } from "../base/ValueWithPercent"
+import { BarItem } from '../base/BarItem';
+import { Card } from '../base/Card';
+import { ValueWithPercent } from '../base/ValueWithPercent';
 
 type TopUTMProps = {
-  className?: string
-}
+  className?: string;
+};
 
 // TODO: move to separate when finished
 const DataTable = () => {
@@ -18,49 +21,64 @@ const DataTable = () => {
   return (
     <table>
       <thead>
-        <tr>
+        <tr className="text-textDark tp-normal">
           <th className="text-left w-1/2 pb-4">Sources</th>
-          <th className="text-right">Views</th>
-          <th className="text-right">Visitors</th>
-          <th className="text-right">Avg time</th>
-          <th className="text-right">Engagement</th>
+          <th className="text-right"><span className="flex justify-end items-center gap-2"><UserIcon />Visitors</span></th>
+          <th className="text-right"><span className="flex justify-end items-center gap-2"><EyeIcon />Views</span></th>
+          <th className="text-right"><span className="flex justify-end items-center gap-2"><TimeIcon />Avg time</span></th>
+          <th className="text-right"><span className="flex justify-end items-center gap-2"><EngagementIcon />Engagement</span></th>
         </tr>
       </thead>
       <tbody>
         {data?.map((utm) => (
           <tr className="group" key={utm.Title}>
             <td className="pb-2">
-              <BarItem className="min-h-[24px] py-[10px]" isLong title={utm.Title} 
-              // percent={utm.views.percent}
-               />
+              <BarItem
+                className="min-h-[24px] py-[10px]"
+                isLong
+                title={utm.Title}
+                percent={utm.ViewsPercent}
+              />
             </td>
             <td>
-              <ValueWithPercent className="justify-end" value={utm.Views.toString()}
-              //  percent={utm.views.percent}
-                />
-            </td>
-            <td >
-              <ValueWithPercent className="justify-end" value={utm.Visitors.toString()}
-              //  percent={utm.visitors.percent}
-                />
+              <ValueWithPercent
+                className="justify-end"
+                value={utm.Views.toString()}
+                percent={utm.ViewsPercent}
+              />
             </td>
             <td>
-              <ValueWithPercent className="justify-end" value={utm.AvgTime.toString()} />
+              <ValueWithPercent
+                className="justify-end"
+                value={utm.Visitors.toString()}
+                percent={utm.VisitorsPercent}
+              />
             </td>
             <td>
-              <ValueWithPercent className="justify-end" value={`${utm.EngagmentRate}%`} />
+              <ValueWithPercent
+                className="justify-end"
+                value={utm.AvgTime.toString()}
+                isTime
+              />
+            </td>
+            <td>
+              <ValueWithPercent
+                className="justify-end"
+                value={Math.floor(utm.EngagmentRate * 100).toString()}
+                valueFormatter={(value) => `${value}%`}
+              />
             </td>
           </tr>
         ))}
       </tbody>
     </table>
-  )
-}
+  );
+};
 
 export const TopUTM = ({ className }: TopUTMProps) => {
   return (
     <Card className={className} title="UTM Tags">
       <DataTable />
     </Card>
-  )
-}
+  );
+};
