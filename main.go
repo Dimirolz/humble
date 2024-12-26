@@ -1,6 +1,9 @@
 package main
 
 import (
+	"embed"
+	"io/fs"
+	"net/http"
 	"time"
 
 	"github.com/Dimirolz/humble/buffer"
@@ -11,6 +14,9 @@ import (
 	"github.com/labstack/echo/v4/middleware"
 	_ "github.com/mattn/go-sqlite3"
 )
+
+//go:embed frontend/dist
+var embeddedFiles embed.FS
 
 // @TODO: api versioning think about it
 func main() {
@@ -78,6 +84,28 @@ func main() {
 	dashboardGroup.GET("/countries", dashboardHandler.HandleCountries)
 	dashboardGroup.GET("/devices", dashboardHandler.HandleDevices)
 	dashboardGroup.GET("/top-stats", dashboardHandler.HandleTopStats)
+
+	// Serve embedded static files
+	fsys, err := fs.Sub(embeddedFiles, "frontend/dist")
+	if err != nil {
+		e.Logger.Fatal(err)
+	}
+
+	// Serve static files
+	staticHandler := echo.WrapHandler(http.FileServer(http.FS(fsys)))
+	e.GET("/static/*", staticHandler)
+	e.GET("/icons/*", staticHandler)
+	e.GET("/fonts/*", staticHandler)
+
+	// Serve index.html for all other routes
+	e.GET("/*", func(c echo.Context) error {
+		index, err := fsys.Open("index.html")
+		if err != nil {
+			return err
+		}
+		defer index.Close()
+		return c.Stream(http.StatusOK, "text/html", index)
+	})
 
 	// TODO: consider HTTPS by default with autoTls
 	e.Logger.Fatal(e.Start(":8080"))
