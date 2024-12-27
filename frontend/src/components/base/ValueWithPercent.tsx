@@ -36,7 +36,7 @@ export const ValueWithPercent = ({
             : formatter.format(Number(value))}
       </span>
       {percent && (
-        <div className="flex justify-center items-center w-9 font-medium h-[28px] rounded bg-black33 group-hover:bg-tertiaryLigh transition-all">
+        <div className="flex justify-center items-center w-9 font-medium h-[28px] rounded bg-black33 group-hover:bg-tertiaryLight transition-all">
           <span className="tp-small">{Math.floor(percent)}%</span>
         </div>
       )}

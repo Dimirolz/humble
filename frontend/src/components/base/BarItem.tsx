@@ -1,5 +1,5 @@
 import { cn } from '../../utils';
-import Flag from 'react-world-flags';
+// import { Flag32 as Flag } from 'react-world-flags';
 import { getCode } from 'country-list';
 
 type BarItemProps = {
@@ -37,7 +37,8 @@ export const BarItem = ({
             className={cn('w-5 h-5', { 'w-7': isFlagIcon, 'w-6 h-6': isShort })}
           />
         )}
-        {isFlagIcon && (
+        {/* TODO: find good flag approach. currently it's +2mb to bundle */}
+        {/* {isFlagIcon && (
           <Flag
             code={getCode(
               title === 'United Kingdom'
@@ -47,7 +48,7 @@ export const BarItem = ({
             fallback={<></>}
             className="w-7 h-5"
           />
-        )}
+        )} */}
         <span className="z-2">{title}</span>
       </div>
       {isLong && (

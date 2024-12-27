@@ -8,6 +8,8 @@ import { loginRequest } from '../api/auth';
 import EyeIcon from '../assets/eye.svg?react';
 import Input from '../components/base/Input';
 import { cn } from '../utils';
+import { todayPretty } from '.';
+import { thirtyDaysAgoPretty } from '.';
 
 export const Route = createFileRoute('/login')({
   component: Login,
@@ -32,8 +34,8 @@ function Login() {
       navigate({
         to: '/',
         search: {
-          from: '2024-01-01',
-          to: '2024-10-06',
+          from: thirtyDaysAgoPretty,
+          to: todayPretty,
           device: 'browsers',
           page: 'entry_pages',
           location: 'cities',

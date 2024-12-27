@@ -277,7 +277,7 @@ func (h *DashboardHandler) HandleTopStats(c echo.Context) error {
 	fmt.Printf("%v all top stats\n", time.Since(startAll))
 	utils.PrintMemUsage()
 
-	return c.JSON(http.StatusOK, map[string]interface{}{
+	return c.JSON(http.StatusOK, map[string]any{
 		"labels":  dateLabels,
 		"metrics": results,
 		"from":    fromDate.Format("2006-01-02"),

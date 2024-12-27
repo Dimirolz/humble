@@ -119,7 +119,7 @@ func (a *AnalyticsService) GetUTMCampaigns(fromDate, toDate time.Time) ([]UTMVal
         GROUP BY e.utm_campaign
         HAVING title != '(none)'
         ORDER BY views DESC
-		LIMIT 7
+		LIMIT 6
 	`
 
 	var campaigns []UTMValue
@@ -265,7 +265,7 @@ func (a *AnalyticsService) GetSources(fromDate, toDate time.Time) ([]Sources, er
 			referrer_hostname
 		ORDER BY
 			count DESC
-		LIMIT 7
+		LIMIT 8
 	`
 
 	return getCountAnalytics(query, fromDate, toDate, a.db, true)
@@ -286,7 +286,7 @@ func (a *AnalyticsService) GetEvents(fromDate, toDate time.Time) ([]AnalyticsCou
 			event_type
 		ORDER BY
 			count DESC
-		LIMIT 7
+		LIMIT 8
 	`
 
 	return getCountAnalytics(query, fromDate, toDate, a.db, false)
@@ -307,7 +307,7 @@ func (a *AnalyticsService) GetCities(fromDate, toDate time.Time) ([]Location, er
 			city
 		ORDER BY
 			count DESC
-		LIMIT 7
+		LIMIT 8
 	`
 
 	return getCountAnalytics(query, fromDate, toDate, a.db, true)
@@ -328,7 +328,7 @@ func (a *AnalyticsService) GetCountries(fromDate, toDate time.Time) ([]Location,
 			country
 		ORDER BY
 			count DESC
-		LIMIT 7
+		LIMIT 8
 	`
 	return getCountAnalytics(query, fromDate, toDate, a.db, true)
 }
@@ -348,7 +348,7 @@ func (a *AnalyticsService) GetDeviceSizes(fromDate, toDate time.Time) ([]DeviceS
 			screen_type
 		ORDER BY
 			count DESC
-		LIMIT 7
+		LIMIT 5
 	`
 	return getCountAnalytics(query, fromDate, toDate, a.db, true)
 }
@@ -368,7 +368,7 @@ func (a *AnalyticsService) GetOperatingSystems(fromDate, toDate time.Time) ([]Op
 			OS
 		ORDER BY
 			count DESC
-		LIMIT 7
+		LIMIT 5
 	`
 	return getCountAnalytics(query, fromDate, toDate, a.db, true)
 }
@@ -388,7 +388,7 @@ func (a *AnalyticsService) GetBrowsers(fromDate, toDate time.Time) ([]Browser, e
 			browser
 		ORDER BY
 			count DESC
-		LIMIT 7
+		LIMIT 5
 	`
 	return getCountAnalytics(query, fromDate, toDate, a.db, true)
 }
@@ -408,7 +408,7 @@ func (a *AnalyticsService) GetExitPages(fromDate, toDate time.Time) ([]Page, err
 			exit_page
 		ORDER BY
 			count DESC
-		LIMIT 7
+		LIMIT 8
 	`
 	return getCountAnalytics(query, fromDate, toDate, a.db, true)
 }
@@ -428,7 +428,7 @@ func (a *AnalyticsService) GetEntryPages(fromDate, toDate time.Time) ([]Page, er
 			entry_page
 		ORDER BY
 			count DESC
-		LIMIT 7
+		LIMIT 8
 	`
 	return getCountAnalytics(query, fromDate, toDate, a.db, true)
 }
@@ -449,7 +449,7 @@ func (a *AnalyticsService) GetTopPages(fromDate, toDate time.Time) ([]Page, erro
 			pathname
 		ORDER BY
 			count DESC
-		LIMIT 7
+		LIMIT 8
 	`
 	return getCountAnalytics(query, fromDate, toDate, a.db, true)
 }

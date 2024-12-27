@@ -4,6 +4,8 @@ import { z } from 'zod';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useMutation } from '@tanstack/react-query';
 import { signupRequest } from '../api/auth';
+import { todayPretty } from '.';
+import { thirtyDaysAgoPretty } from '.';
 
 export const Route = createFileRoute('/signup')({
   component: Signup,
@@ -32,8 +34,8 @@ function Signup() {
       navigate({ 
         to: '/', 
         search: { 
-          from: '2024-01-01', 
-          to: '2024-10-06', 
+          from: thirtyDaysAgoPretty, 
+          to: todayPretty, 
           device: 'browsers', 
           page: 'entry_pages', 
           location: 'cities' 

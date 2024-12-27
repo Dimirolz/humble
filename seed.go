@@ -27,7 +27,7 @@ func seedPageviews() []*models.Event {
 
 	utmMediums := []string{"cpc", "cpm", "cpa", "email", "display", "social", "referral"}
 	utmSources := []string{"google", "bing", "facebook", "twitter", "linkedin", "reddit", "instagram", "pinterest", "youtube", "snapchat", "tiktok", "whatsapp", "telegram", "messenger", "slack", "zoom", "teams", "skype", "whatsapp", "telegram", "messenger", "slack", "zoom", "teams", "skype"}
-	utmCampaigns := []string{"campaign1", "campaign2", "campaign3", "campaign4", "campaign5"}
+	utmCampaigns := []string{"campaign1", "campaign2", "campaign3", "campaign4", "campaign5", "campaign6", "campaign7", "campaign8", "campaign9", "campaign10"}
 	utmContents := []string{"content1", "content2", "content3", "content4", "content5"}
 	utmTerms := []string{"term1", "term2", "term3", "term4", "term5"}
 

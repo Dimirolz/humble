@@ -7,7 +7,7 @@ type CardProps = { className?: string, title: string, children?: ReactNode }
 export const Card = ({ className, title, children }: CardProps) => {
   return (
     <section className={cn("rounded-3xl flex flex-col flex-1 bg-primary p-6", className)}>
-      <div className="flex justify-between">
+      <div className="flex justify-between items-center">
         <h3 className="tp-medium">{title}</h3>
         <span className="tp-normal">visitors</span>
       </div>
@@ -15,9 +15,9 @@ export const Card = ({ className, title, children }: CardProps) => {
         {children}
       </div>
       {/* TODO: create modal with more info */}
-      {/* <div className="flex w-full justify-end">
+      <div className="flex w-full justify-end">
         <ShowMoreButton />
-      </div> */}
+      </div>
     </section>
   )
 }

@@ -74,7 +74,9 @@ export const MainChart = ({ metrics, labels, className }: MainChartProps) => {
   return (
     <section className={cn('rounded-3xl bg-primary p-7', className)}>
       <div className="flex justify-between">
-        <h2 className="tp-medium" title="Dashboard">Dashboard</h2>
+        <h2 className="tp-medium" title="Dashboard">
+          Dashboard
+        </h2>
         <div className="flex gap-2">
           <ActionButton
             color="accent"
@@ -201,8 +203,8 @@ const ActionButton = ({
   return (
     <button
       className={cn(
-        'flex rounded-full items-center opacity-70 hover:opacity-100 transition-opacity duration-200 gap-[10px] p-1 pl-2 pr-3 border border-[rgba(249,249,249,0.30)]',
-        { 'opacity-100 bg-white10': active },
+        'flex rounded-full items-center opacity-70 hover:opacity-100 transition-opacity duration-200 gap-[10px] p-2 pr-3 border border-[rgba(249,249,249,0.30)]',
+        { 'opacity-100 bg-tertiaryLight border-tertiaryLight': active },
       )}
       onClick={onClick}
     >

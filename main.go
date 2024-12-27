@@ -15,7 +15,7 @@ import (
 	_ "github.com/mattn/go-sqlite3"
 )
 
-//go:embed frontend/public
+//go:embed frontend/dist
 var embeddedFiles embed.FS
 
 // @TODO: api versioning think about it

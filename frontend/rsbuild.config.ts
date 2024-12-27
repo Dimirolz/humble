@@ -27,4 +27,9 @@ export default defineConfig({
       plugins: [TanStackRouterRspack()],
     },
   },
+  performance: {
+    bundleAnalyze: {
+      openAnalyzer: true,
+    }
+  },
 });

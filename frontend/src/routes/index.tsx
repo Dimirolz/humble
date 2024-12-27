@@ -24,8 +24,8 @@ import {
 } from '../api/dashboard';
 
 const today = new Date();
-const todayPretty = today.toISOString().split('T')[0];
-const thirtyDaysAgoPretty = new Date(today.setDate(today.getDate() - 30))
+export const todayPretty = today.toISOString().split('T')[0];
+export const thirtyDaysAgoPretty = new Date(today.setDate(today.getDate() - 30))
   .toISOString()
   .split('T')[0];
 
