@@ -30,8 +30,8 @@ export const thirtyDaysAgoPretty = new Date(today.setDate(today.getDate() - 30))
   .split('T')[0];
 
 const searchSchema = z.object({
-  from: z.string().default(thirtyDaysAgoPretty),
-  to: z.string().default(todayPretty),
+  from: z.string().optional(),
+  to: z.string().optional(),
   device: z.enum(['browsers', 'operating_system', 'device_sizes']).optional(),
   page: z.enum(['entry_pages', 'top_pages', 'exit_pages']).optional(),
   location: z.enum(['cities', 'countries']).optional(),
@@ -40,8 +40,12 @@ const searchSchema = z.object({
 const searchSchemaWithDefaults = searchSchema.extend({
   from: z.string().default(thirtyDaysAgoPretty),
   to: z.string().default(todayPretty),
-  device: z.enum(['browsers', 'operating_system', 'device_sizes']).default('browsers'),
-  page: z.enum(['entry_pages', 'top_pages', 'exit_pages']).default('entry_pages'),
+  device: z
+    .enum(['browsers', 'operating_system', 'device_sizes'])
+    .default('browsers'),
+  page: z
+    .enum(['entry_pages', 'top_pages', 'exit_pages'])
+    .default('entry_pages'),
   location: z.enum(['cities', 'countries']).default('cities'),
 });
 
@@ -63,15 +67,17 @@ export const Route = createFileRoute('/')({
   },
   loaderDeps: ({ search: { from, to } }) => ({ from, to }),
   loader: async ({ context: { queryClient }, deps }) => {
-    queryClient.prefetchQuery(topPagesQueryOptions(deps.from, deps.to));
-    queryClient.prefetchQuery(countriesQueryOptions(deps.from, deps.to));
-    queryClient.prefetchQuery(devicesQueryOptions(deps.from, deps.to));
-    queryClient.prefetchQuery(eventsQueryOptions(deps.from, deps.to));
-    queryClient.prefetchQuery(operatingSystemsQueryOptions(deps.from, deps.to));
-    queryClient.prefetchQuery(browsersQueryOptions(deps.from, deps.to));
-    queryClient.prefetchQuery(sourcesQueryOptions(deps.from, deps.to));
+    const from = deps.from ?? thirtyDaysAgoPretty;
+    const to = deps.to ?? todayPretty;
+    queryClient.prefetchQuery(topPagesQueryOptions(from, to));
+    queryClient.prefetchQuery(countriesQueryOptions(from, to));
+    queryClient.prefetchQuery(devicesQueryOptions(from, to));
+    queryClient.prefetchQuery(eventsQueryOptions(from, to));
+    queryClient.prefetchQuery(operatingSystemsQueryOptions(from, to));
+    queryClient.prefetchQuery(browsersQueryOptions(from, to));
+    queryClient.prefetchQuery(sourcesQueryOptions(from, to));
     return queryClient.ensureQueryData(
-      dashboardQueryOptions(deps.from, deps.to),
+      dashboardQueryOptions(from, to),
     );
   },
 });

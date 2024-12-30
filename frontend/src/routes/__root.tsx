@@ -26,10 +26,10 @@ function RootComponent() {
   return (
     <>
       <Outlet />
-      <Suspense>
+      {/* <Suspense>
         <TanStackRouterDevtools />
-      </Suspense>
-      <ReactQueryDevtools />
+      </Suspense> */}
+      {/* <ReactQueryDevtools /> */}
     </>
   );
 }

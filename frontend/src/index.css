@@ -7,6 +7,11 @@ body, html, #root {
     min-height: 100%;
 }
 
+input:-webkit-autofill,
+input:-webkit-autofill:focus {
+  transition: background-color 0s 600000s, color 0s 600000s !important;
+}
+
 body {
     /* NOTE: safari fix for scrolling with their touchpad */
     background-color: #1A1B1C;
@@ -64,4 +69,7 @@ body {
 }
 .tp-16-normal {
     @apply text-[16px] font-normal;
+}
+.tp-h1 {
+    @apply text-[48px] font-bold text-center leading-[62.5px]; 
 }
