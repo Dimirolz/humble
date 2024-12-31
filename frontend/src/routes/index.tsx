@@ -18,10 +18,10 @@ import {
   eventsQueryOptions,
   countriesQueryOptions,
   operatingSystemsQueryOptions,
-  entryPagesQueryOptions,
   sourcesQueryOptions,
   topPagesQueryOptions,
 } from '../api/dashboard';
+import { useRangeData } from '../hooks/useRangeData';
 
 const today = new Date();
 export const todayPretty = today.toISOString().split('T')[0];
@@ -83,16 +83,16 @@ export const Route = createFileRoute('/')({
 });
 
 function Index() {
-  const dashboardData = Route.useLoaderData();
+  const { data: dashboardData } = useRangeData(dashboardQueryOptions);
   return (
     <div className="bg-background h-full w-full text-textColor pb-6">
       <div className="container">
         <Header />
         <div className="grid grid-cols-6 gap-6">
-          <Metrics metrics={dashboardData.metrics} className="col-span-6" />
+          <Metrics metrics={dashboardData!.metrics} className="col-span-6" />
           <MainChart
-            labels={dashboardData.labels}
-            metrics={dashboardData.metrics}
+            labels={dashboardData!.labels}
+            metrics={dashboardData!.metrics}
             className="col-span-6"
           />
           <TopSources className="col-span-3" />

@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"encoding/json"
 	"net/http"
 
 	"github.com/Dimirolz/humble/buffer"
@@ -25,7 +26,7 @@ func NewIngestHandler(dp *depot.Depot, buffer *buffer.Buffer) *IngestHandler {
 
 func (h *IngestHandler) HandleIngest(c echo.Context) error {
 	var bodyPayload payloads.BodyPayload
-	err := (&echo.DefaultBinder{}).BindBody(c, &bodyPayload)
+	err := json.NewDecoder(c.Request().Body).Decode(&bodyPayload)
 	if err != nil {
 		c.Logger().Error(err)
 		return echo.NewHTTPError(http.StatusBadRequest, "Something went wrong parsing body")
@@ -52,5 +53,8 @@ func (h *IngestHandler) HandleIngest(c echo.Context) error {
 	// 2.1. We update or create a session
 	// 2.2. We put Session to the buffer
 	// 3. We put Pageview to the buffer -
+	c.Response().Header().Set("Access-Control-Allow-Origin", "*")
+	c.Response().Header().Set("Access-Control-Allow-Methods", "POST")
+	c.Response().Header().Set("Access-Control-Allow-Headers", "Content-Type")
 	return c.NoContent(http.StatusOK)
 }

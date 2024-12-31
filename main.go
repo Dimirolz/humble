@@ -18,6 +18,9 @@ import (
 //go:embed frontend/dist
 var embeddedFiles embed.FS
 
+//go:embed script.js
+var analyticsScript string
+
 // @TODO: api versioning think about it
 func main() {
 	dp := depot.New()
@@ -91,6 +94,16 @@ func main() {
 	dashboardGroup.GET("/countries", dashboardHandler.HandleCountries)
 	dashboardGroup.GET("/devices", dashboardHandler.HandleDevices)
 	dashboardGroup.GET("/top-stats", dashboardHandler.HandleTopStats)
+
+	// Add script route before other static routes
+	e.GET("/script.js", func(c echo.Context) error {
+		c.Response().Header().Set("Content-Type", "application/javascript")
+		c.Response().Header().Set("Cache-Control", "public, max-age=3600")
+		c.Response().Header().Set("Access-Control-Allow-Origin", "*")
+		c.Response().Header().Set("Access-Control-Allow-Methods", "GET")
+		c.Response().Header().Set("Access-Control-Allow-Headers", "Content-Type")
+		return c.String(http.StatusOK, analyticsScript)
+	})
 
 	// Serve embedded static files
 	fsys, err := fs.Sub(embeddedFiles, "frontend/dist")
