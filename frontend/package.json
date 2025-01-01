@@ -6,7 +6,7 @@
     "build": "rsbuild build",
     "dev": "rsbuild dev --open",
     "format": "prettier --write .",
-    "lint": "eslint .",
+    "lint": "eslint . --fix",
     "preview": "rsbuild preview"
   },
   "dependencies": {
@@ -20,7 +20,6 @@
     "clsx": "^2.1.1",
     "country-list": "^2.3.0",
     "dayjs": "^1.11.13",
-    "eslint-plugin-react-compiler": "^0.0.0-experimental-df7b47d-20241124",
     "flag-icons": "^7.2.3",
     "ky": "^1.7.2",
     "motion": "^11.15.0",
@@ -32,8 +31,20 @@
     "yup": "^1.4.0"
   },
   "devDependencies": {
+    "@eslint/js": "^9.17.0",
+    "eslint": "^9.16.0",
+    "eslint-config-prettier": "^9.1.0",
+    "eslint-import-resolver-typescript": "^3.7.0",
+    "eslint-plugin-import": "^2.31.0",
+    "eslint-plugin-no-relative-import-paths": "^1.5.5",
+    "eslint-plugin-perfectionist": "^4.4.0",
+    "eslint-plugin-prettier": "^5.2.1",
+    "eslint-plugin-react": "^7.37.3",
+    "eslint-plugin-react-compiler": "^19.0.0-beta-b2e8e9c-20241220",
+    "eslint-plugin-react-hooks": "^5.1.0",
+    "eslint-plugin-sort-destructure-keys": "^2.0.0",
+    "eslint-plugin-sort-keys-fix": "^1.1.2",
     "@eslint/compat": "^1.1.1",
-    "@eslint/js": "^9.10.0",
     "@rsbuild/core": "^1.0.1",
     "@rsbuild/plugin-babel": "^1.0.3",
     "@rsbuild/plugin-react": "^1.0.1",
@@ -46,14 +57,11 @@
     "@types/react-dom": "npm:types-react-dom@rc",
     "@types/react-world-flags": "^1.6.0",
     "babel-plugin-react-compiler": "^19.0.0-beta-df7b47d-20241124",
-    "eslint": "^9.10.0",
-    "eslint-plugin-react": "^7.35.2",
-    "eslint-plugin-react-hooks": "^5.1.0-rc.0",
     "globals": "^15.9.0",
     "prettier": "^3.3.3",
     "tailwindcss": "^3.4.11",
     "typescript": "^5.5.2",
-    "typescript-eslint": "^8.5.0"
+    "typescript-eslint": "^8.19.0"
   },
   "overrides": {
     "@types/react": "npm:types-react@rc",
