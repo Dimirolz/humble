@@ -116,6 +116,7 @@ func main() {
 	e.GET("/static/*", staticHandler)
 	e.GET("/icons/*", staticHandler)
 	e.GET("/fonts/*", staticHandler)
+	e.GET("/flags/*", staticHandler)
 
 	// Serve index.html for all other routes
 	e.GET("/*", func(c echo.Context) error {

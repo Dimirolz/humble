@@ -26,11 +26,17 @@ func PrintMemUsage() {
 }
 
 func Avg[T int | float32](slice map[time.Time]T) float32 {
+	if len(slice) == 0 {
+		return 0
+	}
 	total := Sum(slice)
 	return float32(total) / float32(len(slice))
 }
 
 func Sum[T int | float32](slice map[time.Time]T) T {
+	if len(slice) == 0 {
+		return 0
+	}
 	var total T
 	for _, count := range slice {
 		total += count
