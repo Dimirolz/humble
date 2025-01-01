@@ -28,6 +28,9 @@ export default [
         project: ['./tsconfig.json'],
         sourceType: 'module',
         tsconfigRootDir: process.cwd(),
+        projectService: {
+          allowDefaultProject: ['./*.js', './*.ts'],
+        },
       },
       globals: {
         browser: true,
@@ -51,7 +54,7 @@ export default [
       perfectionist,
     },
     rules: {
-      'react-compiler/react-compiler': 'warn',
+      'react-compiler/react-compiler': 'error',
       ...reactHooks.configs.recommended.rules,
       'perfectionist/sort-enums': ['error'],
       'perfectionist/sort-interfaces': [
@@ -74,8 +77,8 @@ export default [
         'error',
         {
           ignoreCase: true,
-          ignoreDeclarationSort: true, //This setting is typically set to true when using import/order rule
-          ignoreMemberSort: false, // This enforces order within destructured imports
+          ignoreDeclarationSort: true,
+          ignoreMemberSort: false,
           memberSyntaxSortOrder: ['none', 'all', 'multiple', 'single'],
         },
       ],
@@ -83,7 +86,6 @@ export default [
       '@typescript-eslint/no-empty-object-type': 'off',
       '@typescript-eslint/no-unused-expressions': 'off',
       '@typescript-eslint/no-non-null-asserted-optional-chain': 'off',
-      // 'sort-keys-fix/sort-keys-fix': 'warn',
       'no-relative-import-paths/no-relative-import-paths': [
         'error',
         { rootDir: 'src', prefix: '@' },
@@ -98,8 +100,6 @@ export default [
         'error',
         { caseSensitive: true },
       ],
-      // This rule is disable because there is no autofix for this, we have to do it manually
-      // TODO enable this rule or remove it
       'sort-keys': [
         'off',
         'asc',
@@ -142,18 +142,16 @@ export default [
           distinctGroup: false,
           pathGroupsExcludedImportTypes: ['react', 'react-dom'],
           groups: [
-            'builtin', // Built-in imports (come from NodeJS native) go first
-            'external', // <- External imports
-            'internal', // <- Absolute imports
-            ['sibling', 'parent'], // <- Relative imports, the sibling and parent types they can be mingled together
-            'index', // <- index imports
-            'unknown', // <- unknown
+            'builtin',
+            'external',
+            'internal',
+            ['sibling', 'parent'],
+            'index',
+            'unknown',
           ],
           'newlines-between': 'always',
           alphabetize: {
-            /* sort in ascending order. Options: ["ignore", "asc", "desc"] */
             order: 'asc',
-            /* ignore case. Options: [true, false] */
             caseInsensitive: false,
           },
         },

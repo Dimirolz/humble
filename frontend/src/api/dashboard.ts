@@ -1,70 +1,72 @@
-import { queryOptions } from '@tanstack/react-query';
-import { apiClient } from './client';
+import { queryOptions } from '@tanstack/react-query'
+
+import { apiClient } from '@/api/client'
 
 type TopStat = {
-  change: number;
+  change: number
   graph_metric:
     | 'pageviews'
     | 'visitors'
     | 'views_per_visit'
     | 'visit_duration'
-    | 'engagement_rate';
-  name: string;
-  value: number;
-  plot: number[];
-};
+    | 'engagement_rate'
+  name: string
+  value: number
+  plot: number[]
+}
 
 type DashboardData = {
-  from: string;
-  to: string;
-  labels: string[];
-  metrics: TopStat[];
-};
+  from: string
+  to: string
+  labels: string[]
+  metrics: TopStat[]
+}
 
 type AnalyticsCount = {
-  Title: string;
-  Count: number;
-  Percent?: number;
-};
+  Title: string
+  Count: number
+  Percent?: number
+}
 
 type ExtendedAnalyticsCount = {
-  Title: string;
-  Views: number;
-  Visitors: number;
-  AvgTime: number;
-  EngagmentRate: number;
-  ViewsPercent: number;
-  VisitorsPercent: number;
-};
+  Title: string
+  Views: number
+  Visitors: number
+  AvgTime: number
+  EngagmentRate: number
+  ViewsPercent: number
+  VisitorsPercent: number
+}
 
 const createApiRequest = <T>(endpoint: string) => {
   return async (from: string, to: string): Promise<T> => {
-    return apiClient.get<T>(`api/${endpoint}?from=${from}&to=${to}`).json();
-  };
-};
+    return apiClient.get<T>(`api/${endpoint}?from=${from}&to=${to}`).json()
+  }
+}
 
 // Create a generic function to generate query options
 const createQueryOptions = <T>(
   endpoint: string,
   staleTime?: number,
-  refetchInterval?: number,
+  refetchInterval?: number
 ) => {
-  const fetcher = createApiRequest<T>(endpoint);
+  const fetcher = createApiRequest<T>(endpoint)
   return (from: string, to: string) =>
     queryOptions({
       queryKey: [endpoint, from, to],
       queryFn: () => fetcher(from, to),
       staleTime,
       refetchInterval,
-    });
-};
+    })
+}
 
 // Define endpoints configuration
+// eslint-disable-next-line @typescript-eslint/no-unused-vars
 type EndpointConfig<T> = {
-  path: string;
-  staleTime?: number;
-  refetchInterval?: number;
-};
+  path: string
+  staleTime?: number
+  refetchInterval?: number
+}
 
 const endpoints = {
   dashboard: {
@@ -127,19 +129,19 @@ const endpoints = {
     path: 'utm-terms',
     staleTime: 2000,
   } as EndpointConfig<ExtendedAnalyticsCount[]>,
-} as const;
+} as const
 
 // Generate API functions and query options
-type Endpoints = typeof endpoints;
-type EndpointKeys = keyof Endpoints;
+type Endpoints = typeof endpoints
+type EndpointKeys = keyof Endpoints
 
 type ApiQueries = {
   [K in EndpointKeys as `${K}QueryOptions`]: ReturnType<
     typeof createQueryOptions<
       Endpoints[K] extends EndpointConfig<infer T> ? T : never
     >
-  >;
-};
+  >
+}
 
 // Generate all API functions and query options
 const api = Object.entries(endpoints).reduce((acc, [key, config]) => {
@@ -148,31 +150,31 @@ const api = Object.entries(endpoints).reduce((acc, [key, config]) => {
     [`${key}QueryOptions`]: createQueryOptions(
       config.path,
       config.staleTime,
-      config.refetchInterval,
+      config.refetchInterval
     ),
-  };
-}, {}) as ApiQueries;
+  }
+}, {}) as ApiQueries
 
 // Export all generated functions
 export const {
-  dashboardQueryOptions,
-  entryPagesQueryOptions,
-  exitPagesQueryOptions,
-  topPagesQueryOptions,
-  sourcesQueryOptions,
-  devicesQueryOptions,
   browsersQueryOptions,
-  operatingSystemsQueryOptions,
-  eventsQueryOptions,
   citiesQueryOptions,
   countriesQueryOptions,
-  utmCampaignsQueryOptions,
-  utmSourcesQueryOptions,
-  utmMediumQueryOptions,
-  utmContentQueryOptions,
-  utmTermsQueryOptions,
+  dashboardQueryOptions,
+  devicesQueryOptions,
+  entryPagesQueryOptions,
+  eventsQueryOptions,
+  exitPagesQueryOptions,
   onlineQueryOptions,
-} = api;
+  operatingSystemsQueryOptions,
+  sourcesQueryOptions,
+  topPagesQueryOptions,
+  utmCampaignsQueryOptions,
+  utmContentQueryOptions,
+  utmMediumQueryOptions,
+  utmSourcesQueryOptions,
+  utmTermsQueryOptions,
+} = api
 
 // Re-export types that are used by consumers
-export type { TopStat, AnalyticsCount, ExtendedAnalyticsCount };
+export type { TopStat, AnalyticsCount, ExtendedAnalyticsCount }

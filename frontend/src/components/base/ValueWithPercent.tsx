@@ -1,32 +1,32 @@
-import { cn } from '../../utils';
-import { formatTime } from '../Metrics';
+import { formatTime } from '@/components/Metrics'
+import { cn } from '@/utils'
 
 export const ValueWithPercent = ({
-  value,
-  isShort,
-  percent,
-  isTime,
   className,
+  isShort,
+  isTime,
+  percent,
+  value,
   valueFormatter,
 }: {
-  value: string;
-  isTime?: boolean;
-  isShort?: boolean;
-  percent?: number;
-  className?: string;
-  valueFormatter?: (value: string) => string;
+  value: string
+  isTime?: boolean
+  isShort?: boolean
+  percent?: number
+  className?: string
+  valueFormatter?: (value: string) => string
 }) => {
   const formatter = Intl.NumberFormat('en', {
-    notation: 'compact',
-    minimumFractionDigits: 1,
     maximumFractionDigits: 1,
-  });
+    minimumFractionDigits: 1,
+    notation: 'compact',
+  })
   return (
     <div className={cn('flex gap-2 items-center', className)}>
       <span
         className={cn(
           'text-right tp-medium group-hover:text-accent transition-all group-hover:-translate-x-1',
-          { 'tp-16-normal': isShort },
+          { 'tp-16-normal': isShort }
         )}
       >
         {isTime
@@ -41,5 +41,5 @@ export const ValueWithPercent = ({
         </div>
       )}
     </div>
-  );
-};
+  )
+}

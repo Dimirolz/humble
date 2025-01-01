@@ -1,6 +1,6 @@
-import ky from 'ky';
+import ky from 'ky'
 
-const redirectToLogin = () => window.location.href = '/login';
+const redirectToLogin = () => (window.location.href = '/login')
 
 export const kyInstance = ky.create({
   prefixUrl: import.meta.env.DEV ? 'http://localhost:8080' : '/',
@@ -9,12 +9,12 @@ export const kyInstance = ky.create({
     afterResponse: [
       async (_request, _options, response) => {
         if (response.status === 401) {
-          redirectToLogin();
+          redirectToLogin()
         }
-        return response;
+        return response
       },
     ],
   },
-});
+})
 
-export const apiClient = kyInstance;
+export const apiClient = kyInstance

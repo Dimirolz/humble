@@ -1,4 +1,4 @@
-import ExpandIcon from '../../assets/expand.svg?react';
+import ExpandIcon from '@/assets/expand.svg?react'
 
 export const ShowMoreButton = () => {
   return (
@@ -7,4 +7,3 @@ export const ShowMoreButton = () => {
     </button>
   )
 }
-

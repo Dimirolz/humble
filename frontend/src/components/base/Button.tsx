@@ -1,16 +1,17 @@
-import { ReactNode } from 'react';
-import { cn } from '../../utils';
+import { ReactNode } from 'react'
+
+import { cn } from '@/utils'
 
 type ButtonProps = {
-  className?: string;
-  active?: boolean;
-  children?: ReactNode;
-} & React.ButtonHTMLAttributes<HTMLButtonElement>;
+  className?: string
+  active?: boolean
+  children?: ReactNode
+} & React.ButtonHTMLAttributes<HTMLButtonElement>
 
 export const Button = ({
-  className,
   active,
   children,
+  className,
   ...rest
 }: ButtonProps) => {
   return (
@@ -20,11 +21,11 @@ export const Button = ({
         {
           'text-accent bg-tertiaryLight': active,
         },
-        className,
+        className
       )}
       {...rest}
     >
       {children}
     </button>
-  );
-};
+  )
+}

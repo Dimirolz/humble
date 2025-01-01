@@ -1,31 +1,31 @@
-import { utmCampaignsQueryOptions } from '../../api/dashboard';
-import { useRangeData } from '../../hooks/useRangeData';
-import { useIntersectionObserver } from '../../hooks/useIntersectionObserver';
-import TimeIcon from '../../assets/timeQuarter.svg?react';
-import EngagementIcon from '../../assets/engagement.svg?react';
-import UserIcon from '../../assets/user.svg?react';
-import EyeIcon from '../../assets/eyeSmall.svg?react';
-import { BarItem } from '../base/BarItem';
-import { Card } from '../base/Card';
-import { ValueWithPercent } from '../base/ValueWithPercent';
+import { utmCampaignsQueryOptions } from '@/api/dashboard'
+import EngagementIcon from '@/assets/engagement.svg?react'
+import EyeIcon from '@/assets/eyeSmall.svg?react'
+import TimeIcon from '@/assets/timeQuarter.svg?react'
+import UserIcon from '@/assets/user.svg?react'
+import { BarItem } from '@/components/base/BarItem'
+import { Card } from '@/components/base/Card'
+import { ValueWithPercent } from '@/components/base/ValueWithPercent'
+import { useIntersectionObserver } from '@/hooks/useIntersectionObserver'
+import { useRangeData } from '@/hooks/useRangeData'
 
 type TopUTMProps = {
-  className?: string;
-};
+  className?: string
+}
 
 const DataTable = () => {
-  const { targetRef, isIntersecting } =
+  const { isIntersecting, targetRef } =
     useIntersectionObserver<HTMLTableElement>({
-      threshold: 0.1,
       rootMargin: '100px',
-    });
+      threshold: 0.1,
+    })
 
   const { data } = useRangeData(utmCampaignsQueryOptions, {
     enabled: isIntersecting,
-  });
+  })
 
   return (
-    <table ref={targetRef} className="min-h-[200px]">
+    <table className="min-h-[200px]" ref={targetRef}>
       <thead>
         <tr className="text-textDark tp-normal">
           <th className="text-left w-1/2 pb-4">Sources</th>
@@ -62,29 +62,29 @@ const DataTable = () => {
               <BarItem
                 className="min-h-[24px] py-[10px]"
                 isLong
+                percent={utm.ViewsPercent}
                 title={utm.Title}
-                percent={utm.ViewsPercent}
               />
             </td>
             <td>
               <ValueWithPercent
                 className="justify-end"
+                percent={utm.ViewsPercent}
                 value={utm.Views.toString()}
-                percent={utm.ViewsPercent}
               />
             </td>
             <td>
               <ValueWithPercent
                 className="justify-end"
-                value={utm.Visitors.toString()}
                 percent={utm.VisitorsPercent}
+                value={utm.Visitors.toString()}
               />
             </td>
             <td>
               <ValueWithPercent
                 className="justify-end"
-                value={utm.AvgTime.toString()}
                 isTime
+                value={utm.AvgTime.toString()}
               />
             </td>
             <td>
@@ -98,13 +98,13 @@ const DataTable = () => {
         ))}
       </tbody>
     </table>
-  );
-};
+  )
+}
 
 export const TopUTM = ({ className }: TopUTMProps) => {
   return (
     <Card className={className} title="UTM Tags">
       <DataTable />
     </Card>
-  );
-};
+  )
+}

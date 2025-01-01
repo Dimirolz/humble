@@ -1,15 +1,16 @@
-import { Link } from '@tanstack/react-router';
-import dayjs from 'dayjs';
-import CalendarIcon from '../assets/calendar.svg?react';
-import FilterIcon from '../assets/filter.svg?react';
-import GlobeIcon from '../assets/globe.svg?react';
-import MoonIcon from '../assets/moon.svg?react';
-import { Button } from './base/Button';
-import { useRangeData } from '../hooks/useRangeData';
-import { onlineQueryOptions } from '../api/dashboard';
+import { Link } from '@tanstack/react-router'
+import dayjs from 'dayjs'
+
+import { onlineQueryOptions } from '@/api/dashboard'
+import CalendarIcon from '@/assets/calendar.svg?react'
+import FilterIcon from '@/assets/filter.svg?react'
+import GlobeIcon from '@/assets/globe.svg?react'
+import MoonIcon from '@/assets/moon.svg?react'
+import { Button } from '@/components/base/Button'
+import { useRangeData } from '@/hooks/useRangeData'
 
 export const Header = () => {
-  let { data } = useRangeData(onlineQueryOptions)
+  const { data } = useRangeData(onlineQueryOptions)
   return (
     <header className="flex justify-between py-10">
       <div className="flex gap-3 items-center">
@@ -46,24 +47,24 @@ export const Header = () => {
         </div>
       </div>
     </header>
-  );
-};
+  )
+}
 
 const periodMap = {
   d: 'days',
-  w: 'weeks',
   m: 'months',
+  w: 'weeks',
   y: 'years',
-} as const;
+} as const
 
 function getDateFromPeriod(period: '1d' | '1w' | '1m' | '1y') {
   return dayjs()
     .subtract(1, periodMap[period.charAt(1) as keyof typeof periodMap])
-    .format('YYYY-MM-DD');
+    .format('YYYY-MM-DD')
 }
 
 function getDateToPeriod() {
-  return dayjs().format('YYYY-MM-DD');
+  return dayjs().format('YYYY-MM-DD')
 }
 
 function DaySelector() {
@@ -72,11 +73,15 @@ function DaySelector() {
     { label: '1W', value: '1w' },
     { label: '1M', value: '1m' },
     { label: '1Y', value: '1y' },
-  ];
+  ]
   return (
     <>
       {options.map((option) => (
         <Link
+          activeProps={{
+            className: 'text-accent bg-tertiaryLight',
+          }}
+          className="flex items-center bg-forBlurButtonsAndBlocks justify-center gap-2 tp-normal rounded-[10px] w-[52px] h-[38px]"
           key={option.value}
           search={(prev) => ({
             ...prev,
@@ -84,14 +89,10 @@ function DaySelector() {
             to: getDateToPeriod(),
           })}
           to="/"
-          className="flex items-center bg-forBlurButtonsAndBlocks justify-center gap-2 tp-normal rounded-[10px] w-[52px] h-[38px]"
-          activeProps={{
-            className: 'text-accent bg-tertiaryLight',
-          }}
         >
           {option.label}
         </Link>
       ))}
     </>
-  );
+  )
 }

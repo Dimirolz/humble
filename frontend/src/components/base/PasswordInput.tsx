@@ -1,33 +1,34 @@
-import { useState } from 'react';
-import Input, { InputProps } from './Input';
-import EyeIcon from '../../assets/eye.svg?react';
-import { cn } from '../../utils';
+import { useState } from 'react'
+
+import EyeIcon from '@/assets/eye.svg?react'
+import Input, { InputProps } from '@/components/base/Input'
+import { cn } from '@/utils'
 
 export const PasswordInput = ({ ...rest }: InputProps) => {
-  const [isVisiblePassword, setIsVisiblePassword] = useState(false);
+  const [isVisiblePassword, setIsVisiblePassword] = useState(false)
   const toggleIsVisiblePassword = () => {
-    setIsVisiblePassword(!isVisiblePassword);
-  };
+    setIsVisiblePassword(!isVisiblePassword)
+  }
 
   const eyeButton = (
     <button
-      type="button"
       className={cn(
         'absolute right-[14px] top-1/2 -translate-y-1/2 text-tertiaryLight',
-        { 'text-textColor': isVisiblePassword },
+        { 'text-textColor': isVisiblePassword }
       )}
       onClick={toggleIsVisiblePassword}
+      type="button"
     >
       <EyeIcon />
     </button>
-  );
+  )
 
   return (
     <Input
       {...rest}
       className="pr-[44px]"
-      type={isVisiblePassword ? 'text' : 'password'}
       rightSlot={eyeButton}
+      type={isVisiblePassword ? 'text' : 'password'}
     />
-  );
-};
+  )
+}

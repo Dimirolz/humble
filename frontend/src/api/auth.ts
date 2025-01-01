@@ -1,23 +1,23 @@
-import { apiClient } from './client';
+import { apiClient } from '@/api/client'
 
 // API requests
 export const loginRequest = async (credentials: {
-  email: string;
-  password: string;
+  email: string
+  password: string
 }) => {
   try {
-    await apiClient.post('api/login', { json: credentials });
+    await apiClient.post('api/login', { json: credentials })
   } catch (error: any) {
     const errorMessage =
       (await error.response?.json().then((data: any) => data.message)) ||
-      'Login failed';
-    throw new Error(errorMessage);
+      'Login failed'
+    throw new Error(errorMessage)
   }
-};
+}
 
-export const logoutRequest = () => apiClient.post('api/logout');
+export const logoutRequest = () => apiClient.post('api/logout')
 
-export const logoutAllRequest = () => apiClient.post('api/logout/all');
+export const logoutAllRequest = () => apiClient.post('api/logout/all')
 
 export const signupRequest = (userData: { email: string; password: string }) =>
-  apiClient.post('api/users', { json: userData });
+  apiClient.post('api/users', { json: userData })

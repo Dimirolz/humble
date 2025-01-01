@@ -1,33 +1,33 @@
-import { Card } from '../base/Card';
-import { DataRow } from '../base/DataRow';
-import { devicesQueryOptions } from '../../api/dashboard';
-import { useRangeData } from '../../hooks/useRangeData';
+import { devicesQueryOptions } from '@/api/dashboard'
+import { Card } from '@/components/base/Card'
+import { DataRow } from '@/components/base/DataRow'
+import { useRangeData } from '@/hooks/useRangeData'
 
 type TopDevicesProps = {
-  className?: string;
-};
+  className?: string
+}
 
 const deviceIcons: Record<string, string> = {
   desktop: 'desktop.svg',
+  laptop: 'laptop.svg',
   mobile: 'mobile.svg',
   tablet: 'tablet.svg',
-  laptop: 'laptop.svg',
-};
+}
 
 export const TopDevices = ({ className }: TopDevicesProps) => {
-  const { data } = useRangeData(devicesQueryOptions);
+  const { data } = useRangeData(devicesQueryOptions)
   return (
     <Card className={className} title="Devices">
       {data?.map((device) => (
         <DataRow
           icon={deviceIcons[device.Title.toLowerCase()] || ''}
           key={device.Title}
-          variant="short"
+          percent={device.Percent}
           title={device.Title}
           value={device.Count.toString()}
-          percent={device.Percent}
+          variant="short"
         />
       ))}
     </Card>
-  );
-};
+  )
+}

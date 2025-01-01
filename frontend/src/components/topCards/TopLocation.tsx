@@ -1,27 +1,27 @@
-import { Card } from '../base/Card';
-import { DataRow } from '../base/DataRow';
-import { countriesQueryOptions } from '../../api/dashboard';
-import { useRangeData } from '../../hooks/useRangeData';
+import { countriesQueryOptions } from '@/api/dashboard'
+import { Card } from '@/components/base/Card'
+import { DataRow } from '@/components/base/DataRow'
+import { useRangeData } from '@/hooks/useRangeData'
 
 type TopLocationsProps = {
-  className?: string;
-};
+  className?: string
+}
 
 export const TopLocations = ({ className }: TopLocationsProps) => {
-  const { data } = useRangeData(countriesQueryOptions);
+  const { data } = useRangeData(countriesQueryOptions)
   return (
     <Card className={className} title="Locations">
       {data?.map((location) => (
         <DataRow
           hasBgAccent3Color
-          key={location.Title}
-          isFlagIcon
           icon={location.Title}
+          isFlagIcon
+          key={location.Title}
+          percent={location.Percent}
           title={location.Title}
           value={location.Count.toString()}
-          percent={location.Percent}
         />
       ))}
     </Card>
-  );
-};
+  )
+}

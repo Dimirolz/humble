@@ -1,42 +1,43 @@
-import { useState } from 'react';
-import { createFileRoute, useNavigate } from '@tanstack/react-router';
-import { z } from 'zod';
-import { useForm, SubmitHandler } from 'react-hook-form';
-import { zodResolver } from '@hookform/resolvers/zod';
-import { useMutation } from '@tanstack/react-query';
-import { signupRequest } from '../api/auth';
-import { createWebsite } from '../api/websites';
-import Input from '../components/base/Input';
-import { PasswordInput } from '../components/base/PasswordInput';
-import { cn } from '../utils';
+import { useState } from 'react'
+import { zodResolver } from '@hookform/resolvers/zod'
+import { useMutation } from '@tanstack/react-query'
+import { createFileRoute, useNavigate } from '@tanstack/react-router'
+import { SubmitHandler, useForm } from 'react-hook-form'
+import { z } from 'zod'
+
+import { signupRequest } from '@/api/auth'
+import { createWebsite } from '@/api/websites'
+import Input from '@/components/base/Input'
+import { PasswordInput } from '@/components/base/PasswordInput'
+import { cn } from '@/utils'
 
 export const Route = createFileRoute('/onboarding')({
   component: Onboarding,
-});
+})
 
-type OnboardingStep = 'account' | 'website' | 'script' | 'verify';
+type OnboardingStep = 'account' | 'website' | 'script' | 'verify'
 
 const steps = [
   { id: 'account', label: 'Create account' },
   { id: 'website', label: 'Add website' },
   { id: 'script', label: 'Add script' },
   { id: 'verify', label: 'Verify installation' },
-];
+]
 
 function Onboarding() {
-  const [currentStep, setCurrentStep] = useState<OnboardingStep>('account');
-  const navigate = useNavigate();
+  const [currentStep, setCurrentStep] = useState<OnboardingStep>('account')
+  const navigate = useNavigate()
 
   const handleNext = () => {
-    const currentIndex = steps.findIndex((step) => step.id === currentStep);
+    const currentIndex = steps.findIndex((step) => step.id === currentStep)
     if (currentIndex < steps.length - 1) {
-      setCurrentStep(steps[currentIndex + 1].id as OnboardingStep);
+      setCurrentStep(steps[currentIndex + 1].id as OnboardingStep)
     } else {
       navigate({
         to: '/',
-      });
+      })
     }
-  };
+  }
 
   return (
     <div className="min-h-screen flex flex-col items-center bg-background gap-12 p-8 pt-12 bg-[url('/public/background/bg.svg')]">
@@ -54,23 +55,23 @@ function Onboarding() {
         {currentStep === 'verify' && <VerifyStep onNext={handleNext} />}
       </OnboardingForm>
     </div>
-  );
+  )
 }
 
 const ProgressIndicator = ({
   currentStep,
   steps,
 }: {
-  currentStep: string;
-  steps: { id: string; label: string }[];
+  currentStep: string
+  steps: { id: string; label: string }[]
 }) => {
-  const currentActiveIndex = steps.findIndex((step) => step.id === currentStep);
+  const currentActiveIndex = steps.findIndex((step) => step.id === currentStep)
   return (
     <div className="max-w-[835px] w-full flex justify-between bg-primary/25">
       {steps.map((step, index) => (
         <div
-          key={step.id}
           className="flex items-center flex-col flex-1 relative gap-[20px]"
+          key={step.id}
         >
           <div
             className={cn(
@@ -78,7 +79,7 @@ const ProgressIndicator = ({
               {
                 'shadow-[0px_0px_20px_0px_rgba(11,140,226,0.6)] bg-textColor border-accent':
                   index <= currentActiveIndex,
-              },
+              }
             )}
           />
           <span
@@ -94,23 +95,24 @@ const ProgressIndicator = ({
                 `absolute top-[6px] 
                          -z-1 w-full h-[2.4px] bg-textDark right-1/2`,
                 {
-                  'bg-accent shadow-[0px_0px_20px_0px_rgba(11,140,226,0.6)]': index <= currentActiveIndex,
-                },
+                  'bg-accent shadow-[0px_0px_20px_0px_rgba(11,140,226,0.6)]':
+                    index <= currentActiveIndex,
+                }
               )}
             />
           )}
         </div>
       ))}
     </div>
-  );
-};
+  )
+}
 
 const OnboardingForm = ({
-  title,
   children,
+  title,
 }: {
-  title: string;
-  children: React.ReactNode;
+  title: string
+  children: React.ReactNode
 }) => {
   return (
     <div className="flex flex-col gap-9">
@@ -122,74 +124,74 @@ const OnboardingForm = ({
         {children}
       </div>
     </div>
-  );
-};
+  )
+}
 
 const signupSchema = z
   .object({
-    name: z.string(),
-    email: z.string().email('Invalid email address'),
-    password: z.string().min(6, 'Password must be at least 6 characters'),
     confirmPassword: z
       .string()
       .min(6, 'Password must be at least 6 characters'),
+    email: z.string().email('Invalid email address'),
+    name: z.string(),
+    password: z.string().min(6, 'Password must be at least 6 characters'),
   })
   .refine((data) => data.password === data.confirmPassword, {
     message: "Passwords don't match",
     path: ['confirmPassword'],
-  });
+  })
 
-type SignupInputs = z.infer<typeof signupSchema>;
+type SignupInputs = z.infer<typeof signupSchema>
 
 function CreateAccountStep({ onNext }: { onNext: () => void }) {
   const {
-    register,
-    handleSubmit,
     formState: { errors },
+    handleSubmit,
+    register,
   } = useForm<SignupInputs>({
     resolver: zodResolver(signupSchema),
-  });
+  })
 
   const signupMutation = useMutation({
     mutationFn: signupRequest,
     onSuccess: () => {
-      onNext();
+      onNext()
     },
-  });
+  })
 
   const onSubmit: SubmitHandler<SignupInputs> = (data) => {
-    signupMutation.mutate(data);
-  };
+    signupMutation.mutate(data)
+  }
 
   return (
     <form className="flex flex-col gap-5" onSubmit={handleSubmit(onSubmit)}>
       <Input
         {...register('name')}
+        error={errors.name?.message}
         label="Name"
         placeholder="John Doe"
-        error={errors.name?.message}
       />
       <Input
         {...register('email')}
-        label="Email"
         autoComplete="off"
-        placeholder="user@site.com"
         error={errors.email?.message}
+        label="Email"
+        placeholder="user@site.com"
         type="email"
       />
       <PasswordInput
         {...register('password')}
-        label="Password"
-        placeholder="********"
         autoComplete="new-password"
         error={errors.password?.message}
+        label="Password"
+        placeholder="********"
       />
       <PasswordInput
         {...register('confirmPassword')}
-        label="Confirm password "
         autoComplete="off"
-        placeholder="********"
         error={errors.confirmPassword?.message}
+        label="Confirm password "
+        placeholder="********"
       />
 
       {signupMutation.isError && (
@@ -199,56 +201,56 @@ function CreateAccountStep({ onNext }: { onNext: () => void }) {
       )}
 
       <button
-        type="submit"
-        disabled={signupMutation.isPending}
         className="bg-button text-textColor py-3 px-6 rounded-md disabled:opacity-50 mt-4"
+        disabled={signupMutation.isPending}
+        type="submit"
       >
         {signupMutation.isPending ? 'Creating account...' : 'Next'}
       </button>
     </form>
-  );
+  )
 }
 
 const websiteSchema = z.object({
   name: z.string().min(1, 'Website name is required'),
   url: z.string().url('Please enter a valid URL'),
-});
+})
 
-type WebsiteInputs = z.infer<typeof websiteSchema>;
+type WebsiteInputs = z.infer<typeof websiteSchema>
 
 function WebsiteStep({ onNext }: { onNext: () => void }) {
   const {
-    register,
-    handleSubmit,
     formState: { errors },
+    handleSubmit,
+    register,
   } = useForm<WebsiteInputs>({
     resolver: zodResolver(websiteSchema),
-  });
+  })
 
   const websiteMutation = useMutation({
     mutationFn: createWebsite,
     onSuccess: () => {
-      onNext();
+      onNext()
     },
-  });
+  })
 
   const onSubmit: SubmitHandler<WebsiteInputs> = (data) => {
-    websiteMutation.mutate(data);
-  };
+    websiteMutation.mutate(data)
+  }
 
   return (
     <form
-      onSubmit={handleSubmit(onSubmit)}
       className="rounded-xl flex flex-col gap-6 w-full bg-tertiaryLight p-10"
+      onSubmit={handleSubmit(onSubmit)}
     >
       <div className="flex flex-col">
         <label className="flex flex-col gap-2 text-textColor tp-semibold">
           Website Name
           <input
             {...register('name')}
-            type="text"
             className="bg-background text-textColor rounded-md px-4 py-3 outline-none"
             placeholder="My Awesome Website"
+            type="text"
           />
         </label>
         {errors.name && (
@@ -261,9 +263,9 @@ function WebsiteStep({ onNext }: { onNext: () => void }) {
           Website URL
           <input
             {...register('url')}
-            type="url"
             className="bg-background text-textColor rounded-md px-4 py-3 outline-none"
             placeholder="https://example.com"
+            type="url"
           />
         </label>
         {errors.url && (
@@ -278,31 +280,31 @@ function WebsiteStep({ onNext }: { onNext: () => void }) {
       )}
 
       <button
-        type="submit"
-        disabled={websiteMutation.isPending}
         className="bg-button text-textColor py-3 px-6 rounded-md disabled:opacity-50 mt-4"
+        disabled={websiteMutation.isPending}
+        type="submit"
       >
         {websiteMutation.isPending ? 'Adding website...' : 'Next'}
       </button>
     </form>
-  );
+  )
 }
 
 function ScriptStep({ onNext }: { onNext: () => void }) {
-  const [copied, setCopied] = useState(false);
+  const [copied, setCopied] = useState(false)
   const scriptCode = `<script>
   (function(w,d,s,l,i){w[l]=w[l]||[];w[l].push({'gtm.start':
   new Date().getTime(),event:'gtm.js'});var f=d.getElementsByTagName(s)[0],
   j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
   '/analytics.js'+dl;f.parentNode.insertBefore(j,f);
   })(window,document,'script','dataLayer','analytics');
-</script>`;
+</script>`
 
   const handleCopy = () => {
-    navigator.clipboard.writeText(scriptCode);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
-  };
+    navigator.clipboard.writeText(scriptCode)
+    setCopied(true)
+    setTimeout(() => setCopied(false), 2000)
+  }
 
   return (
     <div className="rounded-xl flex flex-col gap-6 w-full bg-tertiaryLight p-10">
@@ -323,8 +325,8 @@ function ScriptStep({ onNext }: { onNext: () => void }) {
           </code>
         </pre>
         <button
-          onClick={handleCopy}
           className="absolute top-4 right-4 bg-button text-textColor py-2 px-4 rounded-md text-sm hover:opacity-90"
+          onClick={handleCopy}
         >
           {copied ? 'Copied!' : 'Copy'}
         </button>
@@ -346,37 +348,37 @@ function ScriptStep({ onNext }: { onNext: () => void }) {
       </div>
 
       <button
-        onClick={onNext}
         className="bg-button text-textColor py-3 px-6 rounded-md mt-6"
+        onClick={onNext}
       >
         Next
       </button>
     </div>
-  );
+  )
 }
 
 function VerifyStep({ onNext }: { onNext: () => void }) {
-  const [isVerifying, setIsVerifying] = useState(false);
+  const [isVerifying, setIsVerifying] = useState(false)
   const [verificationStatus, setVerificationStatus] = useState<
     'pending' | 'success' | 'error'
-  >('pending');
+  >('pending')
 
   const verifyInstallation = async () => {
-    setIsVerifying(true);
+    setIsVerifying(true)
     try {
-      const response = await fetch('/api/verify-installation');
+      const response = await fetch('/api/verify-installation')
       if (response.ok) {
-        setVerificationStatus('success');
-        setTimeout(onNext, 2000); // Auto-proceed after success
+        setVerificationStatus('success')
+        setTimeout(onNext, 2000) // Auto-proceed after success
       } else {
-        setVerificationStatus('error');
+        setVerificationStatus('error')
       }
-    } catch (error) {
-      setVerificationStatus('error');
+    } catch {
+      setVerificationStatus('error')
     } finally {
-      setIsVerifying(false);
+      setIsVerifying(false)
     }
-  };
+  }
 
   return (
     <div className="rounded-xl flex flex-col gap-6 w-full bg-tertiaryLight p-10">
@@ -398,9 +400,9 @@ function VerifyStep({ onNext }: { onNext: () => void }) {
               website
             </div>
             <button
-              onClick={verifyInstallation}
-              disabled={isVerifying}
               className="bg-button text-textColor py-3 px-6 rounded-md disabled:opacity-50"
+              disabled={isVerifying}
+              onClick={verifyInstallation}
             >
               {isVerifying ? 'Verifying...' : 'Verify Installation'}
             </button>
@@ -417,10 +419,10 @@ function VerifyStep({ onNext }: { onNext: () => void }) {
                 viewBox="0 0 24 24"
               >
                 <path
+                  d="M5 13l4 4L19 7"
                   strokeLinecap="round"
                   strokeLinejoin="round"
                   strokeWidth={2}
-                  d="M5 13l4 4L19 7"
                 />
               </svg>
             </div>
@@ -443,10 +445,10 @@ function VerifyStep({ onNext }: { onNext: () => void }) {
                 viewBox="0 0 24 24"
               >
                 <path
+                  d="M6 18L18 6M6 6l12 12"
                   strokeLinecap="round"
                   strokeLinejoin="round"
                   strokeWidth={2}
-                  d="M6 18L18 6M6 6l12 12"
                 />
               </svg>
             </div>
@@ -457,8 +459,8 @@ function VerifyStep({ onNext }: { onNext: () => void }) {
               Please make sure you've added the script correctly and try again
             </p>
             <button
-              onClick={() => setVerificationStatus('pending')}
               className="bg-button text-textColor py-2 px-4 rounded-md mt-2"
+              onClick={() => setVerificationStatus('pending')}
             >
               Try Again
             </button>
@@ -469,13 +471,13 @@ function VerifyStep({ onNext }: { onNext: () => void }) {
       {verificationStatus !== 'success' && (
         <div className="flex justify-center mt-4">
           <button
-            onClick={onNext}
             className="text-textColor opacity-70 hover:opacity-100"
+            onClick={onNext}
           >
             Skip verification for now
           </button>
         </div>
       )}
     </div>
-  );
+  )
 }

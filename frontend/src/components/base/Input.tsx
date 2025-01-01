@@ -1,18 +1,19 @@
-import { Input as BaseInput } from '@base-ui-components/react/input';
-import { cn } from '../../utils';
-import React from 'react';
+import React from 'react'
+import { Input as BaseInput } from '@base-ui-components/react/input'
+
+import { cn } from '@/utils'
 
 export interface InputProps extends BaseInput.Props {
-  label?: string;
-  error?: string;
-  rightSlot?: React.ReactElement;
+  error?: string
+  label?: string
+  rightSlot?: React.ReactElement
 }
 
 export default function Input({
+  className,
   error,
   label,
   rightSlot,
-  className,
   ...rest
 }: InputProps) {
   const input = (
@@ -23,13 +24,13 @@ export default function Input({
            placeholder:text-tertiaryLight p-[14px] py-[12.5px] leading-none rounded-md
            focus:outline-none focus:ring-2 focus:ring-textColor/10`,
 
-          className,
+          className
         )}
         {...rest}
       />
       {rightSlot}
     </div>
-  );
+  )
 
   return (
     <div className="flex flex-col">
@@ -43,5 +44,5 @@ export default function Input({
       )}
       {error && <span className="text-red text-sm mt-1">{error}</span>}
     </div>
-  );
+  )
 }
