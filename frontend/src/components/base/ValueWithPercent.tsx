@@ -24,7 +24,7 @@ export const ValueWithPercent = ({
   const formatValue = (val: string) => {
     if (isTime) return formatTime(Number(val))
     if (valueFormatter) return valueFormatter(val)
-    
+
     const numValue = Number(val)
     if (numValue > 999) return formatter.format(numValue)
     return val

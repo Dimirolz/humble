@@ -1,4 +1,3 @@
-// @ts-expect-error
 import { useState } from 'react'
 import {
   CategoryScale,
@@ -10,6 +9,7 @@ import {
   Title,
   Tooltip,
 } from 'chart.js'
+// @ts-expect-error
 import { Line } from 'react-chartjs-2'
 
 import { TopStat } from '@/api/dashboard'

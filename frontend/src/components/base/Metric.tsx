@@ -1,10 +1,11 @@
 import { ReactNode } from 'react'
+
 import { cn } from '@/utils/utils'
 
 export const MetricVariant = {
-  POSITIVE: 'positive',
   NEGATIVE: 'negative',
   NEUTRAL: 'neutral',
+  POSITIVE: 'positive',
 } as const
 
 export type MetricVariant = (typeof MetricVariant)[keyof typeof MetricVariant]
@@ -26,11 +27,11 @@ const variantStyles = {
 
 export const Metric = ({
   change,
+  className,
   icon,
   label,
   value,
   variant,
-  className,
 }: MetricProps) => {
   const plusSign = variant === MetricVariant.POSITIVE ? '+' : ''
   return (

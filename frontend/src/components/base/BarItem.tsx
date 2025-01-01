@@ -11,7 +11,7 @@ type BarItemProps = {
   percent?: number
 }
 
-function Flag({ code, className }: { code: string; className?: string }) {
+function Flag({ className, code }: { code: string; className?: string }) {
   return (
     <div className={cn('w-7 h-5', className)}>
       <img src={`/flags/${code.toLowerCase()}.png`} />
@@ -43,8 +43,10 @@ export const BarItem = ({
             src={`/icons/${icon}`}
           />
         )}
-        {isFlagIcon && <Flag code={title} className="w-7 h-5" />}
-        <span className="z-2">{isFlagIcon ? getCountryName(title) : title}</span>
+        {isFlagIcon && <Flag className="w-7 h-5" code={title} />}
+        <span className="z-2">
+          {isFlagIcon ? getCountryName(title) : title}
+        </span>
       </div>
       {isLong && (
         <div

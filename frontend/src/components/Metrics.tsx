@@ -1,4 +1,5 @@
 import { ReactNode } from 'react'
+
 import { TopStat } from '@/api/dashboard'
 import EngagementIcon from '@/assets/engagement.svg?react'
 import EyeIcon from '@/assets/eyeSmall.svg?react'
@@ -9,11 +10,11 @@ import { Metric } from '@/components/base/Metric'
 import { cn, formatTime } from '@/utils/utils'
 
 export const MetricType = {
+  ENGAGEMENT_RATE: 'engagement_rate',
   PAGEVIEWS: 'pageviews',
-  VISITORS: 'visitors',
   VIEWS_PER_VISIT: 'views_per_visit',
   VISIT_DURATION: 'visit_duration',
-  ENGAGEMENT_RATE: 'engagement_rate',
+  VISITORS: 'visitors',
 } as const
 
 export type MetricTypeKey = keyof typeof MetricType
@@ -27,29 +28,29 @@ type MetricConfig = {
 
 const metricConfigs: Record<MetricTypeValue, MetricConfig> = {
   [MetricType.PAGEVIEWS]: {
-    icon: <EyeIcon />,
     formatValue: formatCompactNumber,
+    icon: <EyeIcon />,
     order: 0,
   },
   [MetricType.VISITORS]: {
-    icon: <UserIcon />,
-    //
     formatValue: formatCompactNumber,
+    icon: <UserIcon />,
     order: 1,
   },
   [MetricType.VIEWS_PER_VISIT]: {
-    icon: <ReflectIcon />,
     formatValue: (value) => formatCompactNumber(value, { formatLimit: 0 }),
+    icon: <ReflectIcon />,
     order: 2,
   },
   [MetricType.VISIT_DURATION]: {
-    icon: <TimeIcon />,
     formatValue: formatTime,
+    icon: <TimeIcon />,
     order: 3,
   },
   [MetricType.ENGAGEMENT_RATE]: {
+    formatValue: (value) =>
+      `${formatCompactNumber(value, { formatLimit: 0 })}%`,
     icon: <EngagementIcon />,
-    formatValue: (value) => `${formatCompactNumber(value, { formatLimit: 0 })}%`,
     order: 4,
   },
 }
@@ -66,16 +67,18 @@ export const Metrics = ({ className, metrics }: MetricsProps) => {
   )
 
   return (
-    <section className={cn('flex rounded-3xl overflow-hidden gap-1', className)}>
+    <section
+      className={cn('flex rounded-3xl overflow-hidden gap-1', className)}
+    >
       {sortedMetrics.map((metric) => {
         const config = metricConfigs[metric.graph_metric]
         return (
           <Metric
-            key={metric.graph_metric}
+            change={config.formatValue(metric.change)}
             icon={config.icon}
+            key={metric.graph_metric}
             label={metric.name}
             value={config.formatValue(metric.value)}
-            change={config.formatValue(metric.change)}
             variant={getMetricVariant(metric.change)}
           />
         )
@@ -90,11 +93,18 @@ function getMetricVariant(change: number) {
 
 type FormatCompactNumberOptions = {
   formatLimit?: number
-  fractionDigits?: number 
+  fractionDigits?: number
   zeroValue?: string
 }
 
-function formatCompactNumber(value: number, { formatLimit = 1000, fractionDigits = 1, zeroValue = '0' }: FormatCompactNumberOptions = {}): string {
+function formatCompactNumber(
+  value: number,
+  {
+    formatLimit = 1000,
+    fractionDigits = 1,
+    zeroValue = '0',
+  }: FormatCompactNumberOptions = {}
+): string {
   const formatter = Intl.NumberFormat('en', {
     maximumFractionDigits: fractionDigits,
     minimumFractionDigits: fractionDigits,
@@ -104,7 +114,6 @@ function formatCompactNumber(value: number, { formatLimit = 1000, fractionDigits
   return Math.abs(value) >= formatLimit
     ? formatter.format(value)
     : value === 0
-    ? zeroValue
-    : (Math.floor(value * 100) / 100).toString()
+      ? zeroValue
+      : (Math.floor(value * 100) / 100).toString()
 }
-

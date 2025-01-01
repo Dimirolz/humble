@@ -1,8 +1,8 @@
 import { type ClassValue, clsx } from 'clsx'
 import { twMerge } from 'tailwind-merge'
-import countries from './countries.json'
 
 import { AnalyticsCount } from '@/api/dashboard'
+import countries from '@/utils/countries.json'
 
 export const cn = (...args: ClassValue[]) => {
   return twMerge(clsx(...args))

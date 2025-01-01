@@ -6,6 +6,7 @@
     "build": "rsbuild build",
     "dev": "rsbuild dev --open",
     "format": "prettier --write .",
+    "ts": "tsc --noEmit",
     "lint": "eslint .",
     "preview": "rsbuild preview"
   },
