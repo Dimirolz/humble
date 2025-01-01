@@ -25,3 +25,16 @@ export const calculatePercentages = (sources?: AnalyticsCount[]) => {
 export const getCountryName = (code: string) => {
   return countries[code as keyof typeof countries] || 'Unknown'
 }
+
+export function formatTime(seconds: number): string {
+  seconds = Math.floor(seconds)
+  const isNegative = seconds < 0
+  const absSeconds = Math.abs(seconds)
+  const minutes = Math.floor(absSeconds / 60)
+  const remainingSeconds = absSeconds % 60
+
+  const formatStr = (num: number) => (num < 10 ? `0${num}` : num.toString())
+  return `${isNegative ? '-' : ''}${formatStr(minutes)}:${formatStr(
+    remainingSeconds
+  )}`
+}

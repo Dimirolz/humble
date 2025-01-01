@@ -1,5 +1,4 @@
-import { formatTime } from '@/components/Metrics'
-import { cn } from '@/utils/utils'
+import { cn, formatTime } from '@/utils/utils'
 
 export const ValueWithPercent = ({
   className,

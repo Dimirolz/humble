@@ -1,47 +1,57 @@
 import { ReactNode } from 'react'
-
 import { cn } from '@/utils/utils'
+
+export const MetricVariant = {
+  POSITIVE: 'positive',
+  NEGATIVE: 'negative',
+  NEUTRAL: 'neutral',
+} as const
+
+export type MetricVariant = (typeof MetricVariant)[keyof typeof MetricVariant]
 
 type MetricProps = {
   icon: ReactNode
   label: string
   value: string
+  variant: MetricVariant
   change: string
-  changeValue: number
+  className?: string
+}
+
+const variantStyles = {
+  [MetricVariant.POSITIVE]: 'text-green bg-greenBg',
+  [MetricVariant.NEGATIVE]: 'text-red bg-redBg',
+  [MetricVariant.NEUTRAL]: 'text-textDark bg-tertiaryDark',
 }
 
 export const Metric = ({
   change,
-  changeValue,
   icon,
   label,
   value,
+  variant,
+  className,
 }: MetricProps) => {
-  const roundedChangeValue = Number(changeValue.toFixed(1))
-  const variant =
-    roundedChangeValue < 0
-      ? 'negative'
-      : roundedChangeValue === 0
-        ? 'neutral'
-        : 'positive'
-  const sign = roundedChangeValue <= 0 ? '' : '+'
+  const plusSign = variant === MetricVariant.POSITIVE ? '+' : ''
   return (
     <div
-      className={cn('flex bg-primary p-3 flex-1 items-center justify-center')}
+      className={cn(
+        'flex bg-primary p-3 flex-1 items-center justify-center',
+        className
+      )}
     >
       <div className="flex flex-col gap-1">
         <div className="flex gap-2 items-center">
-          <div>{icon}</div>
+          <div className="flex-shrink-0">{icon}</div>
           <span className="text-[22px] font-medium">{value}</span>
           <div
-            className={cn('leading-none p-[6px] rounded font-semibold', {
-              'text-green bg-greenBg': variant === 'positive',
-              'text-red bg-redBg': variant === 'negative',
-              'text-textDark bg-tertiaryDark': variant === 'neutral',
-            })}
+            className={cn(
+              'leading-none p-[6px] rounded font-semibold',
+              variantStyles[variant]
+            )}
           >
-            {sign}
-            {roundedChangeValue === 0 ? '0.0' : change}
+            {plusSign}
+            {change}
           </div>
         </div>
         <span className="tp-normal">{label}</span>
