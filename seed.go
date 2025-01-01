@@ -22,7 +22,7 @@ func seedPageviews() []*models.Event {
 	browsers := []string{"Chrome", "Firefox", "Safari", "Edge", "Opera", "Brave", "Vivaldi", "Yandex", "Samsung Internet"}
 	devices := []string{"desktop", "mobile", "tablet", "laptop"}
 	os := []string{"Windows", "macOS", "Linux", "iOS", "Android"}
-	countries := []string{"United States", "Canada", "United Kingdom", "Australia", "Germany", "France", "Japan", "China", "India", "Brazil", "Mexico", "Argentina", "Chile", "South Africa", "Egypt", "Nigeria", "Kenya", "Uganda", "Tanzania", "Zambia", "Zimbabwe"}
+	countries := []string{"US", "CA", "GB", "AU", "DE", "FR", "JP", "CN", "IN", "BR", "MX", "AR", "CL", "ZA", "EG", "NG", "KE", "UG", "TZ", "ZM", "ZW"}
 	cities := []string{"New York", "Los Angeles", "Chicago", "Houston", "Miami", "San Francisco", "Seattle", "Toronto", "London", "Paris", "Berlin", "Tokyo", "Sydney", "Mumbai", "Delhi", "Beijing", "Shanghai", "Cape Town", "Johannesburg", "Nairobi", "Lagos", "Abuja", "Kampala", "Dar es Salaam", "Lusaka", "Harare"}
 
 	utmMediums := []string{"cpc", "cpm", "cpa", "email", "display", "social", "referral"}

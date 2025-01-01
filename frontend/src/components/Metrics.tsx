@@ -7,7 +7,7 @@ import ReflectIcon from '@/assets/reflect.svg?react'
 import TimeIcon from '@/assets/timeQuarter.svg?react'
 import UserIcon from '@/assets/user.svg?react'
 import { Metric } from '@/components/base/Metric'
-import { cn } from '@/utils'
+import { cn } from '@/utils/utils'
 
 type MetricsProps = {
   className?: string

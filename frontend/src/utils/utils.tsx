@@ -1,5 +1,6 @@
 import { type ClassValue, clsx } from 'clsx'
 import { twMerge } from 'tailwind-merge'
+import countries from './countries.json'
 
 import { AnalyticsCount } from '@/api/dashboard'
 
@@ -19,4 +20,8 @@ export const calculatePercentages = (sources?: AnalyticsCount[]) => {
     ...source,
     Percent: parseInt(((source.Count / total) * 100).toFixed(2)),
   }))
+}
+
+export const getCountryName = (code: string) => {
+  return countries[code as keyof typeof countries] || 'Unknown'
 }

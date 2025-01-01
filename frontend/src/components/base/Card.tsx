@@ -1,7 +1,7 @@
 import { ReactNode } from 'react'
 
 import { ShowMoreButton } from '@/components/base/ShowMoreButton'
-import { cn } from '@/utils'
+import { cn } from '@/utils/utils'
 
 type CardProps = { className?: string; title: string; children?: ReactNode }
 

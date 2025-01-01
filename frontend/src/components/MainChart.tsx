@@ -13,7 +13,7 @@ import {
 import { Line } from 'react-chartjs-2'
 
 import { TopStat } from '@/api/dashboard'
-import { cn, exhaustiveCheck } from '@/utils'
+import { cn, exhaustiveCheck } from '@/utils/utils'
 
 ChartJS.register(
   Filler,

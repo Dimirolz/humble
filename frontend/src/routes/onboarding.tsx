@@ -9,7 +9,7 @@ import { signupRequest } from '@/api/auth'
 import { createWebsite } from '@/api/websites'
 import Input from '@/components/base/Input'
 import { PasswordInput } from '@/components/base/PasswordInput'
-import { cn } from '@/utils'
+import { cn } from '@/utils/utils'
 
 export const Route = createFileRoute('/onboarding')({
   component: Onboarding,

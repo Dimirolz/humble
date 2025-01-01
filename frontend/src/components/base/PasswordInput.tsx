@@ -2,7 +2,7 @@ import { useState } from 'react'
 
 import EyeIcon from '@/assets/eye.svg?react'
 import Input, { InputProps } from '@/components/base/Input'
-import { cn } from '@/utils'
+import { cn } from '@/utils/utils'
 
 export const PasswordInput = ({ ...rest }: InputProps) => {
   const [isVisiblePassword, setIsVisiblePassword] = useState(false)

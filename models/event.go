@@ -142,13 +142,14 @@ func NewPageview(request *Request, cache *sqlx.DB, geoDB *geoip2.Reader) (*Sessi
 	}
 
 	pageviewEvent := &Event{
-		EventType:        "pageview",
-		UserID:           userUUID,
-		SiteID:           request.SiteID,
-		Timestamp:        request.Timestamp,
-		Pathname:         request.Pathname,
-		Hostname:         request.Hostname,
-		Country:          record.Country.Names["en"],
+		EventType: "pageview",
+		UserID:    userUUID,
+		SiteID:    request.SiteID,
+		Timestamp: request.Timestamp,
+		Pathname:  request.Pathname,
+		Hostname:  request.Hostname,
+		Country:   record.Country.IsoCode,
+		// @TODO: not sure that using string is a good idea
 		City:             record.City.Names["en"],
 		ReferrerHostname: request.ReferrerHostname,
 		ReferrerPathname: request.ReferrerPathname,

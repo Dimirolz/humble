@@ -1,5 +1,5 @@
 import { formatTime } from '@/components/Metrics'
-import { cn } from '@/utils'
+import { cn } from '@/utils/utils'
 
 export const ValueWithPercent = ({
   className,
@@ -21,6 +21,16 @@ export const ValueWithPercent = ({
     minimumFractionDigits: 1,
     notation: 'compact',
   })
+
+  const formatValue = (val: string) => {
+    if (isTime) return formatTime(Number(val))
+    if (valueFormatter) return valueFormatter(val)
+    
+    const numValue = Number(val)
+    if (numValue > 999) return formatter.format(numValue)
+    return val
+  }
+
   return (
     <div className={cn('flex gap-2 items-center', className)}>
       <span
@@ -29,11 +39,7 @@ export const ValueWithPercent = ({
           { 'tp-16-normal': isShort }
         )}
       >
-        {isTime
-          ? formatTime(Number(value))
-          : valueFormatter
-            ? valueFormatter(value)
-            : formatter.format(Number(value))}
+        {formatValue(value)}
       </span>
       {percent && (
         <div className="flex justify-center items-center w-9 font-medium h-[28px] rounded bg-black33 group-hover:bg-tertiaryLight transition-all">
