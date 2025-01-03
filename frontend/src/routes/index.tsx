@@ -1,4 +1,4 @@
-import { createFileRoute, redirect } from '@tanstack/react-router'
+import { createFileRoute } from '@tanstack/react-router'
 import { z } from 'zod'
 
 import {
@@ -31,14 +31,6 @@ export const thirtyDaysAgoPretty = new Date(today.setDate(today.getDate() - 30))
   .split('T')[0]
 
 const searchSchema = z.object({
-  device: z.enum(['browsers', 'operating_system', 'device_sizes']).optional(),
-  from: z.string().optional(),
-  location: z.enum(['cities', 'countries']).optional(),
-  page: z.enum(['entry_pages', 'top_pages', 'exit_pages']).optional(),
-  to: z.string().optional(),
-})
-
-const searchSchemaWithDefaults = searchSchema.extend({
   device: z
     .enum(['browsers', 'operating_system', 'device_sizes'])
     .default('browsers'),
@@ -51,20 +43,15 @@ const searchSchemaWithDefaults = searchSchema.extend({
 })
 
 export const Route = createFileRoute('/')({
-  beforeLoad: ({ search }) => {
-    const parsed = searchSchemaWithDefaults.parse(search)
-    const hasChanges = Object.entries(parsed).some(
-      ([key, value]) => (search as any)[key] !== value
-    )
-
-    if (hasChanges) {
-      throw redirect({
-        search: parsed,
-        to: '/',
-      })
-    }
-  },
+  // could be interesting reading
+  // https://github.com/TanStack/router/issues/1701
+  validateSearch: (search) => searchSchema.parse(search),
+  // ORDER MATTERS HERE
+  // eslint-disable-next-line sort-keys-fix/sort-keys-fix
   component: Index,
+  loaderDeps: ({ search: { from, to } }) => ({ from: from!, to: to! }),
+  // ORDER MATTERS HERE
+  // eslint-disable-next-line sort-keys-fix/sort-keys-fix
   loader: async ({ context: { queryClient }, deps }) => {
     const from = deps.from ?? thirtyDaysAgoPretty
     const to = deps.to ?? todayPretty
@@ -77,8 +64,6 @@ export const Route = createFileRoute('/')({
     queryClient.prefetchQuery(sourcesQueryOptions(from, to))
     return queryClient.ensureQueryData(dashboardQueryOptions(from, to))
   },
-  loaderDeps: ({ search: { from, to } }) => ({ from, to }),
-  validateSearch: (search) => searchSchema.parse(search),
 })
 
 function Index() {

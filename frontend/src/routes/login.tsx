@@ -8,8 +8,6 @@ import { loginRequest } from '@/api/auth'
 import Input from '@/components/base/Input'
 import { PasswordInput } from '@/components/base/PasswordInput'
 
-import { thirtyDaysAgoPretty, todayPretty } from '.'
-
 export const Route = createFileRoute('/login')({
   component: Login,
 })
@@ -35,14 +33,7 @@ function Login() {
     mutationFn: loginRequest,
     onSuccess: () => {
       navigate({
-        search: {
-          device: 'browsers',
-          from: thirtyDaysAgoPretty,
-          location: 'cities',
-          page: 'entry_pages',
-          to: todayPretty,
-        },
-        to: '/',
+        to: '..',
       })
     },
   })

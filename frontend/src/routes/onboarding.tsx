@@ -34,7 +34,7 @@ function Onboarding() {
       setCurrentStep(steps[currentIndex + 1].id as OnboardingStep)
     } else {
       navigate({
-        to: '/',
+        to: '..',
       })
     }
   }

@@ -6,8 +6,6 @@ import { z } from 'zod'
 
 import { signupRequest } from '@/api/auth'
 
-import { thirtyDaysAgoPretty, todayPretty } from '.'
-
 export const Route = createFileRoute('/signup')({
   component: Signup,
 })
@@ -41,14 +39,7 @@ function Signup() {
     mutationFn: signupRequest,
     onSuccess: () => {
       navigate({
-        search: {
-          device: 'browsers',
-          from: thirtyDaysAgoPretty,
-          location: 'cities',
-          page: 'entry_pages',
-          to: todayPretty,
-        },
-        to: '/',
+        to: '..',
       })
     },
   })

@@ -88,7 +88,7 @@ function DaySelector() {
             from: getDateFromPeriod(option.value as '1d' | '1w' | '1m' | '1y'),
             to: getDateToPeriod(),
           })}
-          to="/"
+          to="."
         >
           {option.label}
         </Link>
