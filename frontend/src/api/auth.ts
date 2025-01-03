@@ -1,19 +1,10 @@
 import { apiClient } from '@/api/client'
 
 // API requests
-export const loginRequest = async (credentials: {
+export const loginRequest = (credentials: {
   email: string
   password: string
-}) => {
-  try {
-    await apiClient.post('api/login', { json: credentials })
-  } catch (error: any) {
-    const errorMessage =
-      (await error.response?.json().then((data: any) => data.message)) ||
-      'Login failed'
-    throw new Error(errorMessage)
-  }
-}
+}) => apiClient.post('api/login', { json: credentials })
 
 export const logoutRequest = () => apiClient.post('api/logout')
 

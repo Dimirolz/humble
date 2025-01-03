@@ -51,6 +51,18 @@ func main() {
 			return next(c)
 		}
 	})
+	e.HTTPErrorHandler = func(err error, c echo.Context) {
+		he, ok := err.(*echo.HTTPError)
+		if ok {
+			if he.Internal != nil {
+				c.Logger().Error(he.Internal)
+			}
+			c.JSON(he.Code, echo.Map{"message": he.Message})
+		} else {
+			c.Logger().Error(err)
+			c.JSON(http.StatusInternalServerError, echo.Map{"message": "Internal server error"})
+		}
+	}
 
 	// TODO: I'm not sure about sending everywhere directly depot
 	ingestHandler := handlers.NewIngestHandler(dp, buffer)

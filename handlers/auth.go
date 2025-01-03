@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/base64"
 	"net/http"
+	"strings"
 
 	"github.com/Dimirolz/humble/depot"
 	"github.com/Dimirolz/humble/payloads"
@@ -38,39 +39,42 @@ func (h *AuthHandler) HandleCreateUser(c echo.Context) error {
 
 	hashedPassword, err := bcrypt.GenerateFromPassword([]byte(userData.Password), bcrypt.DefaultCost)
 	if err != nil {
-		return echo.NewHTTPError(http.StatusInternalServerError, "Error hashing password")
+		return echo.NewHTTPError(http.StatusInternalServerError, "Error hashing password").SetInternal(err)
 	}
 
 	tx, err := h.db.BeginTx(context.Background(), nil)
 	if err != nil {
-		return echo.NewHTTPError(http.StatusInternalServerError, "Error starting transaction")
+		return echo.NewHTTPError(http.StatusInternalServerError, "Error starting transaction").SetInternal(err)
 	}
 	defer tx.Rollback()
 
 	// Insert user
 	result, err := tx.ExecContext(context.Background(), "INSERT INTO users(email, password) VALUES(?, ?)", userData.Email, hashedPassword)
 	if err != nil {
-		return echo.NewHTTPError(http.StatusInternalServerError, "Error creating user")
+		if strings.Contains(err.Error(), "UNIQUE constraint failed: users.email") {
+			return echo.NewHTTPError(http.StatusBadRequest, "Email already exists").SetInternal(err)
+		}
+		return echo.NewHTTPError(http.StatusInternalServerError, "Error creating user").SetInternal(err)
 	}
 
 	userID, err := result.LastInsertId()
 	if err != nil {
-		return echo.NewHTTPError(http.StatusInternalServerError, "Error getting user ID")
+		return echo.NewHTTPError(http.StatusInternalServerError, "Error getting user ID").SetInternal(err)
 	}
 
 	// Generate and store session
 	token, err := generateToken()
 	if err != nil {
-		return echo.NewHTTPError(http.StatusInternalServerError, "Error generating token")
+		return echo.NewHTTPError(http.StatusInternalServerError, "Error generating token").SetInternal(err)
 	}
 
 	_, err = tx.ExecContext(context.Background(), "INSERT INTO sessions(token, user_id) VALUES(?, ?)", token, userID)
 	if err != nil {
-		return echo.NewHTTPError(http.StatusInternalServerError, "Error creating session")
+		return echo.NewHTTPError(http.StatusInternalServerError, "Error creating session").SetInternal(err)
 	}
 
 	if err := tx.Commit(); err != nil {
-		return echo.NewHTTPError(http.StatusInternalServerError, "Error committing transaction")
+		return echo.NewHTTPError(http.StatusInternalServerError, "Error committing transaction").SetInternal(err)
 	}
 
 	setAuthCookie(c, token)
@@ -80,7 +84,7 @@ func (h *AuthHandler) HandleCreateUser(c echo.Context) error {
 func (h *AuthHandler) HandleLogin(c echo.Context) error {
 	var loginData payloads.LoginPayload
 	if err := c.Bind(&loginData); err != nil {
-		return echo.NewHTTPError(http.StatusBadRequest, "Error decoding request body")
+		return echo.NewHTTPError(http.StatusBadRequest, "Error decoding request body").SetInternal(err)
 	}
 
 	var storedPassword string
@@ -90,7 +94,7 @@ func (h *AuthHandler) HandleLogin(c echo.Context) error {
 		if err == sql.ErrNoRows {
 			return echo.NewHTTPError(http.StatusUnauthorized, "Invalid credentials")
 		}
-		return echo.NewHTTPError(http.StatusInternalServerError, "Error querying database")
+		return echo.NewHTTPError(http.StatusInternalServerError, "Error querying database").SetInternal(err)
 	}
 
 	if err := bcrypt.CompareHashAndPassword([]byte(storedPassword), []byte(loginData.Password)); err != nil {
@@ -100,12 +104,12 @@ func (h *AuthHandler) HandleLogin(c echo.Context) error {
 	// Generate and store session
 	token, err := generateToken()
 	if err != nil {
-		return echo.NewHTTPError(http.StatusInternalServerError, "Error generating token")
+		return echo.NewHTTPError(http.StatusInternalServerError, "Error generating token").SetInternal(err)
 	}
 
 	_, err = h.db.ExecContext(context.Background(), "INSERT INTO sessions(token, user_id) VALUES(?, ?)", token, userID)
 	if err != nil {
-		return echo.NewHTTPError(http.StatusInternalServerError, "Error creating session")
+		return echo.NewHTTPError(http.StatusInternalServerError, "Error creating session").SetInternal(err)
 	}
 
 	setAuthCookie(c, token)
@@ -118,7 +122,7 @@ func (h *AuthHandler) HandleLogout(c echo.Context) error {
 		// Delete session from database
 		_, err = h.db.ExecContext(context.Background(), "DELETE FROM sessions WHERE token = ?", cookie.Value)
 		if err != nil {
-			return echo.NewHTTPError(http.StatusInternalServerError, "Error deleting session")
+			return echo.NewHTTPError(http.StatusInternalServerError, "Error deleting session").SetInternal(err)
 		}
 	}
 
@@ -129,20 +133,20 @@ func (h *AuthHandler) HandleLogout(c echo.Context) error {
 func (h *AuthHandler) HandleLogoutAll(c echo.Context) error {
 	cookie, err := c.Cookie("auth_token")
 	if err != nil {
-		return echo.NewHTTPError(http.StatusUnauthorized, "Missing auth token")
+		return echo.NewHTTPError(http.StatusUnauthorized, "Missing auth token").SetInternal(err)
 	}
 
 	// Get user ID from session
 	var userID int
 	err = h.db.QueryRow("SELECT user_id FROM sessions WHERE token = ?", cookie.Value).Scan(&userID)
 	if err != nil {
-		return echo.NewHTTPError(http.StatusUnauthorized, "Invalid session")
+		return echo.NewHTTPError(http.StatusUnauthorized, "Invalid session").SetInternal(err)
 	}
 
 	// Delete all sessions for the user
 	_, err = h.db.ExecContext(context.Background(), "DELETE FROM sessions WHERE user_id = ?", userID)
 	if err != nil {
-		return echo.NewHTTPError(http.StatusInternalServerError, "Error deleting sessions")
+		return echo.NewHTTPError(http.StatusInternalServerError, "Error deleting sessions").SetInternal(err)
 	}
 
 	clearAuthCookie(c)
@@ -186,7 +190,7 @@ func AuthMiddleware(next echo.HandlerFunc) echo.HandlerFunc {
 	return func(c echo.Context) error {
 		cookie, err := c.Cookie("auth_token")
 		if err != nil {
-			return echo.NewHTTPError(http.StatusUnauthorized, "Missing auth token")
+			return echo.NewHTTPError(http.StatusUnauthorized, "Missing auth token").SetInternal(err)
 		}
 
 		// Get user ID from session
@@ -200,7 +204,7 @@ func AuthMiddleware(next echo.HandlerFunc) echo.HandlerFunc {
 			if err == sql.ErrNoRows {
 				return echo.NewHTTPError(http.StatusUnauthorized, "Invalid session")
 			}
-			return echo.NewHTTPError(http.StatusInternalServerError, "Error querying session")
+			return echo.NewHTTPError(http.StatusInternalServerError, "Error querying session").SetInternal(err)
 		}
 
 		c.Set(userIDKey, userID)

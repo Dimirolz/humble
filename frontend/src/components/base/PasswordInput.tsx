@@ -17,6 +17,7 @@ export const PasswordInput = ({ ...rest }: InputProps) => {
         { 'text-textColor': isVisiblePassword }
       )}
       onClick={toggleIsVisiblePassword}
+      tabIndex={-1}
       type="button"
     >
       <EyeIcon />
