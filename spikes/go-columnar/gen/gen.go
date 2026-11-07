@@ -229,10 +229,10 @@ func genDay(rows, siteIdx, day int) ([]Event, []Session) {
 	for len(events) < quota {
 		seq++
 		userIdx := uint64(r.IntN(users))
-		userID := uuidFrom(key^userIdx, key^userIdx<<1)
+		userID := uuidFrom(mix(key)+userIdx, mix(key+1)+userIdx)
 		ur := rand.New(rand.NewPCG(key, userIdx)) // a user's device and location are stable
 		s := Session{
-			SessionID:      uuidFrom(key^(seq<<20)^1, key^(seq<<20)^2),
+			SessionID:      uuidFrom(mix(key+2)+seq, mix(key+3)+seq),
 			Hostname:       site.Host,
 			SiteID:         site.ID,
 			UserID:         userID,

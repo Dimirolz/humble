@@ -40,6 +40,15 @@ func load(dir string) (labels []string, data map[string]map[string]bench.Report)
 	return
 }
 
+// approxCols lists the result columns that depend on approx_count_distinct. Every
+// other column must match the naive store within rounding.
+var approxCols = map[string]map[int]bool{
+	"unique_visitors":       {0: true},
+	"visitors_per_day":      {0: true},
+	"filtered_country_path": {1: true},
+	"utm_campaigns_join":    {0: true, 3: true, 5: true}, // visitors, engagement (approx denominator), visitors %
+}
+
 func cell(v float64, f string) string {
 	if v == 0 {
 		return "-"
@@ -123,7 +132,7 @@ func main() {
 		var issues []string
 		for k, want := range base {
 			got := res[k]
-			approx := strings.HasPrefix(k, "unique_visitors/") || strings.HasPrefix(k, "visitors_per_day") || strings.HasPrefix(k, "filtered") || strings.HasPrefix(k, "utm_campaigns")
+			approx := approxCols[k[:strings.Index(k, "/")]]
 			if len(got) != len(want) {
 				bad++
 				issues = append(issues, fmt.Sprintf("%s: %d rows vs %d", k, len(got), len(want)))
@@ -138,7 +147,7 @@ func main() {
 				for j := range want[i].Vals {
 					a, b := got[i].Vals[j], want[i].Vals[j]
 					rel := math.Abs(a-b) / math.Max(math.Abs(b), 1e-9)
-					if approx {
+					if approx[j] {
 						approxMax = math.Max(approxMax, rel)
 						perQuery[k] = math.Max(perQuery[k], rel)
 					} else if math.Abs(a-b) > 0.011 && rel > 1e-5 {
@@ -149,7 +158,7 @@ func main() {
 			}
 		}
 		sort.Strings(issues)
-		fmt.Printf("- %s: %d/%d result sets differ; max deviation in approximate columns %.1f%%\n", l, bad, len(base), approxMax*100)
+		fmt.Printf("- %s: %d differing values in non-approximate columns across %d result sets; max deviation in approximate columns %.1f%%\n", l, bad, len(base), approxMax*100)
 		for _, s := range issues {
 			fmt.Println("  -", s)
 		}
