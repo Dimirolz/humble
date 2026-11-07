@@ -38,7 +38,23 @@ func usage() {
 	os.Exit(2)
 }
 
+// envConfig lets the benchmark scripts compare encodings with one binary.
+func envConfig() {
+	switch os.Getenv("HSTORE_CODEC") {
+	case "fixed":
+		store.DefaultCodec = store.CodecFixedZstd
+	case "packed":
+		store.DefaultCodec = store.CodecPacked
+	case "packedzstd":
+		store.DefaultCodec = store.CodecPackedZstd
+	}
+	if v := os.Getenv("HSTORE_BLOCK"); v != "" {
+		fmt.Sscan(v, &store.BlockRows)
+	}
+}
+
 func main() {
+	envConfig()
 	if len(os.Args) < 3 {
 		usage()
 	}

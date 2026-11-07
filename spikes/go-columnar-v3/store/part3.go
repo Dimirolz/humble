@@ -31,7 +31,7 @@ import (
 var BlockRows = 1 << 16
 
 // DefaultCodec is the integer column encoding of new parts.
-var DefaultCodec = CodecFixedZstd
+var DefaultCodec = CodecPacked
 
 const userChunk = 4096
 
