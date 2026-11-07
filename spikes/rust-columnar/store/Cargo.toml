@@ -1,0 +1,17 @@
+[package]
+name = "hstore"
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+crc32c = "0.6"
+zstd = { version = "0.13", default-features = false }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["raw_value"] }
+sha2 = "0.10"
+tz-rs = "0.7"
+rayon = "1"
+parking_lot = "0.12"
+
+[dev-dependencies]
+proptest = "1"
