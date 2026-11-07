@@ -101,6 +101,7 @@ const (
 	kindEvent uint8 = 1
 	kindTomb  uint8 = 2
 	kindSeal  uint8 = 3
+	kindMark  uint8 = 4 // "everything up to this LSN was fsynced before this frame was written"
 )
 
 // Tombstone drops events with a lower LSN whose site matches (empty = all sites) and
@@ -123,6 +124,7 @@ type record struct {
 	lsn  uint64
 	ev   Event     // kindEvent
 	tomb Tombstone // kindTomb
+	durable uint64 // kindMark
 
 	siteBytes []byte // peekRecord only: the event's site, a view of the frame
 }
@@ -169,6 +171,12 @@ func appendSeal(b []byte, lsn uint64) []byte {
 	return binary.AppendUvarint(b, lsn)
 }
 
+func appendMark(b []byte, lsn, durable uint64) []byte {
+	b = append(b, kindMark)
+	b = binary.AppendUvarint(b, lsn)
+	return binary.AppendUvarint(b, durable)
+}
+
 var errDecode = errors.New("malformed record")
 
 func readStr(b []byte) (string, []byte, error) {
@@ -199,6 +207,12 @@ func decodeRecord(b []byte) (record, error) {
 		if len(b) != 0 {
 			return r, errDecode
 		}
+	case kindMark:
+		v, k := binary.Uvarint(b)
+		if k <= 0 || k != len(b) || v >= lsn {
+			return r, errDecode
+		}
+		r.durable = v
 	case kindTomb:
 		if r.tomb.Site, b, err = readStr(b); err != nil {
 			return r, err

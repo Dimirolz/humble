@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"os"
 	"fmt"
 	"hash/crc32"
 	"path/filepath"
@@ -26,6 +27,8 @@ type Options struct {
 	SegmentBytes    int64 // log segment size, default 64 MiB
 	CacheBytes      int   // cache of dictionaries (and of v1/v2 columns), default 16 MiB
 	AutoCompactRows int   // compact when the tail reaches this many rows; 0 = only explicit
+	// ScrubOnOpen checks the whole log's checksums in the background after Open; see ScrubLog.
+	ScrubOnOpen bool
 	NoCompressLog   bool  // keep sealed segments raw
 	NoUpgrade       bool  // do not rebuild older-version parts on open (tests)
 }
@@ -82,6 +85,8 @@ func cloneParts(in map[string]map[int64]*part) map[string]map[int64]*part {
 // Store is safe for concurrent use.
 type Store struct {
 	rebuiltOnOpen bool
+	scrubErr      atomic.Pointer[error]
+	scrubWG       sync.WaitGroup
 	dir           string
 	fs            FS
 	opts          Options
@@ -287,6 +292,13 @@ func Open(dir string, opts Options) (*Store, error) {
 	s.durable = w.next - 1
 	w.onDurable = s.onDurable
 	w.start()
+	if opts.ScrubOnOpen {
+		s.scrubWG.Add(1)
+		go func() {
+			defer s.scrubWG.Done()
+			s.ScrubLog()
+		}()
+	}
 	if rt != nil {
 		s.compactMu.Lock()
 		failpoint("rebuild-start")
@@ -318,6 +330,63 @@ func Open(dir string, opts Options) (*Store, error) {
 		return nil, err
 	}
 	return s, nil
+}
+
+// ScrubLog checks every segment of the log, cheaply where it can: startup skips sealed segments
+// wholly covered by parts, so without this a damaged one stays unnoticed until a rebuild needs it.
+// Queries do not read those segments, so damage does not stop the store: the result is reported
+// here and by LogHealth. Segments being rewritten at that moment are checked by the next scrub.
+func (s *Store) ScrubLog() error {
+	s.mu.RLock()
+	durable := s.durable
+	s.mu.RUnlock()
+	err := scrubLog(s.fs, s.logDir(), durable)
+	if err != nil {
+		s.scrubErr.Store(&err)
+	} else {
+		s.scrubErr.Store(nil)
+	}
+	return err
+}
+
+// LogHealth returns what the last scrub found.
+func (s *Store) LogHealth() error {
+	if e := s.scrubErr.Load(); e != nil {
+		return *e
+	}
+	return nil
+}
+
+func scrubLog(fs FS, dir string, durable uint64) error {
+	segs, err := listSegments(fs, dir)
+	if err != nil {
+		return err
+	}
+	var buf []byte
+	for i, sg := range segs {
+		if i < len(segs)-1 {
+			if buf, err = scrubSealed(fs, dir, sg, buf); err != nil && !errors.Is(err, os.ErrNotExist) {
+				return err
+			}
+			continue
+		}
+		data, err := readSegment(fs, dir, sg)
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if len(data) < segHeaderSize {
+			return nil
+		}
+		last := sg.base - 1
+		scanFrames(data[segHeaderSize:], func(r record) error { last = r.lsn; return nil })
+		if sg.base <= durable && last < durable {
+			return fmt.Errorf("%w: segment %s ends at LSN %d, but %d is durable", ErrCorrupt, sg.name, last, durable)
+		}
+	}
+	return nil
 }
 
 // replayTailBytes: a log without a manifest larger than this is not replayed into the tail.
@@ -1023,6 +1092,7 @@ func (s *Store) Repair() error { return s.Rebuild() }
 // Close stops the writer. Acknowledged events are already durable.
 func (s *Store) Close() error {
 	s.bgWG.Wait()
+	s.scrubWG.Wait()
 	s.compactMu.Lock()
 	defer s.compactMu.Unlock()
 	s.mu.Lock()
@@ -1045,13 +1115,19 @@ type Stats struct {
 	// The data is still right, but after a crash this means an ordering bug: a correct store never
 	// needs it, so the power-loss test asserts it stays false.
 	RebuiltOnOpen bool
+	// TornBytes: Open cut a tail off the active segment, kept in a .torn-* file. TornValidFrames > 0
+	// is the case worth a look: frames that were intact behind the damage. That happens with
+	// reordered writes in a crash; it also happens if a bit flipped in the final batch before a
+	// crash, the one case no later frame can prove acknowledged.
+	TornBytes       int64
+	TornValidFrames int
 }
 
 // Stats returns current counters.
 func (s *Store) Stats() Stats {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	st := Stats{TailRows: s.tailRows, Watermark: s.watermark, Durable: s.durable, RebuiltOnOpen: s.rebuiltOnOpen}
+	st := Stats{TailRows: s.tailRows, Watermark: s.watermark, Durable: s.durable, RebuiltOnOpen: s.rebuiltOnOpen, TornBytes: s.w.tornBytes, TornValidFrames: s.w.tornValidFrames}
 	for _, days := range s.snap.parts {
 		for _, p := range days {
 			st.Parts++

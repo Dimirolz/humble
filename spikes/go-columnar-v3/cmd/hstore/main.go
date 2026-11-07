@@ -199,6 +199,13 @@ func main() {
 		die(s.Rebuild())
 		fmt.Println("rebuilt in", time.Since(t0), fmt.Sprintf("%+v", s.Stats()))
 		die(s.Close())
+	case "scrub":
+		s, err := store.Open(dir, store.Options{})
+		die(err)
+		t0 := time.Now()
+		die(s.ScrubLog())
+		fmt.Println("log checksums ok in", time.Since(t0))
+		die(s.Close())
 	case "verify":
 		s, err := store.Open(dir, store.Options{})
 		die(err)

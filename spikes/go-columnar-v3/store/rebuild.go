@@ -276,6 +276,10 @@ func peekRecord(p []byte, r *record) error {
 		if len(b) != 0 {
 			return errDecode
 		}
+	case kindMark:
+		if _, err := decodeRecord(p); err != nil {
+			return err
+		}
 	case kindTomb:
 		full, err := decodeRecord(p)
 		if err != nil {

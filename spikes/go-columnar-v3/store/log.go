@@ -195,6 +195,11 @@ type wal struct {
 	seq    uint64
 	size   int64
 	next   uint64 // next LSN
+	synced uint64 // the last LSN known to be fsynced
+	marked uint64 // the largest durable LSN written in a mark
+
+	tornBytes       int64 // recovery cut this many bytes off the active segment
+	tornValidFrames int   // and this many of the frames in them looked valid
 
 	onDurable func(recs []durableRec, lastLSN uint64)
 
@@ -321,6 +326,15 @@ func recoverLog(fs FS, dir string, after uint64, segSize int64, fn func(record) 
 			if s.zst || sealed {
 				return nil, fmt.Errorf("%w: segment %s: trailing garbage after a seal or in a compressed segment", ErrCorrupt, s.name)
 			}
+			// Decide before touching anything: a refusal must leave the log as it found it.
+			proof, valid := inspectTail(body[n:], maxl)
+			if proof {
+				return nil, fmt.Errorf("%w: segment %s: bad frame at offset %d, and later frames show it was acknowledged", ErrCorrupt, s.name, n+segHeaderSize)
+			}
+			if maxl < after {
+				return nil, fmt.Errorf("%w: segment %s: bad frame at offset %d, below the manifest watermark %d", ErrCorrupt, s.name, n+segHeaderSize, after)
+			}
+			w.tornBytes, w.tornValidFrames = int64(len(body)-n), valid
 			// A torn tail. Nothing past the last fsync was acknowledged. Keep the bytes for forensics.
 			torn := filepath.Join(dir, fmt.Sprintf("%s.torn-%d", s.name, segHeaderSize+n))
 			if err := writeFileAtomic(fs, torn, body[n:], "torn"); err != nil {
@@ -363,8 +377,39 @@ func recoverLog(fs FS, dir string, after uint64, segSize int64, fn func(record) 
 			return nil, err
 		}
 		w.active, w.seq, w.size = f, lastSeg.seq, int64(len(lastBody))
+		// What recovery read may be in the page cache only; marks must not claim it before this.
+		if err := f.Sync(); err != nil {
+			f.Close()
+			return nil, err
+		}
 	}
+	w.synced, w.marked = lastLSN, lastLSN
 	return w, nil
+}
+
+// inspectTail looks at the bytes after the last good frame (LSN lastGood) of the active segment. A
+// torn write can leave valid frames behind garbage, so a valid frame alone proves nothing. But a
+// mark claiming a durable LSN above lastGood does: what follows lastGood had been fsynced, and only
+// a later corruption can have damaged it. It returns that proof and the number of valid frames.
+func inspectTail(tail []byte, lastGood uint64) (proof bool, valid int) {
+	for off := 0; off+8 <= len(tail); {
+		n := binary.LittleEndian.Uint32(tail[off:])
+		if n >= 2 && n <= maxFrame && uint64(n) <= uint64(len(tail)-off-8) {
+			p := tail[off+8 : off+8+int(n)]
+			if crc32.Checksum(p, castagnoli) == binary.LittleEndian.Uint32(tail[off+4:]) {
+				if r, err := decodeRecord(p); err == nil && r.lsn > lastGood {
+					valid++
+					if r.kind == kindMark && r.durable > lastGood {
+						return true, valid
+					}
+					off += 8 + int(n)
+					continue
+				}
+			}
+		}
+		off++
+	}
+	return false, valid
 }
 
 func (w *wal) createSegment() error {
@@ -469,6 +514,15 @@ func (w *wal) commit(batch []*appendReq) error {
 	lsn := w.next
 	rotate := false
 	for _, r := range batch {
+		if r.tomb != nil || len(r.events) > 0 {
+			payload = appendMark(payload[:0], lsn, w.synced)
+			b = appendFrame(b, payload)
+			w.marked = w.synced
+			lsn++
+			break
+		}
+	}
+	for _, r := range batch {
 		r.lsn = lsn
 		rotate = rotate || r.rotate
 		if r.tomb != nil {
@@ -516,6 +570,7 @@ func (w *wal) commit(batch []*appendReq) error {
 	failpoint("wal-after-fsync")
 	w.size += int64(len(b))
 	w.next = lsn
+	w.synced = lsn - 1
 	recs := make([]durableRec, len(batch))
 	for i, r := range batch {
 		recs[i] = durableRec{r}
@@ -549,10 +604,17 @@ func (w *wal) rotate() error {
 func (w *wal) close() error {
 	close(w.stop)
 	<-w.done
-	if w.active != nil {
-		return w.active.Close()
+	if w.active == nil {
+		return nil
 	}
-	return nil
+	// A last mark, so that a clean shutdown also protects the final batch.
+	if w.err() == nil && w.marked < w.synced {
+		frame := appendFrame(nil, appendMark(nil, w.next, w.synced))
+		if _, err := w.active.Write(frame); err == nil {
+			w.active.Sync()
+		}
+	}
+	return w.active.Close()
 }
 
 // compressSealed zstd-compresses sealed segments. The compressed file holds the same bytes;
@@ -571,7 +633,7 @@ func compressSealed(fs FS, dir string, activeSeq uint64) error {
 			return err
 		}
 		enc := newEncoder()
-		out := enc.EncodeAll(data, nil)
+		out := appendSegTrailer(enc.EncodeAll(data, nil))
 		encoderPool.Put(enc)
 		path := filepath.Join(dir, s.name)
 		if err := writeFileAtomic(fs, path+".zst", out, "seg-compress"); err != nil {
@@ -583,6 +645,94 @@ func compressSealed(fs FS, dir string, activeSeq uint64) error {
 		}
 	}
 	return fs.SyncDir(dir)
+}
+
+// A compressed segment ends in a zstd skippable frame holding the CRC-32C of everything before it,
+// so a scrub can check a sealed segment without decompressing it. Decoders skip the frame.
+const (
+	segTrailerSize  = 16
+	segTrailerMagic = 0x184D2A5E
+	segTrailerTag   = "HCRC"
+)
+
+func appendSegTrailer(b []byte) []byte {
+	crc := crc32.Checksum(b, castagnoli)
+	b = binary.LittleEndian.AppendUint32(b, segTrailerMagic)
+	b = binary.LittleEndian.AppendUint32(b, 8)
+	b = append(b, segTrailerTag...)
+	return binary.LittleEndian.AppendUint32(b, crc)
+}
+
+// scrubSealed checks one sealed segment; buf is reused between calls.
+func scrubSealed(fs FS, dir string, s segInfo, buf []byte) ([]byte, error) {
+	if s.zst {
+		ok, err := scrubTrailer(fs, filepath.Join(dir, s.name), &buf)
+		if err != nil {
+			return buf, fmt.Errorf("segment %s: %w", s.name, err)
+		}
+		if ok {
+			return buf, nil
+		}
+	}
+	// No trailer (written before there were any), or not compressed: read every frame.
+	data, err := readSegment(fs, dir, s)
+	if err != nil {
+		return buf, fmt.Errorf("%w: segment %s: %v", ErrCorrupt, s.name, err)
+	}
+	if _, _, err := parseSegHeader(data); err != nil {
+		return buf, fmt.Errorf("%w: segment %s: %v", ErrCorrupt, s.name, err)
+	}
+	sealed := false
+	body := data[segHeaderSize:]
+	n, _ := scanFrames(body, func(r record) error {
+		sealed = sealed || r.kind == kindSeal
+		return nil
+	})
+	if n != len(body) || !sealed {
+		return buf, fmt.Errorf("%w: segment %s: bad frame at offset %d", ErrCorrupt, s.name, n+segHeaderSize)
+	}
+	return buf, nil
+}
+
+// scrubTrailer reports false if the file has no trailer, and ErrCorrupt if the checksum differs.
+func scrubTrailer(fs FS, path string, buf *[]byte) (bool, error) {
+	f, err := fs.Open(path)
+	if err != nil {
+		return false, err
+	}
+	defer f.Close()
+	size, err := f.Size()
+	if err != nil {
+		return false, err
+	}
+	if size < segTrailerSize {
+		return false, nil
+	}
+	var tr [segTrailerSize]byte
+	if _, err := f.ReadAt(tr[:], size-segTrailerSize); err != nil {
+		return false, err
+	}
+	if binary.LittleEndian.Uint32(tr[0:]) != segTrailerMagic || binary.LittleEndian.Uint32(tr[4:]) != 8 || string(tr[8:12]) != segTrailerTag {
+		// A flip may have hit the trailer itself; reading the frames decides.
+		return false, nil
+	}
+	if cap(*buf) < 1<<20 {
+		*buf = make([]byte, 1<<20)
+	}
+	b := (*buf)[:1<<20]
+	crc := uint32(0)
+	for off, end := int64(0), size-segTrailerSize; off < end; {
+		n := min(int64(len(b)), end-off)
+		if _, err := f.ReadAt(b[:n], off); err != nil {
+			return false, err
+		}
+		crc = crc32.Update(crc, castagnoli, b[:n])
+		off += n
+	}
+	if crc != binary.LittleEndian.Uint32(tr[12:]) {
+		return false, fmt.Errorf("%w: checksum mismatch", ErrCorrupt)
+	}
+	return true, nil
 }
 
 // ScanLog walks every record in the log, verifying all checksums. Used by rebuild and verify.
@@ -705,7 +855,7 @@ func gcSegment(fs FS, dir string, s segInfo, dead func(r record) bool) error {
 	path := filepath.Join(dir, s.name)
 	if s.zst {
 		enc := newEncoder()
-		raw = enc.EncodeAll(raw, nil)
+		raw = appendSegTrailer(enc.EncodeAll(raw, nil))
 		encoderPool.Put(enc)
 	}
 	return writeFileAtomic(fs, path, raw, "log-gc")

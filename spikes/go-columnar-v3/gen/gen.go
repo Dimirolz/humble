@@ -8,7 +8,9 @@ import (
 	"fmt"
 	"math"
 	"math/rand/v2"
+	"os"
 	"sort"
+	"strconv"
 	"time"
 
 	"github.com/Dimirolz/humble/spikes/go-columnar-v3/store"
@@ -256,7 +258,18 @@ func genDay(rows, siteIdx, day int) []arriving {
 // Walk calls fn with batches of events in arrival order, one UTC day of arrivals at a time, in order
 // across all sites. Sessions cross midnight; late events arrive in a later batch than their TS.
 // The slice is reused; fn must not keep it.
-func Walk(rows int, fn func(batch []store.Event) error) error {
+func Walk(rows int, fn0 func(batch []store.Event) error) error {
+	fn := fn0
+	// The high-cardinality case of the spike: every pageview gets one of N paths, uniformly.
+	if n, _ := strconv.Atoi(os.Getenv("HSTORE_HIGHCARD_PATHS")); n > 0 {
+		fn = func(batch []store.Event) error {
+			for i := range batch {
+				x := mix(uint64(batch[i].TS)^uint64(batch[i].User[0])<<32) % uint64(n)
+				batch[i].Strs[store.DimPath] = "/hc/" + strconv.FormatUint(x, 10)
+			}
+			return fn0(batch)
+		}
+	}
 	var carry []arriving
 	var out []store.Event
 	for d := 0; d < Days; d++ {
