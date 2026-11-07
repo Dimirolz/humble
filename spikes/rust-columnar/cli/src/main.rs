@@ -1,9 +1,56 @@
 //! rstore: the Rust store's command line, mirroring Go's cmd/hstore (same commands, flags, env knobs
 //! and metric names) plus `serve` (JSON lines for the harness) and `crashworker`.
 
-#[cfg(feature = "mimalloc")]
+#[cfg(feature = "jemalloc")]
+#[global_allocator]
+static GLOBAL: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
+
+#[cfg(all(feature = "mimalloc", not(feature = "countalloc"), not(feature = "jemalloc")))]
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
+/// Allocation accounting for `bench-allocs` (a separate build: the counters cost a few atomics per
+/// allocation). Counts calls and bytes, and tracks live and peak-live heap bytes.
+#[cfg(feature = "countalloc")]
+pub mod counting {
+    use std::alloc::{GlobalAlloc, Layout};
+    use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+    pub static ALLOCS: AtomicU64 = AtomicU64::new(0);
+    pub static BYTES: AtomicU64 = AtomicU64::new(0);
+    pub static LIVE: AtomicU64 = AtomicU64::new(0);
+    pub static PEAK: AtomicU64 = AtomicU64::new(0);
+    pub struct Counting;
+    fn add(n: usize) {
+        ALLOCS.fetch_add(1, Relaxed);
+        BYTES.fetch_add(n as u64, Relaxed);
+        let l = LIVE.fetch_add(n as u64, Relaxed) + n as u64;
+        PEAK.fetch_max(l, Relaxed);
+    }
+    unsafe impl GlobalAlloc for Counting {
+        unsafe fn alloc(&self, l: Layout) -> *mut u8 {
+            add(l.size());
+            mimalloc::MiMalloc.alloc(l)
+        }
+        unsafe fn alloc_zeroed(&self, l: Layout) -> *mut u8 {
+            add(l.size());
+            mimalloc::MiMalloc.alloc_zeroed(l)
+        }
+        unsafe fn dealloc(&self, p: *mut u8, l: Layout) {
+            LIVE.fetch_sub(l.size() as u64, Relaxed);
+            mimalloc::MiMalloc.dealloc(p, l)
+        }
+        unsafe fn realloc(&self, p: *mut u8, l: Layout, n: usize) -> *mut u8 {
+            LIVE.fetch_sub(l.size() as u64, Relaxed);
+            add(n);
+            mimalloc::MiMalloc.realloc(p, l, n)
+        }
+    }
+    #[global_allocator]
+    static GLOBAL: Counting = Counting;
+    pub fn snap() -> (u64, u64, u64, u64) {
+        (ALLOCS.load(Relaxed), BYTES.load(Relaxed), LIVE.load(Relaxed), PEAK.load(Relaxed))
+    }
+}
 
 mod bench;
 mod crash;
@@ -189,7 +236,7 @@ fn main() {
             }
             s.close();
         }
-        "bench-open" | "bench-queries" | "bench-rebuild" => bench::run(cmd, &dir, &fl, &out),
+        "bench-open" | "bench-queries" | "bench-rebuild" | "bench-allocs" => bench::run(cmd, &dir, &fl, &out),
         _ => usage(),
     }
 }

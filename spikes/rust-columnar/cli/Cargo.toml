@@ -10,6 +10,8 @@ path = "src/main.rs"
 [features]
 default = ["mimalloc"]
 mimalloc = ["dep:mimalloc"]
+countalloc = ["mimalloc"]
+jemalloc = ["dep:tikv-jemallocator"]
 
 [dependencies]
 hstore = { path = "../store" }
@@ -17,3 +19,4 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 mimalloc = { version = "0.1", default-features = false, optional = true }
 libc = "0.2"
+tikv-jemallocator = { version = "0.6", optional = true }

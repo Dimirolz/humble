@@ -1,0 +1,6 @@
+=== RUN   TestCrashLoopRust
+    crash_test.go:296: 150 kills (90 with a failpoint spec, 0 specs never reached), 177164 acked events checked, 15 Go cross-opens
+    crash_test.go:298: failpoint kills: wal-before-write=0 wal-mid-write=0 wal-before-fsync=0 wal-after-fsync=0 wal-rotate-after-seal=0 seg-create-before-header=0 seg-create-before-dirsync=0 seg-compress-before-rename=0 seg-compress-before-dirsync=0 seg-compress-before-remove=0 compact-start=0 part-before-fsync=0 part-before-rename=0 part-after-rename=0 compact-before-manifest=0 manifest-before-rename=0 manifest-before-dirsync=0 compact-after-manifest=0 orphan-remove=0 compact-after-orphans=0 tomb-after-log=0 tomb-after-manifest=0 log-gc-before-rename=0 log-gc-before-dirsync=0 log-gc-segment=0 rebuild-start=15 rebuild-spill=32 rebuild-before-manifest=20
+--- PASS: TestCrashLoopRust (204.90s)
+PASS
+EXIT 0

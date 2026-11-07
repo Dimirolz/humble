@@ -142,6 +142,34 @@ pub fn run(cmd: &str, dir: &str, fl: &Flags, out: &str) {
             s.close();
             emit(out, &json!({"rebuild_s": sec, "peak_rss_mib": rss_mib("VmHWM")}));
         }
+        "bench-allocs" => allocs(dir, &load()),
         _ => unreachable!(),
     }
+}
+
+/// Allocations of the dashboard (the 49 specs) in a fresh process: the cold pass, then one warm
+/// pass; heap = live bytes after. Needs the `countalloc` build.
+#[cfg(feature = "countalloc")]
+fn allocs(dir: &str, sf: &SpecFile) {
+    use crate::counting::snap;
+    let s = die(Store::open(dir, Options::default()));
+    let (a0, b0, _, _) = snap();
+    for sp in &sf.specs {
+        die(run_spec(&s, sp));
+    }
+    let (a1, b1, live1, _) = snap();
+    for sp in &sf.specs {
+        die(run_spec(&s, sp));
+    }
+    let (a2, b2, live2, peak) = snap();
+    emit("/dev/stdout", &json!({"cold_allocs": a1 - a0, "cold_alloc_mib": (b1 - b0) as f64 / 1048576.0,
+        "warm_allocs": a2 - a1, "warm_alloc_mib": (b2 - b1) as f64 / 1048576.0,
+        "heap_after_cold_mib": live1 as f64 / 1048576.0, "heap_after_warm_mib": live2 as f64 / 1048576.0,
+        "peak_heap_mib": peak as f64 / 1048576.0, "rss_mib": rss_mib("VmRSS")}));
+    s.close();
+}
+
+#[cfg(not(feature = "countalloc"))]
+fn allocs(_: &str, _: &SpecFile) {
+    die(Err::<(), _>("bench-allocs needs a build with --features countalloc"));
 }

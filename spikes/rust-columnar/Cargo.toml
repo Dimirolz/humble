@@ -21,3 +21,9 @@ codegen-units = 1
 
 [profile.dev]
 opt-level = 1
+
+# Shipped binary: release without debug info, stripped.
+[profile.dist]
+inherits = "release"
+debug = 0
+strip = true
