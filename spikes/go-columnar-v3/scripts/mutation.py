@@ -43,6 +43,7 @@ M = [
  ("spill-keeps-buffer", "spilled buffer not dropped: events twice", S+"rebuild.go", 'rt.used -= len(d.buf)\n\t\td.buf = nil', 'rt.used -= len(d.buf)'),
  ("spill-overwrites", "second spill of a day truncates the first", S+"rebuild.go", 'f, err = rt.fs.OpenAppend(d.path)', 'f, err = rt.fs.Create(d.path)'),
  ("spill-size-unchecked", "short spill file not noticed", S+"rebuild.go", 'if int64(len(head)) != d.spilled {', 'if false {'),
+ ("tmp-not-cleared", "spill files of an interrupted rebuild stay forever", S+"store.go", 's.snap = s.newSnapshot(parts)\n\ts.clearTmp()', 's.snap = s.newSnapshot(parts)'),
  ("mark-claims-too-much", "mark claims the batch it is in as durable", S+"log.go", 'payload = appendMark(payload[:0], lsn, w.synced)', 'payload = appendMark(payload[:0], lsn, lsn-1)'),
  ("no-mark-proof", "mid-segment flip treated as a torn tail", S+"log.go", 'if proof {\n\t\t\t\treturn nil', 'if false {\n\t\t\t\treturn nil'),
  ("no-close-mark", "clean shutdown leaves the final batch unprotected", S+"log.go", 'if w.err() == nil && w.marked < w.synced {', 'if false {'),
@@ -116,7 +117,7 @@ def main():
     oenv = dict(base, CGO_ENABLED="1", CGO_LDFLAGS=f"-lduckdb -L{duck} -Wl,-rpath,{duck}", LD_LIBRARY_PATH=duck, GOFLAGS="-tags=duckdb_use_lib")
     renv = dict(base, CGO_ENABLED="1")
     mechs = [
-      ("unit",      "go test ./store -run 'Test(Sessions|Cross|Funnel|Delete|Derived|Ties|Corrupt|LogCorr|LogGolden|Part|Old|BitFlip|TornTail|Scrub|Unpack|Encod|Block|Rollup)'", base),
+      ("unit",      "go test ./store -run 'Test(Sessions|Cross|Funnel|Delete|Derived|Ties|Corrupt|LogCorr|LogGolden|Part|Old|BitFlip|TornTail|Scrub|Unpack|Rebuild)'", base),
       ("powerloss", "go test ./store -run 'PowerLoss|IOErrors'", base),
       ("kill9",     "go test ./crashtest", base),
       ("race",      "go test -race ./store -run TestConcurrent", renv),

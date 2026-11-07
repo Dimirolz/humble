@@ -79,6 +79,9 @@ func plVerify(t *testing.T, fs FS, dir string, l *plLedger, tag string) *Store {
 			t.Fatalf("%s: acknowledged event %d lost", tag, id)
 		}
 	}
+	if names, err := fs.ReadDir(dir + "/tmp"); err == nil && len(names) > 0 {
+		t.Fatalf("%s: rebuild leftovers after Open: %v", tag, names)
+	}
 	if err := s.Compact(); err != nil {
 		t.Fatalf("%s: compact: %v", tag, err)
 	}
@@ -162,6 +165,10 @@ func TestPowerLoss(t *testing.T) {
 		seed := seed0 + uint64(it)
 		r := rand.New(rand.NewPCG(seed, 5))
 		fs := newCrashFS(seed)
+		// Day-at-a-time rebuild: often spilling, sometimes with one day in flight.
+		RebuildBufferBytes = []int{256, 4 << 10, 32 << 20}[it%3]
+		RebuildInflightBytes = []int{1, 64 << 20}[it%2]
+		defer func() { RebuildBufferBytes, RebuildInflightBytes = 32<<20, 64<<20 }()
 		l := &plLedger{acked: map[uint64]string{}, gone: map[uint64]bool{}, unsure: map[string][]uint64{}}
 		var next uint64
 		const dir = "/db"

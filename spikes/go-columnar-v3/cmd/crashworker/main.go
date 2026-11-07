@@ -41,6 +41,7 @@ func main() {
 		want = spec[:i]
 		at, _ = strconv.ParseInt(spec[i+1:], 10, 64)
 	}
+	store.RebuildBufferBytes = 8 << 10 // every rebuild here spills
 	var hits atomic.Int64
 	store.Failpoint = func(name string) {
 		if name == want && hits.Add(1) >= at {

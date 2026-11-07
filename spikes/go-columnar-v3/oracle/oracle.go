@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"database/sql/driver"
 	"fmt"
+	"os"
 	"sort"
 	"strings"
 
@@ -43,6 +44,11 @@ func Open(path string) (*DB, error) {
 		return nil, err
 	}
 	o := &DB{SQL: db, conn: conn, con: con}
+	if lim := os.Getenv("DUCKDB_MEMORY_LIMIT"); lim != "" { // the spike's lean comparison
+		if _, err := db.Exec(`SET memory_limit='` + lim + `'`); err != nil {
+			return nil, err
+		}
+	}
 	_, err = db.Exec(`CREATE TABLE IF NOT EXISTS raw (lsn UBIGINT NOT NULL, site VARCHAR NOT NULL, ts BIGINT NOT NULL, etype UTINYINT NOT NULL,
 		usr UUID NOT NULL, stable UUID NOT NULL` + dimDDL + `)`)
 	if err != nil {

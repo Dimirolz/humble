@@ -209,6 +209,56 @@ func TestDerivedEqualsRebuildAcrossManyCompactions(t *testing.T) {
 	assertDerivedEqualRebuild(t, s, dir)
 }
 
+// Rebuild with so little buffer that every day spills, several times, must give the same bytes, and
+// leave nothing behind. A delete in the log has to apply to spilled frames too.
+func TestRebuildSpills(t *testing.T) {
+	defer func() { RebuildBufferBytes, RebuildInflightBytes = 32<<20, 64<<20 }()
+	for _, cfg := range [][2]int{{1, 1}, {1 << 10, 1}, {64 << 10, 16 << 10}, {32 << 20, 64 << 20}} {
+		RebuildBufferBytes, RebuildInflightBytes = cfg[0], cfg[1]
+		dir := t.TempDir()
+		s := openT(t, dir, Options{SegmentBytes: 16 << 10})
+		r := rand.New(rand.NewPCG(3, 5))
+		for i := 0; i < 20; i++ {
+			if err := s.Append(tinyEvents(r, 200, []string{"a", "b"}[r.IntN(2)], day2025+int64(i%4)*dayUS)); err != nil {
+				t.Fatal(err)
+			}
+			if i == 10 {
+				if err := s.DropBefore("a", DayOf(day2025)+1); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if r.IntN(4) == 0 {
+				if err := s.Compact(); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		if err := s.Compact(); err != nil {
+			t.Fatal(err)
+		}
+		q := Query{Site: "b", From: day2025 - dayUS, To: day2025 + 8*dayUS, GroupBy: "time:day", Metrics: MAll}
+		want, err := s.Query(q)
+		if err != nil {
+			t.Fatal(err)
+		}
+		assertDerivedEqualRebuild(t, s, dir)
+		if err := s.Rebuild(); err != nil {
+			t.Fatalf("buffer %d: %v", cfg[0], err)
+		}
+		got, err := s.Query(q)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("buffer %d: results differ after a rebuild", cfg[0])
+		}
+		if names, _ := filepath.Glob(filepath.Join(dir, "tmp", "*")); len(names) > 0 {
+			t.Fatalf("spill files left: %v", names)
+		}
+		s.Close()
+	}
+}
+
 func TestCorruptPartIsDetectedAndRepaired(t *testing.T) {
 	dir := t.TempDir()
 	s := openT(t, dir, Options{})

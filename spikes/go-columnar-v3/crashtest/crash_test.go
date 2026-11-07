@@ -24,7 +24,7 @@ var points = []string{
 	"compact-start", "part-before-fsync", "part-before-rename", "part-after-rename", "compact-before-manifest",
 	"manifest-before-rename", "manifest-before-dirsync", "compact-after-manifest", "orphan-remove", "compact-after-orphans",
 	"tomb-after-log", "tomb-after-manifest", "log-gc-before-rename", "log-gc-before-dirsync", "log-gc-segment",
-	"rebuild-start", "rebuild-before-manifest",
+	"rebuild-start", "rebuild-spill", "rebuild-before-manifest",
 }
 
 type ledger struct {

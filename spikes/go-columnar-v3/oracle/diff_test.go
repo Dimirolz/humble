@@ -309,6 +309,7 @@ func TestDifferential(t *testing.T) {
 		// Block boundaries and every codec take part: the format must not change any answer.
 		store.BlockRows = []int{1, 3, 16, 64, 1 << 16}[seed%5]
 		store.DefaultCodec = []store.Codec{store.CodecFixedZstd, store.CodecPacked, store.CodecPackedZstd}[seed%3]
+		store.RebuildBufferBytes = []int{512, 1 << 16, 32 << 20}[seed%3]
 		s, err := store.Open(dir, store.Options{SegmentBytes: 32 << 10})
 		if err != nil {
 			t.Fatal(err)
