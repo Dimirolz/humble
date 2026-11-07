@@ -383,18 +383,33 @@ func unpack32(out []uint32, p []byte, w int, base uint32) {
 		}
 		return
 	}
+	i := 0
+	if simdUnpack != nil && w <= 25 {
+		i = simdUnpack(out, p, w, base)
+	}
+	unpack32Go(out, p, w, base, i)
+}
+
+// unpack32Go decodes values from number i on. An unaligned 8-byte load holds at least 57 bits after
+// the shift, so it can give several values at once.
+func unpack32Go(out []uint32, p []byte, w int, base uint32, i int) {
 	mask := uint64(1)<<w - 1
 	n := len(out)
-	bit := 0
-	i := 0
-	// Fast part: an unaligned 8-byte load covers every value as long as 8 bytes remain.
-	for ; i < n; i++ {
+	bit := i * w
+	per := 57 / w
+	for i+per <= n {
 		off := bit >> 3
 		if off+8 > len(p) {
 			break
 		}
-		out[i] = uint32((binary.LittleEndian.Uint64(p[off:])>>(uint(bit)&7))&mask) + base
-		bit += w
+		v := binary.LittleEndian.Uint64(p[off:]) >> (uint(bit) & 7)
+		o := out[i : i+per]
+		for k := range o {
+			o[k] = uint32(v&mask) + base
+			v >>= uint(w)
+		}
+		i += per
+		bit += per * w
 	}
 	for ; i < n; i++ {
 		off := bit >> 3
@@ -406,6 +421,9 @@ func unpack32(out []uint32, p []byte, w int, base uint32) {
 		bit += w
 	}
 }
+
+// simdUnpack, where the CPU and the build allow it, decodes a prefix of out and returns its length.
+var simdUnpack func(out []uint32, p []byte, w int, base uint32) int
 
 // unpack64 is unpack32 for w <= 56.
 func unpack64(out []uint64, p []byte, w int, base uint64) {

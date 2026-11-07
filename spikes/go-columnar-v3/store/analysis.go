@@ -155,7 +155,9 @@ func funnelView(q *FunnelQuery, v dayView, st *stitch) ([]int64, funnelTrans, er
 		return counts, tr, nil
 	}
 	steps := make([]funnelStepC, len(q.Steps))
-	need := needSet{typ: true, ts: true, firstLast: true}
+	dayStart := v.Day() * dayUS
+	whole := q.From <= dayStart && q.To >= dayStart+dayUS
+	need := needSet{typ: true, ts: !whole, firstLast: true}
 	filterNeeds(&need, base, baseF)
 	for i, s := range q.Steps {
 		c := &steps[i]
@@ -192,9 +194,10 @@ func funnelView(q *FunnelQuery, v dayView, st *stitch) ([]int64, funnelTrans, er
 			}
 		rows:
 			for r := b.frows[f]; r < b.frows[f+1]; r++ {
-				ts := b.ts[r]
-				if ts < q.From || ts >= q.To {
-					continue
+				if !whole {
+					if ts := b.ts[r]; ts < q.From || ts >= q.To {
+						continue
+					}
 				}
 				for i := range bfBase.codes {
 					if !bfBase.allowed[i][bfBase.codes[i][r]] {
