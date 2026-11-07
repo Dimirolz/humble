@@ -405,7 +405,7 @@ func scanView(c *compiled, v dayView, st *stitch, gmap []uint32) (*partial, erro
 			if wantV {
 				u = int32(b.fuser[f])
 			}
-				pa, pz := int(b.frows[f]), int(b.frows[f+1])
+			pa, pz := int(b.frows[f]), int(b.frows[f+1])
 			if hasF {
 				for selCur < len(sel) && sel[selCur] < uint32(pa) {
 					selCur++

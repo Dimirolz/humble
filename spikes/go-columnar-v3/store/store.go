@@ -6,9 +6,9 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"os"
 	"fmt"
 	"hash/crc32"
+	"os"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -28,9 +28,9 @@ type Options struct {
 	CacheBytes      int   // cache of dictionaries (and of v1/v2 columns), default 16 MiB
 	AutoCompactRows int   // compact when the tail reaches this many rows; 0 = only explicit
 	// ScrubOnOpen checks the whole log's checksums in the background after Open; see ScrubLog.
-	ScrubOnOpen bool
-	NoCompressLog   bool  // keep sealed segments raw
-	NoUpgrade       bool  // do not rebuild older-version parts on open (tests)
+	ScrubOnOpen   bool
+	NoCompressLog bool // keep sealed segments raw
+	NoUpgrade     bool // do not rebuild older-version parts on open (tests)
 }
 
 type siteDay struct {

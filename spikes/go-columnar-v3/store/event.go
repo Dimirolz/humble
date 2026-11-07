@@ -120,11 +120,11 @@ func (t Tombstone) Covers(site string, ts int64) bool {
 const wholeSite = math.MaxInt64
 
 type record struct {
-	kind uint8
-	lsn  uint64
-	ev   Event     // kindEvent
-	tomb Tombstone // kindTomb
-	durable uint64 // kindMark
+	kind    uint8
+	lsn     uint64
+	ev      Event     // kindEvent
+	tomb    Tombstone // kindTomb
+	durable uint64    // kindMark
 
 	siteBytes []byte // peekRecord only: the event's site, a view of the frame
 }

@@ -1,0 +1,23 @@
+v3 ingest peak 1179 s 118 parts 530 MiB
+v3 rebuild peak 551 MiB in 0:21.41
+v3 top10_pv_30d peak 651 MiB, 0:01.65, lines 10, md5 20195201
+v3 top10_visitors_30d peak 623 MiB, 0:01.99, lines 10, md5 20195201
+v3 top10_pv_all peak 869 MiB, 0:02.18, lines 10, md5 d188255f
+v3 top10_visitors_all peak 812 MiB, 0:03.21, lines 10, md5 d188255f
+v3 nolimit_all peak 1095 MiB, 0:10.53, lines 998800, md5 3a39cd04
+v3 scrub log checksums ok in 137.613631ms peak 13 MiB
+v2 ingest peak 1489 s 110 parts 298 MiB
+v2 rebuild peak 5390 MiB in 0:37.29
+v2 top10_pv_30d peak 1826 MiB, 0:07.12, lines 10, md5 20195201
+v2 top10_visitors_30d peak 1805 MiB, 0:07.41, lines 10, md5 20195201
+v2 top10_pv_all peak 2455 MiB, 0:09.10, lines 10, md5 d188255f
+v2 top10_visitors_all peak 2232 MiB, 0:09.49, lines 10, md5 d188255f
+v2 nolimit_all peak 2302 MiB, 0:15.76, lines 998800, md5 3a39cd04
+DONE
+query GOMEMLIMIT=256MiB peak 555 MiB in 0:02.29
+query GOMEMLIMIT=256MiB peak 842 MiB in 0:08.98
+rebuild GOMEMLIMIT=256MiB peak 311 MiB in 0:27.62
+query GOMEMLIMIT=400MiB peak 534 MiB in 0:02.16
+query GOMEMLIMIT=400MiB peak 835 MiB in 0:09.55
+rebuild GOMEMLIMIT=400MiB peak 422 MiB in 0:22.63
+store-only ingest peak 646 MiB in 2:21.55
