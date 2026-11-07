@@ -70,6 +70,21 @@ pub fn rss_mib(field: &str) -> f64 {
     0.0
 }
 
+fn walk(d: &str) -> Vec<String> {
+    let mut out = vec![];
+    if let Ok(rd) = std::fs::read_dir(d) {
+        for e in rd.flatten() {
+            let p = e.path().to_string_lossy().to_string();
+            if e.file_type().map(|t| t.is_dir()).unwrap_or(false) {
+                out.extend(walk(&p));
+            } else {
+                out.push(p);
+            }
+        }
+    }
+    out
+}
+
 pub fn emit(path: &str, v: &Value) {
     die(std::fs::write(path, serde_json::to_vec(v).unwrap()));
 }
@@ -143,6 +158,28 @@ pub fn run(cmd: &str, dir: &str, fl: &Flags, out: &str) {
             emit(out, &json!({"rebuild_s": sec, "peak_rss_mib": rss_mib("VmHWM")}));
         }
         "bench-allocs" => allocs(dir, &load()),
+        "bench-decode" => {
+            // Decompresses every section of every part (the canonical form), -runs times.
+            let runs = fl.int("runs", 5) as usize;
+            let mut files = vec![];
+            for e in walk(&format!("{dir}/parts")) {
+                if e.ends_with(".col") {
+                    files.push(die(std::fs::read(&e)));
+                }
+            }
+            let comp: usize = files.iter().map(|f| f.len()).sum();
+            let mut raw = 0usize;
+            let mut xs = vec![];
+            for _ in 0..runs {
+                let t0 = Instant::now();
+                raw = 0;
+                for f in &files {
+                    raw += die(hstore::canon::canonical(f)).len();
+                }
+                xs.push(ms(t0));
+            }
+            emit(out, &json!({"parts": files.len(), "file_mib": comp as f64 / 1048576.0, "raw_mib": raw as f64 / 1048576.0, "ms_p50": pct(&xs, 0.5)}));
+        }
         _ => unreachable!(),
     }
 }

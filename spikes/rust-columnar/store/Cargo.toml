@@ -9,6 +9,7 @@ bucket = []
 kernel = []
 simd = []
 widths = []
+ruzstd = ["dep:ruzstd"]
 mmap = ["dep:memmap2"]
 
 [dependencies]
@@ -20,6 +21,7 @@ sha2 = "0.10"
 tz-rs = "0.7"
 rayon = "1"
 parking_lot = "0.12"
+ruzstd = { version = "0.8", optional = true }
 memmap2 = { version = "0.9", optional = true }
 
 [dev-dependencies]

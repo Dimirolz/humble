@@ -1,0 +1,105 @@
+=== log_frames 17:06:57
+#7791406	REDUCE cov: 266 ft: 742 corp: 100/18Kb lim: 4096 exec/s: 55652 rss: 537Mb L: 251/866 MS: 2 ChangeASCIIInt-EraseBytes-
+#7797337	REDUCE cov: 266 ft: 742 corp: 100/18Kb lim: 4096 exec/s: 55695 rss: 537Mb L: 183/866 MS: 1 EraseBytes-
+#7797623	REDUCE cov: 266 ft: 742 corp: 100/18Kb lim: 4096 exec/s: 55697 rss: 537Mb L: 162/866 MS: 1 EraseBytes-
+#7811229	REDUCE cov: 266 ft: 742 corp: 100/17Kb lim: 4096 exec/s: 55794 rss: 537Mb L: 114/866 MS: 1 EraseBytes-
+#7947395	REDUCE cov: 266 ft: 742 corp: 100/17Kb lim: 4096 exec/s: 55967 rss: 537Mb L: 102/866 MS: 1 EraseBytes-
+#8244961	REDUCE cov: 266 ft: 742 corp: 100/17Kb lim: 4096 exec/s: 56088 rss: 537Mb L: 101/866 MS: 1 EraseBytes-
+#8388608	pulse  cov: 266 ft: 742 corp: 100/17Kb lim: 4096 exec/s: 55924 rss: 537Mb
+#8431891	DONE   cov: 266 ft: 742 corp: 100/17Kb lim: 4096 exec/s: 55840 rss: 537Mb
+Done 8431891 runs in 151 second(s)
+stat::number_of_executed_units: 8431891
+stat::average_exec_per_sec:     55840
+stat::new_units_added:          531
+stat::slowest_unit_time_sec:    0
+stat::peak_rss_mb:              537
+exit log_frames 0
+=== decode_record 17:09:29
+#8860055	REDUCE cov: 326 ft: 702 corp: 185/9463b lim: 4096 exec/s: 66119 rss: 600Mb L: 75/440 MS: 3 ShuffleBytes-ChangeBit-EraseBytes-
+#8965707	REDUCE cov: 326 ft: 702 corp: 185/9434b lim: 4096 exec/s: 65924 rss: 601Mb L: 45/440 MS: 2 ChangeBinInt-EraseBytes-
+#9029970	REDUCE cov: 326 ft: 702 corp: 185/9431b lim: 4096 exec/s: 65912 rss: 601Mb L: 107/440 MS: 3 ShuffleBytes-EraseBytes-InsertByte-
+#9260786	REDUCE cov: 326 ft: 702 corp: 185/9399b lim: 4096 exec/s: 65679 rss: 601Mb L: 75/440 MS: 1 EraseBytes-
+#9291472	REDUCE cov: 326 ft: 702 corp: 185/9398b lim: 4096 exec/s: 65896 rss: 601Mb L: 63/440 MS: 1 EraseBytes-
+#9402559	REDUCE cov: 326 ft: 702 corp: 185/9387b lim: 4096 exec/s: 65752 rss: 601Mb L: 157/440 MS: 2 EraseBytes-InsertRepeatedBytes-
+#9432767	REDUCE cov: 326 ft: 702 corp: 185/9372b lim: 4096 exec/s: 65505 rss: 601Mb L: 142/440 MS: 3 PersAutoDict-InsertByte-EraseBytes- DE: "\012\000\000\000\000\000\000\000"-
+#9804087	DONE   cov: 326 ft: 702 corp: 185/9372b lim: 4096 exec/s: 64927 rss: 601Mb
+Done 9804087 runs in 151 second(s)
+stat::number_of_executed_units: 9804087
+stat::average_exec_per_sec:     64927
+stat::new_units_added:          700
+stat::slowest_unit_time_sec:    0
+stat::peak_rss_mb:              601
+exit decode_record 0
+=== recover_log 17:12:36
+#64348	REDUCE cov: 1262 ft: 2734 corp: 223/1606Kb lim: 19371 exec/s: 431 rss: 428Mb L: 991/19371 MS: 3 ChangeASCIIInt-ChangeBinInt-EraseBytes-
+#64401	REDUCE cov: 1262 ft: 2734 corp: 223/1606Kb lim: 19371 exec/s: 432 rss: 428Mb L: 700/19371 MS: 3 ChangeBinInt-ChangeByte-EraseBytes-
+#64573	REDUCE cov: 1262 ft: 2734 corp: 223/1606Kb lim: 19371 exec/s: 433 rss: 428Mb L: 1039/19371 MS: 2 ShuffleBytes-EraseBytes-
+#64687	NEW    cov: 1262 ft: 2735 corp: 224/1606Kb lim: 19371 exec/s: 434 rss: 428Mb L: 582/19371 MS: 4 ShuffleBytes-ChangeBinInt-ChangeByte-EraseBytes-
+#64793	REDUCE cov: 1262 ft: 2735 corp: 224/1606Kb lim: 19371 exec/s: 431 rss: 428Mb L: 4431/19371 MS: 1 EraseBytes-
+#64986	REDUCE cov: 1262 ft: 2735 corp: 224/1606Kb lim: 19371 exec/s: 433 rss: 428Mb L: 743/19371 MS: 3 ChangeByte-CrossOver-InsertByte-
+#65123	REDUCE cov: 1262 ft: 2735 corp: 224/1606Kb lim: 19371 exec/s: 434 rss: 428Mb L: 462/19371 MS: 2 PersAutoDict-EraseBytes- DE: "\011\000\000\000\000\000\000\000"-
+#65353	DONE   cov: 1262 ft: 2735 corp: 224/1606Kb lim: 19371 exec/s: 432 rss: 428Mb
+Done 65353 runs in 151 second(s)
+stat::number_of_executed_units: 65353
+stat::average_exec_per_sec:     432
+stat::new_units_added:          624
+stat::slowest_unit_time_sec:    0
+stat::peak_rss_mb:              428
+exit recover_log 0
+=== part_file 17:15:11
+#239459	NEW    cov: 3500 ft: 9706 corp: 475/1516Kb lim: 4096 exec/s: 1760 rss: 481Mb L: 3690/3780 MS: 1 ChangeBit-
+#242680	NEW    cov: 3500 ft: 9710 corp: 476/1520Kb lim: 4096 exec/s: 1758 rss: 481Mb L: 3316/3780 MS: 1 ChangeByte-
+#243121	NEW    cov: 3500 ft: 9711 corp: 477/1523Kb lim: 4096 exec/s: 1761 rss: 481Mb L: 3316/3780 MS: 1 ShuffleBytes-
+#244537	NEW    cov: 3500 ft: 9714 corp: 478/1526Kb lim: 4096 exec/s: 1759 rss: 482Mb L: 3316/3780 MS: 1 ChangeBinInt-
+#246210	NEW    cov: 3500 ft: 9715 corp: 479/1529Kb lim: 4096 exec/s: 1746 rss: 482Mb L: 3316/3780 MS: 3 ChangeByte-ChangeByte-ShuffleBytes-
+#253042	REDUCE cov: 3500 ft: 9715 corp: 479/1529Kb lim: 4096 exec/s: 1745 rss: 482Mb L: 1538/3780 MS: 2 ChangeASCIIInt-EraseBytes-
+#257038	REDUCE cov: 3500 ft: 9715 corp: 479/1529Kb lim: 4096 exec/s: 1725 rss: 482Mb L: 552/3780 MS: 1 EraseBytes-
+#260063	DONE   cov: 3500 ft: 9715 corp: 479/1529Kb lim: 4096 exec/s: 1722 rss: 482Mb
+Done 260063 runs in 151 second(s)
+stat::number_of_executed_units: 260063
+stat::average_exec_per_sec:     1722
+stat::new_units_added:          363
+stat::slowest_unit_time_sec:    0
+stat::peak_rss_mb:              482
+exit part_file 0
+=== part_sections_v3 17:17:45
+#43886	REDUCE cov: 5609 ft: 9472 corp: 582/4965b lim: 53 exec/s: 302 rss: 518Mb L: 8/52 MS: 1 EraseBytes-
+#43944	REDUCE cov: 5609 ft: 9472 corp: 582/4963b lim: 53 exec/s: 300 rss: 518Mb L: 6/52 MS: 3 ChangeBinInt-ChangeBit-EraseBytes-
+#44525	NEW    cov: 5609 ft: 9473 corp: 583/4977b lim: 58 exec/s: 302 rss: 518Mb L: 14/52 MS: 1 CopyPart-
+#44791	REDUCE cov: 5609 ft: 9473 corp: 583/4971b lim: 58 exec/s: 302 rss: 518Mb L: 30/52 MS: 1 CrossOver-
+#45058	NEW    cov: 5609 ft: 9476 corp: 584/4980b lim: 58 exec/s: 302 rss: 518Mb L: 9/52 MS: 2 ChangeBit-EraseBytes-
+#45635	REDUCE cov: 5609 ft: 9476 corp: 584/4978b lim: 63 exec/s: 304 rss: 518Mb L: 4/52 MS: 2 InsertByte-EraseBytes-
+#45781	NEW    cov: 5609 ft: 9477 corp: 585/4987b lim: 63 exec/s: 305 rss: 518Mb L: 9/52 MS: 1 EraseBytes-
+#45781	DONE   cov: 5609 ft: 9477 corp: 585/4987b lim: 63 exec/s: 303 rss: 518Mb
+Done 45781 runs in 151 second(s)
+stat::number_of_executed_units: 45781
+stat::average_exec_per_sec:     303
+stat::new_units_added:          644
+stat::slowest_unit_time_sec:    0
+stat::peak_rss_mb:              518
+exit part_sections_v3 0
+=== prop_value 17:20:22
+#7812889	REDUCE cov: 458 ft: 2273 corp: 1028/121Kb lim: 4096 exec/s: 52085 rss: 556Mb L: 102/3883 MS: 1 EraseBytes-
+#7813500	REDUCE cov: 458 ft: 2273 corp: 1028/121Kb lim: 4096 exec/s: 52090 rss: 556Mb L: 25/3883 MS: 1 EraseBytes-
+#7813751	REDUCE cov: 458 ft: 2273 corp: 1028/121Kb lim: 4096 exec/s: 52091 rss: 556Mb L: 85/3883 MS: 1 EraseBytes-
+#7816162	REDUCE cov: 458 ft: 2273 corp: 1028/121Kb lim: 4096 exec/s: 52107 rss: 556Mb L: 3808/3808 MS: 1 EraseBytes-
+#7816968	REDUCE cov: 458 ft: 2273 corp: 1028/121Kb lim: 4096 exec/s: 52113 rss: 556Mb L: 32/3808 MS: 1 EraseBytes-
+#7821957	REDUCE cov: 458 ft: 2273 corp: 1028/121Kb lim: 4096 exec/s: 52146 rss: 556Mb L: 970/3808 MS: 4 ChangeByte-ChangeByte-ChangeASCIIInt-EraseBytes-
+#7825198	REDUCE cov: 458 ft: 2273 corp: 1028/121Kb lim: 4096 exec/s: 52167 rss: 556Mb L: 1462/3808 MS: 1 EraseBytes-
+#7829943	DONE   cov: 458 ft: 2273 corp: 1028/121Kb lim: 4096 exec/s: 51853 rss: 556Mb
+Done 7829943 runs in 151 second(s)
+stat::number_of_executed_units: 7829943
+stat::average_exec_per_sec:     51853
+stat::new_units_added:          7020
+stat::slowest_unit_time_sec:    0
+stat::peak_rss_mb:              556
+exit prop_value 0
+=== loops 17:22:55
+decode_record: 10000006 inputs in 4.7s, outcome histogram [8608343, 1391663, 0, 0, 0, 0, 0, 0]
+log_frames: 4000004 inputs in 5.0s, outcome histogram [2616381, 1383623, 0, 0, 0, 0, 0, 0]
+prop_value: 6000003 inputs
+part_file: 400004 inputs in 33.9s, outcome histogram [320678, 52401, 26925, 0, 0, 0, 0, 0]
+part_sections_v3: 200027 inputs in 156.4s, outcome histogram [0, 39032, 160995]
+recover_log: 400004 inputs in 151.9s, outcome histogram [70183, 329821, 0, 0, 0, 0, 0, 0]
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 156.92s
+FUZZDONE 17:25:32

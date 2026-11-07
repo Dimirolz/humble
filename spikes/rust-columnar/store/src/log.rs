@@ -187,6 +187,14 @@ pub fn list_segments(fs: &dyn Fs, dir: &str) -> Result<Vec<SegInfo>> {
 }
 
 pub fn zstd_decode_all(data: &[u8]) -> std::result::Result<Vec<u8>, String> {
+    #[cfg(feature = "ruzstd")]
+    {
+        use std::io::Read;
+        let mut out = vec![];
+        ruzstd::decoding::StreamingDecoder::new(data).map_err(|e| e.to_string())?.read_to_end(&mut out).map_err(|e| e.to_string())?;
+        return Ok(out);
+    }
+    #[cfg(not(feature = "ruzstd"))]
     zstd::stream::decode_all(data).map_err(|e| e.to_string())
 }
 

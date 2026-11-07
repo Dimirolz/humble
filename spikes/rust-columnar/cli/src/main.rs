@@ -242,7 +242,7 @@ fn main() {
             }
             s.close();
         }
-        "bench-open" | "bench-queries" | "bench-rebuild" | "bench-allocs" => bench::run(cmd, &dir, &fl, &out),
+        "bench-open" | "bench-queries" | "bench-rebuild" | "bench-allocs" | "bench-decode" => bench::run(cmd, &dir, &fl, &out),
         _ => usage(),
     }
 }

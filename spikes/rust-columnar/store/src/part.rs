@@ -706,10 +706,29 @@ pub fn open_part(fs: &dyn Fs, path: &str, id: u64, cache: Arc<DictCache>) -> Res
 }
 
 thread_local! {
+    #[cfg(not(feature = "ruzstd"))]
     static ZDEC: std::cell::RefCell<Option<zstd::bulk::Decompressor<'static>>> = const { std::cell::RefCell::new(None) };
 }
 
 /// Decompresses into dst, which must end up exactly cap bytes long (the caller checks).
+#[cfg(feature = "ruzstd")]
+pub fn zstd_decompress_into(raw: &[u8], dst: &mut Vec<u8>, cap: usize) -> std::result::Result<(), String> {
+    // Pure-Rust decoder (ruzstd). Reads at most cap+1 bytes, so an oversized frame shows up as a
+    // length mismatch, as with the C decoder's bounded buffer.
+    use std::io::Read;
+    dst.clear();
+    if dst.capacity() < cap {
+        dst.reserve(cap + cap / 4);
+    }
+    let d = ruzstd::decoding::StreamingDecoder::new(raw).map_err(|e| e.to_string())?;
+    d.take(cap as u64 + 1).read_to_end(dst).map_err(|e| e.to_string())?;
+    if dst.len() > cap {
+        return Err("frame larger than its section".into());
+    }
+    Ok(())
+}
+
+#[cfg(not(feature = "ruzstd"))]
 pub fn zstd_decompress_into(raw: &[u8], dst: &mut Vec<u8>, cap: usize) -> std::result::Result<(), String> {
     dst.clear();
     if dst.capacity() < cap {
