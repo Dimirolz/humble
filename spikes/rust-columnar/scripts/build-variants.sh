@@ -26,7 +26,7 @@ for n in $names; do
     Alto) build Alto dist-lto "" ;;
     Aje) build Aje dist jemalloc --no-default-features ;;
     B) build B dist-lto $ALL ;;
-    Bnommap) build Bnommap dist-lto hstore/bucket,hstore/kernel,hstore/simd ;;
+    Bnommap) build Bnommap dist-lto hstore/bucket,hstore/kernel,hstore/simd,hstore/widths ;;
     *) echo "unknown $n"; exit 1 ;;
   esac
 done

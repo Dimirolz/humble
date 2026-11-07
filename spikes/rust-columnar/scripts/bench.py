@@ -6,7 +6,7 @@ record already there is not measured again). Medians and tables: scripts/report.
 
 Phases: streams ingest check open queries rebuild allocs hc
 Engines: `go` is hstore (go-columnar-v3/cmd/hstore); every other name is an rstore binary.
-Threads: 4 = the machine (4 cores); 1 = pinned to one core (taskset -c 0) with GOMAXPROCS=1 and
+Threads: 4 = the machine (4 cores); 1 = pinned to one core (taskset, first allowed CPU) with GOMAXPROCS=1 and
 HSTORE_THREADS=1.
 """
 import argparse, json, os, shutil, subprocess, sys, time
@@ -27,6 +27,7 @@ ap.add_argument('--reps', type=int, default=3)
 ap.add_argument('--threads', default='4,1')
 ap.add_argument('--engines', default=f'go={HSTORE},rsA={ROOT}/target/x86_64-unknown-linux-musl/dist/rstore')
 ap.add_argument('--countalloc', default=f'{ROOT}/target/countalloc/release/rstore')
+ap.add_argument('--modes', default='dash,full', help='queries phase: dash (dashboard only) and/or full (+300 random)')
 ap.add_argument('--share', default='', help='engine whose datasets the other Rust engines read (variants of one format)')
 ap.add_argument('phases', nargs='+')
 a = ap.parse_args()
@@ -62,7 +63,8 @@ def env_for(threads):
 
 
 def pin(threads):
-    return ['taskset', '-c', '0'] if threads == '1' else []
+    # The first CPU this process may use (containers expose 4 CPUs with arbitrary numbers, e.g. 1,2,11,13).
+    return ['taskset', '-c', str(min(os.sched_getaffinity(0)))] if threads == '1' else []
 
 
 def timed(cmd, threads, stdin=None, env=None):
@@ -138,7 +140,8 @@ for phase in a.phases:
                         if key in done:
                             continue
                         # The last 4-core run's directory is the dataset for the other phases.
-                        d = data(eng, size) if th == '4' else f'{OUT}/data/scratch'
+                        shared = a.share and eng not in ('go', a.share)
+                        d = data(eng, size) if th == '4' and not shared else f'{OUT}/data/scratch'
                         record(key, **ingest(eng, size, th, d))
         elif phase == 'check':
             key = f'check/{size}'
@@ -174,7 +177,7 @@ for phase in a.phases:
             for th in threads_modes:
                 for rep in range(a.reps):
                     for eng in order(rep):
-                        for mode in ('dash', 'full'):
+                        for mode in a.modes.split(','):
                             key = f'queries/{size}/t{th}/{mode}/{eng}/{rep}'
                             if key in done:
                                 continue
@@ -191,8 +194,8 @@ for phase in a.phases:
                                 json.dump(res, open(f'{OUT}/results-{size}-t{th}-{eng}.json', 'w'), sort_keys=True)
                             r.update(time_peak_mib=peak, wall_s=sec, sum30=sum(v[0] for k, v in r['timings'].items() if k.endswith('/30d')))
                             record(key, **r)
-            key = f'queries-equal/{size}'
-            if key not in done:
+            key = f'queries-equal/{size}/' + '+'.join(ENG)
+            if key not in done and 'full' in a.modes:
                 norm = lambda v: json.dumps(json.loads(json.dumps(v).replace('null', '[]')), sort_keys=True)
                 names = list(ENG)
                 out = {}
@@ -215,6 +218,14 @@ for phase in a.phases:
                         r = json.load(open(j))
                         r.update(time_peak_mib=peak, wall_s=sec, parts_bytes=du(data(eng, size) + '/parts'))
                         record(key, **r)
+        elif phase == 'decode':
+            for rep in range(a.reps):
+                for eng in order(rep):
+                    key = f'decode/{size}/{eng}/{rep}'
+                    if key in done or eng == 'go':
+                        continue
+                    _, _, out = timed([ENG[eng], 'bench-decode', '-runs', '5', data(eng, size)], '1')
+                    record(key, **json.loads(out))
         elif phase == 'allocs':
             for eng in ENG:
                 key = f'allocs/{size}/{eng}'

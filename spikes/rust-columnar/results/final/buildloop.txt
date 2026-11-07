@@ -1,0 +1,13 @@
+go_cold_build 10.216267645
+go_incr_build 1.266301016
+go_vet 2.275822743
+go_test_store_first 30.911221773
+go_test_store_again 25.355940105
+rs_cold_release_build 38.288407360
+rs_cold_dev_build 36.732285650
+rs_incr_release_build 12.411984070
+rs_incr_dev_build 1.022143951
+rs_check_after_edit 5.729787539
+rs_test_build_and_run 59.747444346
+rs_test_again 39.599851898
+rs_cold_dist_lto_build 51.258811602
