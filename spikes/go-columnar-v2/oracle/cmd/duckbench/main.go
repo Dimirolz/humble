@@ -89,7 +89,7 @@ func main() {
 		_, err = db.SQL.Exec(`CREATE OR REPLACE TABLE sess AS SELECT site, usr, sno, ANY_VALUE(exit_page) AS exit_page, MAX(ts) AS last_ts, ANY_VALUE(s_pv) AS pv, ANY_VALUE(s_dur) AS dur FROM ev GROUP BY site, usr, sno`)
 		die(err)
 		var ids [][3]any
-		rs, err := db.SQL.Query(`SELECT usr::VARCHAR, sno FROM sess USING SAMPLE 1%`)
+		rs, err := db.SQL.Query(`SELECT usr::VARCHAR, sno FROM sess USING SAMPLE reservoir(1%)`)
 		die(err)
 		for rs.Next() {
 			var u string
