@@ -3,14 +3,19 @@
 package main
 
 import (
+	"bufio"
+	"encoding/binary"
 	"encoding/json"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"reflect"
 	"runtime"
 	"runtime/pprof"
+	"slices"
 	"sort"
+	"strconv"
 	"sync"
 	"time"
 
@@ -48,6 +53,12 @@ func envConfig() {
 	case "packedzstd":
 		store.DefaultCodec = store.CodecPackedZstd
 	}
+	if v, err := strconv.Atoi(os.Getenv("HSTORE_REBUILD_BUF_MB")); err == nil {
+		store.RebuildBufferBytes = v << 20
+	}
+	if v, err := strconv.Atoi(os.Getenv("HSTORE_REBUILD_INFLIGHT_MB")); err == nil {
+		store.RebuildInflightBytes = v << 20
+	}
 	if v := os.Getenv("HSTORE_BLOCK"); v != "" {
 		fmt.Sscan(v, &store.BlockRows)
 	}
@@ -62,13 +73,14 @@ func main() {
 	fl := flag.NewFlagSet(cmd, flag.ExitOnError)
 	rows := fl.Int("rows", 1_000_000, "pageviews")
 	batch := fl.Int("batch", 1000, "events per fsync")
-	tail := fl.Int("tail", 1_000_000, "auto-compact threshold")
+	tail := fl.Int("tail", 250_000, "auto-compact threshold")
 	runs := fl.Int("runs", 30, "warm repetitions")
 	out := fl.String("out", "/dev/stdout", "metrics file")
 	n := fl.Int("n", 30, "batches")
 	qj := fl.String("json", "", "query")
 	cpuProf := fl.String("cpuprofile", "", "write a CPU profile")
 	memProf := fl.String("memprofile", "", "write heap profiles: <f>.peak (largest live heap seen) and <f>.end")
+	stdin := fl.Bool("stdin", false, "ingest: read events framed by gen-stream from stdin, so that the peak excludes the generator")
 	noRandom := fl.Bool("norandom", false, "bench-queries: dashboard only, no random queries")
 	fl.Parse(os.Args[2:])
 	if *cpuProf != "" {
@@ -93,6 +105,24 @@ func main() {
 			}
 		}()
 	}
+	if cmd == "gen-stream" {
+		w := bufio.NewWriterSize(os.Stdout, 1<<20)
+		var buf []byte
+		die(gen.Walk(*rows, func(evs []store.Event) error {
+			for i := range evs {
+				buf = store.EncodeEvent(buf[:0], &evs[i])
+				var h [4]byte
+				binary.LittleEndian.PutUint32(h[:], uint32(len(buf)))
+				w.Write(h[:])
+				if _, err := w.Write(buf); err != nil {
+					return err
+				}
+			}
+			return nil
+		}))
+		die(w.Flush())
+		return
+	}
 	dir := fl.Arg(0)
 	if dir == "" {
 		usage()
@@ -103,19 +133,51 @@ func main() {
 		die(err)
 		t0 := time.Now()
 		total := 0
-		die(gen.Walk(*rows, func(evs []store.Event) error {
-			for len(evs) > 0 {
-				k := min(*batch, len(evs))
-				b := make([]store.Event, k)
-				copy(b, evs[:k])
-				if err := s.Append(b); err != nil {
-					return err
+		if *stdin {
+			r := bufio.NewReaderSize(os.Stdin, 1<<20)
+			b := make([]store.Event, 0, *batch)
+			var p []byte
+			for {
+				var h [4]byte
+				_, err := io.ReadFull(r, h[:])
+				if err == nil {
+					p = slices.Grow(p[:0], int(binary.LittleEndian.Uint32(h[:])))[:binary.LittleEndian.Uint32(h[:])]
+					_, err = io.ReadFull(r, p)
+					if err == nil {
+						var ev store.Event
+						ev, err = store.DecodeEvent(p)
+						die(err)
+						b = append(b, ev)
+						total++
+					}
 				}
-				total += k
-				evs = evs[k:]
+				if err == io.EOF {
+					break
+				}
+				die(err)
+				if len(b) == *batch {
+					die(s.Append(b))
+					b = make([]store.Event, 0, *batch)
+				}
 			}
-			return nil
-		}))
+			if len(b) > 0 {
+				die(s.Append(b))
+			}
+		} else {
+			die(gen.Walk(*rows, func(evs []store.Event) error {
+				for len(evs) > 0 {
+					k := min(*batch, len(evs))
+					b := make([]store.Event, k)
+					copy(b, evs[:k])
+					if err := s.Append(b); err != nil {
+						return err
+					}
+					total += k
+					evs = evs[k:]
+				}
+				return nil
+			}))
+		}
 		ack := time.Since(t0)
 		t1 := time.Now()
 		die(s.Compact())

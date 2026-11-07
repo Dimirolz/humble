@@ -239,9 +239,34 @@ func Open(dir string, opts Options) (*Store, error) {
 		replayFrom, s.watermark, s.tombs = 0, 0, nil
 	}
 	s.snap = s.newSnapshot(parts)
+	s.clearTmp()
+	// A rebuild, or a log with no manifest yet that would not fit a sane tail, goes through the
+	// day-at-a-time path instead of the tail.
+	streaming := needRebuild
+	if m.Parts == nil && m.Watermark == 0 && !streaming {
+		if n, err := logBytes(s.fs, s.logDir()); err == nil && n > replayTailBytes {
+			streaming = true
+		}
+	}
+	var rt *dayRouter
+	if streaming {
+		if rt, err = newDayRouter(s.fs, s.tmpDir()); err != nil {
+			s.snap.release()
+			return nil, err
+		}
+	}
 	changed := false
 	w, err := recoverLog(s.fs, s.logDir(), replayFrom, opts.SegmentBytes, func(r record) error {
 		s.durable = r.lsn
+		if rt != nil {
+			switch r.kind {
+			case kindEvent:
+				return rt.add(r.ev.Site, r.ev.TS, appendEvent(nil, r.lsn, &r.ev))
+			case kindTomb:
+				rt.tombs = append(rt.tombs, r.tomb)
+			}
+			return nil
+		}
 		switch r.kind {
 		case kindEvent:
 			s.addTail(r.lsn, &r.ev)
@@ -252,6 +277,9 @@ func Open(dir string, opts Options) (*Store, error) {
 		return nil
 	})
 	if err != nil {
+		if rt != nil {
+			rt.cleanup()
+		}
 		s.snap.release()
 		return nil, err
 	}
@@ -259,8 +287,24 @@ func Open(dir string, opts Options) (*Store, error) {
 	s.durable = w.next - 1
 	w.onDurable = s.onDurable
 	w.start()
-	if needRebuild || changed {
-		// The tail now holds the whole log (rebuild case) or tombstones were replayed.
+	if rt != nil {
+		s.compactMu.Lock()
+		failpoint("rebuild-start")
+		gen := s.gen + 1
+		built, err := s.routedParts(rt, gen)
+		rt.cleanup()
+		if err == nil {
+			err = s.installRebuilt(built, s.durable, gen, rt.tombs)
+		}
+		s.compactMu.Unlock()
+		if err != nil {
+			s.Close()
+			return nil, err
+		}
+		return s, nil
+	}
+	if changed {
+		// Tombstones were replayed.
 		s.compactMu.Lock()
 		err := s.writeManifest()
 		s.compactMu.Unlock()
@@ -273,13 +317,31 @@ func Open(dir string, opts Options) (*Store, error) {
 		s.Close()
 		return nil, err
 	}
-	if needRebuild {
-		if err := s.Compact(); err != nil {
-			s.Close()
-			return nil, err
-		}
-	}
 	return s, nil
+}
+
+// replayTailBytes: a log without a manifest larger than this is not replayed into the tail.
+const replayTailBytes = 32 << 20
+
+func logBytes(fs FS, dir string) (int64, error) {
+	names, err := fs.ReadDir(dir)
+	if err != nil {
+		return 0, err
+	}
+	var n int64
+	for _, name := range names {
+		f, err := fs.Open(filepath.Join(dir, name))
+		if err != nil {
+			return 0, err
+		}
+		sz, err := f.Size()
+		f.Close()
+		if err != nil {
+			return 0, err
+		}
+		n += sz
+	}
+	return n, nil
 }
 
 // addTail requires exclusive access.
@@ -515,6 +577,109 @@ type buildJob struct {
 	site string
 	day  int64
 	v    dayView
+}
+
+// syncPartDirs makes the names of newly written parts durable.
+func (s *Store) syncPartDirs(sites map[string]bool) error {
+	for site := range sites {
+		if err := s.fs.SyncDir(filepath.Join(s.partsDir(), hexSite(site))); err != nil {
+			return err
+		}
+	}
+	if len(sites) > 0 {
+		return s.fs.SyncDir(s.partsDir())
+	}
+	return nil
+}
+
+// routedParts turns a routed log into part files, one day at a time.
+func (s *Store) routedParts(rt *dayRouter, gen uint64) (map[siteDay]*part, error) {
+	out := map[siteDay]*part{}
+	sites := map[string]bool{}
+	var mu sync.Mutex
+	closeAll := func() {
+		for _, p := range out {
+			p.f.Close()
+		}
+	}
+	err := rt.eachDay(func(d *routedDay, m *memDay) error {
+		p, _, err := s.writePart(d.key.site, d.key.day, newMerged(d.key.day, nil, m.snap()), gen)
+		if err != nil {
+			return err
+		}
+		mu.Lock()
+		out[d.key] = p
+		sites[d.key.site] = true
+		mu.Unlock()
+		return nil
+	})
+	if err != nil {
+		closeAll()
+		return nil, err
+	}
+	if err := s.syncPartDirs(sites); err != nil {
+		closeAll()
+		return nil, err
+	}
+	return out, nil
+}
+
+// clearTmp removes what an interrupted rebuild left behind.
+func (s *Store) clearTmp() {
+	names, err := s.fs.ReadDir(s.tmpDir())
+	if err != nil {
+		return
+	}
+	for _, n := range names {
+		s.fs.Remove(filepath.Join(s.tmpDir(), n))
+	}
+}
+
+// installRebuilt writes the manifest for a complete set of rebuilt parts and switches to them.
+func (s *Store) installRebuilt(built map[siteDay]*part, w, gen uint64, tombs []Tombstone) error {
+	parts := map[string]map[int64]*part{}
+	m := &manifest{Version: manifestVersion, PartVersion: PartVersion, Watermark: w, Gen: gen, Tombstones: tombs}
+	for k, p := range built {
+		if parts[k.site] == nil {
+			parts[k.site] = map[int64]*part{}
+		}
+		parts[k.site][k.day] = p
+		m.Parts = append(m.Parts, manifestPart{Site: k.site, Day: k.day, File: relPart(s, p), Rows: p.rows})
+	}
+	failpoint("rebuild-before-manifest")
+	if err := writeFileAtomic(s.fs, s.manifestPath(), encodeManifest(m), "manifest"); err != nil {
+		for _, p := range built {
+			p.f.Close()
+		}
+		return err
+	}
+	s.mu.Lock()
+	old := s.snap
+	s.snap = s.newSnapshot(parts)
+	s.watermark, s.gen, s.tombs = w, gen, tombs
+	for k, md := range s.tail {
+		n := md.countUpTo(w)
+		if n == 0 {
+			continue
+		}
+		s.tailRows -= n
+		if n == len(md.ts) {
+			delete(s.tail, k)
+			continue
+		}
+		rest := newMemDay(k.site, k.day)
+		for i := n; i < len(md.ts); i++ {
+			ev := md.event(i)
+			rest.add(md.lsn[i], &ev)
+		}
+		s.tail[k] = rest
+	}
+	s.mu.Unlock()
+	old.release()
+	s.viewMu.Lock()
+	clear(s.views)
+	s.viewMu.Unlock()
+	return s.removeOrphans()
 }
 
 // buildParts writes parts in parallel and fsyncs their directories.
@@ -772,68 +937,32 @@ func (s *Store) GCLog() error {
 	return s.fs.SyncDir(s.logDir())
 }
 
-// replayToMem folds the log up to upTo into per-day tails, applying tombstones as it goes:
-// exactly the state a live store would have reached.
-func replayToMem(fs FS, logDir string, upTo uint64) (map[siteDay]*memDay, []Tombstone, error) {
-	days := map[siteDay]*memDay{}
-	var tombs []Tombstone
-	err := scanLog(fs, logDir, upTo, func(r record) error {
-		switch r.kind {
-		case kindEvent:
-			k := siteDay{r.ev.Site, DayOf(r.ev.TS)}
-			m := days[k]
-			if m == nil {
-				m = newMemDay(k.site, k.day)
-				days[k] = m
-			}
-			m.add(r.lsn, &r.ev)
-		case kindTomb:
-			tombs = append(tombs, r.tomb)
-			for k, m := range days {
-				if r.tomb.Site != "" && r.tomb.Site != k.site || k.day*dayUS >= r.tomb.Before {
-					continue
-				}
-				if (k.day+1)*dayUS <= r.tomb.Before {
-					delete(days, k)
-					continue
-				}
-				n := newMemDay(k.site, k.day)
-				for i := range m.ts {
-					if !r.tomb.Covers(k.site, m.ts[i]) {
-						ev := m.event(i)
-						n.add(m.lsn[i], &ev)
-					}
-				}
-				if len(n.ts) == 0 {
-					delete(days, k)
-				} else {
-					days[k] = n
-				}
-			}
-		}
-		return nil
-	})
-	return days, tombs, err
-}
-
-// RebuildDigests derives every part from the log alone, in memory, and returns the SHA-256 of each
-// part's bytes keyed by "site/day". The log is not modified.
+// RebuildDigests derives every part from the log alone, a day at a time, and returns the SHA-256 of
+// each part's bytes keyed by "site/day". The log is not modified.
 func RebuildDigests(fs FS, dir string, upTo uint64) (map[string]string, error) {
 	if fs == nil {
 		fs = OSFS
 	}
-	days, _, err := replayToMem(fs, filepath.Join(dir, "log"), upTo)
+	rt, err := routeLog(fs, filepath.Join(dir, "log"), filepath.Join(dir, "tmp"), upTo)
 	if err != nil {
 		return nil, err
 	}
+	defer rt.cleanup()
 	out := map[string]string{}
-	for k, m := range days {
-		b, err := encodePart(k.site, newMerged(k.day, nil, m.snap()), PartVersion)
+	var mu sync.Mutex
+	err = rt.eachDay(func(d *routedDay, m *memDay) error {
+		b, err := encodePart(d.key.site, newMerged(d.key.day, nil, m.snap()), PartVersion)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		h := sha256.Sum256(b)
-		out[k.site+"/"+strconv.FormatInt(k.day, 10)] = hex.EncodeToString(h[:])
+		mu.Lock()
+		out[d.key.site+"/"+strconv.FormatInt(d.key.day, 10)] = hex.EncodeToString(h[:])
+		mu.Unlock()
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
 	return out, nil
 }
@@ -875,62 +1004,17 @@ func (s *Store) Rebuild() error {
 	w := s.durable
 	gen := s.gen + 1
 	s.mu.RUnlock()
-	days, tombs, err := replayToMem(s.fs, s.logDir(), w)
+	rt, err := routeLog(s.fs, s.logDir(), s.tmpDir(), w)
 	if err != nil {
 		return err
 	}
-	jobs := make([]buildJob, 0, len(days))
-	for k, m := range days {
-		jobs = append(jobs, buildJob{k.site, k.day, newMerged(k.day, nil, m.snap())})
-	}
+	defer rt.cleanup()
 	failpoint("rebuild-start")
-	built, err := s.buildParts(jobs, gen)
+	built, err := s.routedParts(rt, gen)
 	if err != nil {
 		return err
 	}
-	parts := map[string]map[int64]*part{}
-	m := &manifest{Version: manifestVersion, PartVersion: PartVersion, Watermark: w, Gen: gen, Tombstones: tombs}
-	for k, p := range built {
-		if parts[k.site] == nil {
-			parts[k.site] = map[int64]*part{}
-		}
-		parts[k.site][k.day] = p
-		m.Parts = append(m.Parts, manifestPart{Site: k.site, Day: k.day, File: relPart(s, p), Rows: p.rows})
-	}
-	failpoint("rebuild-before-manifest")
-	if err := writeFileAtomic(s.fs, s.manifestPath(), encodeManifest(m), "manifest"); err != nil {
-		for _, p := range built {
-			p.f.Close()
-		}
-		return err
-	}
-	s.mu.Lock()
-	old := s.snap
-	s.snap = s.newSnapshot(parts)
-	s.watermark, s.gen, s.tombs = w, gen, tombs
-	for k, md := range s.tail {
-		n := md.countUpTo(w)
-		if n == 0 {
-			continue
-		}
-		s.tailRows -= n
-		if n == len(md.ts) {
-			delete(s.tail, k)
-			continue
-		}
-		rest := newMemDay(k.site, k.day)
-		for i := n; i < len(md.ts); i++ {
-			ev := md.event(i)
-			rest.add(md.lsn[i], &ev)
-		}
-		s.tail[k] = rest
-	}
-	s.mu.Unlock()
-	old.release()
-	s.viewMu.Lock()
-	clear(s.views)
-	s.viewMu.Unlock()
-	return s.removeOrphans()
+	return s.installRebuilt(built, w, gen, rt.tombs)
 }
 
 // Repair is Rebuild under the name used after ErrPartCorrupt.

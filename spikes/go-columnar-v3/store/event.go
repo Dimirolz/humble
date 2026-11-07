@@ -123,6 +123,8 @@ type record struct {
 	lsn  uint64
 	ev   Event     // kindEvent
 	tomb Tombstone // kindTomb
+
+	siteBytes []byte // peekRecord only: the event's site, a view of the frame
 }
 
 func appendStr(b []byte, s string) []byte {
@@ -274,3 +276,18 @@ func floorDiv(a, b int64) int64 {
 
 // DayOf is the UTC day number of a timestamp.
 func DayOf(ts int64) int64 { return floorDiv(ts, dayUS) }
+
+// EncodeEvent appends one event in the log's encoding, for piping events between processes.
+func EncodeEvent(b []byte, e *Event) []byte { return appendEvent(b, 1, e) }
+
+// DecodeEvent is the inverse of EncodeEvent.
+func DecodeEvent(p []byte) (Event, error) {
+	r, err := decodeRecord(p)
+	if err != nil {
+		return Event{}, err
+	}
+	if r.kind != kindEvent {
+		return Event{}, errDecode
+	}
+	return r.ev, nil
+}

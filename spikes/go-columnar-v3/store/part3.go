@@ -56,7 +56,8 @@ const (
 	psDict0      = 0
 	psStableDict = psDict0 + NumDims
 	psEdges      = psStableDict + 1
-	numPartSecs  = psEdges + 1
+	psRoll0      = psEdges + 1 // two sections per rollup: counters, user lists
+	numPartSecs  = psRoll0 + 2*numRolls
 )
 
 const secZstd = byte(1)
@@ -244,9 +245,11 @@ type edgeTable struct {
 	frag  []int32
 	flags []uint8
 	user  []UUID
+	ucode []uint32 // the user's code in this day
 	first []int64
 	last  []int64
 	pv    []uint32
+	rows  []uint32
 	entry []uint32
 	exit  []uint32
 }
@@ -269,6 +272,8 @@ func computeEdges(t *fragTable, day int64) *edgeTable {
 			e.frag = append(e.frag, int32(f))
 			e.flags = append(e.flags, fl)
 			e.user = append(e.user, t.users[t.user[f]])
+			e.ucode = append(e.ucode, t.user[f])
+			e.rows = append(e.rows, t.rows[f+1]-t.rows[f])
 			e.first = append(e.first, t.first[f])
 			e.last = append(e.last, t.last[f])
 			e.pv = append(e.pv, t.pv[f])
@@ -287,6 +292,8 @@ func encEdges(e *edgeTable, day int64) []byte {
 		pf = e.frag[i]
 		b = append(b, e.flags[i])
 		b = append(b, e.user[i][:]...)
+		b = binary.AppendUvarint(b, uint64(e.ucode[i]))
+		b = binary.AppendUvarint(b, uint64(e.rows[i]))
 		b = binary.AppendVarint(b, e.first[i]-day*dayUS)
 		b = binary.AppendVarint(b, e.last[i]-e.first[i])
 		b = binary.AppendUvarint(b, uint64(e.pv[i]))
@@ -303,7 +310,7 @@ func decEdges(b []byte, day int64, nf, nPaths int) (*edgeTable, error) {
 		return nil, bad
 	}
 	b = b[k:]
-	e := &edgeTable{frag: make([]int32, n), flags: make([]uint8, n), user: make([]UUID, n), first: make([]int64, n),
+	e := &edgeTable{frag: make([]int32, n), flags: make([]uint8, n), user: make([]UUID, n), ucode: make([]uint32, n), rows: make([]uint32, n), first: make([]int64, n),
 		last: make([]int64, n), pv: make([]uint32, n), entry: make([]uint32, n), exit: make([]uint32, n)}
 	var pf uint64
 	uv := func() (uint64, bool) {
@@ -341,6 +348,12 @@ func decEdges(b []byte, day int64, nf, nPaths int) (*edgeTable, error) {
 		if i > 0 && compareUUID(e.user[i-1], e.user[i]) > 0 {
 			return nil, bad
 		}
+		uc, ok := uv()
+		rw, ok2 := uv()
+		if !ok || !ok2 || uc >= uint64(nf) || rw == 0 || rw > 1<<31 {
+			return nil, bad
+		}
+		e.ucode[i], e.rows[i] = uint32(uc), uint32(rw)
 		f, ok := sv()
 		l, ok2 := sv()
 		if !ok || !ok2 || f < 0 || f >= dayUS || l < 0 || f+l >= dayUS {
@@ -447,7 +460,14 @@ func encodePartV3(site string, v dayView, version uint32) ([]byte, error) {
 		add(encDict3(dimD[i]), true, false)
 	}
 	add(encUUIDs(sd), fixed, tryz)
-	add(encEdges(computeEdges(ft, day), day), true, false)
+	edges := computeEdges(ft, day)
+	add(encEdges(edges, day), true, false)
+	rolls := buildRollups(ft, typ, edges, &dimC, &dimD)
+	for _, rb := range rolls {
+		counters, lists := rb.encode()
+		add(counters, false, tryz || fixed)
+		add(lists, false, tryz || fixed)
+	}
 	nChunks := (len(ft.users) + userChunk - 1) / userChunk
 	for c := 0; c < nChunks; c++ {
 		add(encUUIDs(ft.users[c*userChunk:min((c+1)*userChunk, len(ft.users))]), fixed, tryz)

@@ -63,6 +63,11 @@ func appendFrame(dst []byte, payload []byte) []byte {
 // prefix. It stops at the first invalid frame and never panics on arbitrary input. fn returning
 // an error stops the scan.
 func scanFrames(body []byte, fn func(record) error) (int, error) {
+	return walkFrames(body, decodeRecord, fn, nil)
+}
+
+// walkFrames is scanFrames with a choice of decoder; rawFn also receives the frame's payload.
+func walkFrames(body []byte, decode func([]byte) (record, error), fn func(record) error, rawFn func(*record, []byte) error) (int, error) {
 	off := 0
 	var last uint64
 	first := true
@@ -79,7 +84,13 @@ func scanFrames(body []byte, fn func(record) error) (int, error) {
 		if crc32.Checksum(p, castagnoli) != crc {
 			return off, nil
 		}
-		r, err := decodeRecord(p)
+		var r record
+		var err error
+		if decode != nil {
+			r, err = decode(p)
+		} else {
+			err = peekRecord(p, &r)
+		}
 		if err != nil {
 			return off, nil
 		}
@@ -89,6 +100,11 @@ func scanFrames(body []byte, fn func(record) error) (int, error) {
 		first, last = false, r.lsn
 		if fn != nil {
 			if err := fn(r); err != nil {
+				return off, err
+			}
+		}
+		if rawFn != nil {
+			if err := rawFn(&r, p); err != nil {
 				return off, err
 			}
 		}
@@ -144,6 +160,11 @@ var zstdDecPool = sync.Pool{New: func() any {
 }}
 
 func readSegment(fs FS, dir string, s segInfo) ([]byte, error) {
+	return readSegmentBuf(fs, dir, s, nil)
+}
+
+// readSegmentBuf decodes into dst when given: a scan over many segments keeps one buffer.
+func readSegmentBuf(fs FS, dir string, s segInfo, dst []byte) ([]byte, error) {
 	data, err := fs.ReadFile(filepath.Join(dir, s.name))
 	if err != nil {
 		return nil, err
@@ -151,7 +172,7 @@ func readSegment(fs FS, dir string, s segInfo) ([]byte, error) {
 	if s.zst {
 		d := zstdDecPool.Get().(*zstd.Decoder)
 		defer zstdDecPool.Put(d)
-		out, err := d.DecodeAll(data, nil)
+		out, err := d.DecodeAll(data, dst[:0])
 		if err != nil {
 			return nil, fmt.Errorf("%w: segment %s: %v", ErrCorrupt, s.name, err)
 		}
@@ -568,14 +589,28 @@ func compressSealed(fs FS, dir string, activeSeq uint64) error {
 // Records with LSN > upTo are ignored. A bad frame in a sealed segment is an error; in the last
 // segment it ends the scan (it can be a concurrent writer's in-flight append, or a torn tail).
 func scanLog(fs FS, dir string, upTo uint64, fn func(record) error) error {
+	return scanSegments(fs, dir, upTo, decodeRecord, fn, nil)
+}
+
+// scanLogFrames is scanLog for rebuild's routing pass: records are only peeked at, and the frame's
+// bytes are valid during the callback.
+func scanLogFrames(fs FS, dir string, upTo uint64, fn func(*record, []byte) error) error {
+	return scanSegments(fs, dir, upTo, nil, nil, fn)
+}
+
+func scanSegments(fs FS, dir string, upTo uint64, decode func([]byte) (record, error), fn func(record) error, rawFn func(*record, []byte) error) error {
 	segs, err := listSegments(fs, dir)
 	if err != nil {
 		return err
 	}
+	var buf []byte
 	for i, s := range segs {
-		data, err := readSegment(fs, dir, s)
+		data, err := readSegmentBuf(fs, dir, s, buf)
 		if err != nil {
 			return err
+		}
+		if s.zst {
+			buf = data
 		}
 		seq, base, herr := parseSegHeader(data)
 		isLast := i == len(segs)-1
@@ -591,7 +626,7 @@ func scanLog(fs FS, dir string, upTo uint64, fn func(record) error) error {
 		body := data[segHeaderSize:]
 		var sealed bool
 		stop := errors.New("stop")
-		n, ferr := scanFrames(body, func(r record) error {
+		wrap := func(r record) error {
 			if r.lsn > upTo {
 				return stop
 			}
@@ -600,7 +635,24 @@ func scanLog(fs FS, dir string, upTo uint64, fn func(record) error) error {
 				return nil
 			}
 			return fn(r)
-		})
+		}
+		wrapRaw := func(r *record, p []byte) error {
+			if r.lsn > upTo {
+				return stop
+			}
+			if r.kind == kindSeal {
+				sealed = true
+				return nil
+			}
+			return rawFn(r, p)
+		}
+		var n int
+		var ferr error
+		if rawFn != nil {
+			n, ferr = walkFrames(body, nil, nil, wrapRaw)
+		} else {
+			n, ferr = walkFrames(body, decode, wrap, nil)
+		}
 		if errors.Is(ferr, stop) {
 			return nil
 		}

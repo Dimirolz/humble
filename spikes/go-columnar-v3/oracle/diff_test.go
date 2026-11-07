@@ -224,6 +224,15 @@ func (d *dataset) query() store.Query {
 	if r.IntN(3) == 0 {
 		q.Metrics = 1 + r.IntN(store.MAll)
 	}
+	if r.IntN(3) == 0 {
+		// The shape rollups answer: whole UTC days, at most one filter, on the group's dimension.
+		q.From = q.From - ((q.From%day)+day)%day
+		q.To = q.To - ((q.To%day)+day)%day + day
+		q.Filters = q.Filters[:min(1, len(q.Filters))]
+		if len(q.Filters) == 1 && r.IntN(2) == 0 {
+			q.GroupBy = q.Filters[0].Dim
+		}
+	}
 	if q.GroupBy != "" && q.GroupBy[:min(5, len(q.GroupBy))] != "time:" && r.IntN(2) == 0 {
 		q.Limit = 1 + r.IntN(5)
 		q.OrderBy = d.pick([]string{"", "visitors", "sessions", "events", "pageviews"})
@@ -293,7 +302,7 @@ func TestDifferential(t *testing.T) {
 	seeds := envInt("DIFF_SEEDS", 20)
 	start := envInt("DIFF_START", 1)
 	perStep := envInt("DIFF_QUERIES", 40)
-	var nq, nf, nr, ndiff int
+	var nq, nf, nr, ndiff, nroll int
 	for seed := start; seed < start+seeds; seed++ {
 		d := newDataset(rand.New(rand.NewPCG(uint64(seed), 99)))
 		dir := t.TempDir()
@@ -362,9 +371,20 @@ func TestDifferential(t *testing.T) {
 			}
 			for i := 0; i < perStep; i++ {
 				q := d.query()
+				// Both paths must equal the oracle: rollups where they apply, and the scan always.
+				store.UseRollups = false
+				scanned, err := s.Query(q)
+				store.UseRollups = true
+				if err != nil {
+					t.Fatalf("seed %d store (scan): %v\n%s", seed, err, js(q))
+				}
+				hits0 := store.RollupHits.Load()
 				got, err := s.Query(q)
 				if err != nil {
 					t.Fatalf("seed %d store: %v\n%s", seed, err, js(q))
+				}
+				if store.RollupHits.Load() > hits0 {
+					nroll++
 				}
 				want, err := db.Query(q)
 				if err != nil {
@@ -373,6 +393,13 @@ func TestDifferential(t *testing.T) {
 				nq++
 				normalize(got)
 				normalize(want)
+				normalize(scanned)
+				if !reflect.DeepEqual(scanned, want) {
+					ndiff++
+					if ndiff < 6 {
+						t.Errorf("seed %d step %d: scan path: query %s\n got %s\nwant %s", seed, step, js(q), js(scanned), js(want))
+					}
+				}
 				if !reflect.DeepEqual(got, want) {
 					ndiff++
 					if ndiff < 6 {
@@ -423,7 +450,10 @@ func TestDifferential(t *testing.T) {
 		s.Close()
 		db.Close()
 	}
-	t.Logf("compared %d queries, %d funnels, %d retention; %d differences", nq, nf, nr, ndiff)
+	t.Logf("compared %d queries (%d through rollups), %d funnels, %d retention; %d differences", nq, nroll, nf, nr, ndiff)
+	if nq > 200 && nroll*20 < nq {
+		t.Errorf("only %d of %d queries reached a rollup: the differential is not exercising them", nroll, nq)
+	}
 }
 
 // normalize zeroes the display-only key of time buckets.

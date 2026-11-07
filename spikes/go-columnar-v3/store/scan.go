@@ -178,6 +178,8 @@ type partial struct {
 	users                     []uint32
 	coff                      []uint32
 	chains                    []int32
+	lazy                      *lazyUsers // rollups: more users of each group, decoded when needed
+	slots                     []int32    // while building: the slot of each group
 }
 
 // scanState is the reusable per-worker memory of a scan.
@@ -202,6 +204,13 @@ func growI64Clear(s []int64, n int) []int64 {
 	return s
 }
 
+const (
+	gNone = iota
+	gRow
+	gFrag
+	gTime
+)
+
 // scanView aggregates one view. Rows are grouped by session fragment, so "first time this fragment
 // or user is seen in this group" is an O(1) comparison, and exact. gmap translates the view's user
 // codes to dense numbers (nil: use them as they are).
@@ -213,6 +222,11 @@ func scanView(c *compiled, v dayView, st *stitch, gmap []uint32) (*partial, erro
 	if st != nil {
 		vp.chain = st.chainOf[v.ID()]
 	}
+	if whole {
+		if p, ok, err := rollupView(c, v, st, gmap, vp); ok || err != nil {
+			return p, err
+		}
+	}
 	rowF, fragF, none, err := compileFilters(vp, q.Filters)
 	if err != nil {
 		return nil, err
@@ -220,12 +234,6 @@ func scanView(c *compiled, v dayView, st *stitch, gmap []uint32) (*partial, erro
 	if none {
 		return &partial{}, nil
 	}
-	const (
-		gNone = iota
-		gRow
-		gFrag
-		gTime
-	)
 	mode := gNone
 	var spans []zoneSpan
 	var keyMin int64
@@ -449,6 +457,13 @@ func scanView(c *compiled, v dayView, st *stitch, gmap []uint32) (*partial, erro
 	if err != nil {
 		return nil, err
 	}
+	return finishPartial(c, group, mode, keyMin, nSlots, sc, pairs, chainPairs), nil
+}
+
+// finishPartial collects the touched slots of a scan state, in key order.
+func finishPartial(c *compiled, group *valueDim, mode int, keyMin int64, nSlots int, sc *scanState, pairs, chainPairs []uint64) *partial {
+	touched := sc.touched[:nSlots]
+	pv, evs, sess, bounce, dur := sc.pv, sc.ev, sc.sess, sc.bounce, sc.dur
 	// Collect touched slots in key order.
 	order := make([]int32, 0, 64)
 	for sl := range touched {
@@ -501,7 +516,8 @@ func scanView(c *compiled, v dayView, st *stitch, gmap []uint32) (*partial, erro
 			p.chains[i] = int32(x)
 		}
 	}
-	return p, nil
+	p.slots = order
+	return p
 }
 
 // groupPairs is a stable counting sort of (slot, value) pairs into per-group lists.
@@ -585,11 +601,15 @@ func (h *topHeap) Pop() any {
 }
 
 // bitCount counts distinct numbers among lists with a scratch bitset, leaving it clear again.
-type bitCount struct{ words []uint64 }
+type bitCount struct {
+	words []uint64
+	seen  []uint32 // words set from lazily decoded lists
+}
 
-func (b *bitCount) count(parts []*partial, refs []groupRef) int64 {
+func (b *bitCount) count(parts []*partial, refs []groupRef) (int64, error) {
 	var n int64
 	words := b.words
+	b.seen = b.seen[:0]
 	for _, ref := range refs {
 		p := parts[ref.p]
 		for _, g := range p.users[p.uoff[ref.i]:p.uoff[ref.i+1]] {
@@ -598,6 +618,20 @@ func (b *bitCount) count(parts []*partial, refs []groupRef) int64 {
 			n += int64((^x & m) >> (g & 63))
 			words[w] = x | m
 		}
+		if p.lazy != nil {
+			err := p.lazy.each(ref.i, func(g uint32) {
+				w, m := g>>6, uint64(1)<<(g&63)
+				x := words[w]
+				if x&m == 0 {
+					n++
+					words[w] = x | m
+					b.seen = append(b.seen, w)
+				}
+			})
+			if err != nil {
+				return 0, err
+			}
+		}
 	}
 	for _, ref := range refs {
 		p := parts[ref.p]
@@ -605,12 +639,15 @@ func (b *bitCount) count(parts []*partial, refs []groupRef) int64 {
 			words[g>>6] = 0
 		}
 	}
-	return n
+	for _, w := range b.seen {
+		words[w] = 0
+	}
+	return n, nil
 }
 
 // mergePartials merges the sorted groups of all views. No hash table and no state per group is
 // kept except for the groups that can still reach the result.
-func mergePartials(c *compiled, st *stitch, parts []*partial, nDense int) []Row {
+func mergePartials(c *compiled, st *stitch, parts []*partial, nDense int) ([]Row, error) {
 	h := &mergeHeap{time: c.unit != 0}
 	for pi, p := range parts {
 		if p != nil && p.n > 0 {
@@ -687,7 +724,10 @@ func mergePartials(c *compiled, st *stitch, parts []*partial, nDense int) []Row 
 			}
 		}
 		if orderV {
-			r.Visitors = scratch.count(parts, refs)
+			var err error
+			if r.Visitors, err = scratch.count(parts, refs); err != nil {
+				return nil, err
+			}
 		}
 		if limit > 0 && top.Len() == limit && !worse(ob, &top.c[0].r, &r) {
 			continue // cannot reach the result: its distinct users are never counted
@@ -711,6 +751,7 @@ func mergePartials(c *compiled, st *stitch, parts []*partial, nDense int) []Row 
 	if wantV && !orderV {
 		var mu sync.Mutex
 		var free []*bitCount
+		countErrs := make([]error, len(all))
 		parallelFor(len(all), func(i int) {
 			cd := all[i]
 			if len(cd.refs) == 0 {
@@ -725,11 +766,14 @@ func mergePartials(c *compiled, st *stitch, parts []*partial, nDense int) []Row 
 			if b == nil {
 				b = &bitCount{words: make([]uint64, nDense/64+1)}
 			}
-			cd.r.Visitors = b.count(parts, cd.refs)
+			cd.r.Visitors, countErrs[i] = b.count(parts, cd.refs)
 			mu.Lock()
 			free = append(free, b)
 			mu.Unlock()
 		})
+		if err := errors.Join(countErrs...); err != nil {
+			return nil, err
+		}
 	}
 	rows := make([]Row, len(all))
 	for i, cd := range all {
@@ -751,7 +795,7 @@ func mergePartials(c *compiled, st *stitch, parts []*partial, nDense int) []Row 
 	if c.q.Limit > 0 && len(rows) > c.q.Limit {
 		rows = rows[:c.q.Limit]
 	}
-	return rows
+	return rows, nil
 }
 
 // Query runs one aggregation.
@@ -798,5 +842,5 @@ func (s *Store) Query(q Query) ([]Row, error) {
 	if err := errors.Join(errs...); err != nil {
 		return nil, err
 	}
-	return mergePartials(c, st, parts, nDense), nil
+	return mergePartials(c, st, parts, nDense)
 }
