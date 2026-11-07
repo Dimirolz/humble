@@ -227,6 +227,44 @@ func decodeU32s(src []byte, out []uint32) error {
 	return errEnc
 }
 
+// decodeU32sAt is decodeU32s when only the listed rows (ascending) will be read: packed columns are
+// read at those positions alone, others in full. It returns the largest value among those rows.
+func decodeU32sAt(src []byte, out, rows []uint32) (uint32, error) {
+	if len(src) > 0 && src[0] == encBits {
+		base, k := binary.Uvarint(src[1:])
+		if k <= 0 || base > 1<<32-1 || 1+k >= len(src) {
+			return 0, errEnc
+		}
+		w := int(src[1+k])
+		p := src[2+k:]
+		if w > 32 || len(p) != packedLen(len(out), w) {
+			return 0, errEnc
+		}
+		mask := uint64(1)<<w - 1
+		var m uint32
+		for _, r := range rows {
+			bit := int(r) * w
+			off := bit >> 3
+			var v uint64
+			if off+8 <= len(p) {
+				v = binary.LittleEndian.Uint64(p[off:])
+			} else {
+				for i := 0; off+i < len(p); i++ {
+					v |= uint64(p[off+i]) << (8 * i)
+				}
+			}
+			x := uint32((v>>(uint(bit)&7))&mask) + uint32(base)
+			out[r] = x
+			m = max(m, x)
+		}
+		return m, nil
+	}
+	if err := decodeU32s(src, out); err != nil {
+		return 0, err
+	}
+	return maxU32(out), nil
+}
+
 func decodeRLE(src []byte, out []uint32) error {
 	runs, k := binary.Uvarint(src)
 	if k <= 0 || runs > uint64(len(out)) {

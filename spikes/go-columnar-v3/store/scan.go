@@ -191,6 +191,7 @@ type scanState struct {
 	pairs                     []uint64
 	chainPairs                []uint64
 	tmp                       []uint32
+	sel                       []uint32
 }
 
 var scanPool = sync.Pool{New: func() any { return &scanState{} }}
@@ -313,24 +314,42 @@ func scanView(c *compiled, v dayView, st *stitch, gmap []uint32) (*partial, erro
 		chainFrag, chainID = vp.chain.frag, vp.chain.chain
 	}
 	ccur := 0
-	var rowCodes [][]uint32
-	var rowAllowed [][]bool
-	err = v.Blocks(need, func(b *block) error {
-		// Row filter columns, translated where the filter works on values rather than codes.
-		rowCodes = rowCodes[:0]
-		rowAllowed = rowAllowed[:0]
+	// Filters run first, over the codes alone, and leave the numbers of the matching rows. A block
+	// with none costs only its filter columns.
+	hasF := len(rowF) > 0
+	if hasF {
+		tables := make([][]uint8, len(rowF))
 		for i := range rowF {
-			codes := b.dims[rowF[i].dim]
-			if rowF[i].remap != nil {
-				out := make([]uint32, len(codes))
-				for k, x := range codes {
-					out[k] = rowF[i].remap[x]
-				}
-				codes = out
+			x := &rowF[i]
+			need.preDims |= 1 << x.dim
+			n := len(x.allowed)
+			if x.remap != nil {
+				n = len(x.remap)
 			}
-			rowCodes = append(rowCodes, codes)
-			rowAllowed = append(rowAllowed, rowF[i].allowed)
+			t := make([]uint8, n)
+			for code := range t {
+				k := code
+				if x.remap != nil {
+					k = int(x.remap[code])
+				}
+				if x.allowed[k] {
+					t[code] = 1
+				}
+			}
+			tables[i] = t
 		}
+		need.pre = func(b *block) bool {
+			sc.sel = growU32(sc.sel, b.rows)
+			b.sel = sc.sel[:selectRows(sc.sel, b.dims[rowF[0].dim], tables[0])]
+			for i := 1; i < len(rowF) && len(b.sel) > 0; i++ {
+				b.sel = b.sel[:refineRows(b.sel, b.dims[rowF[i].dim], tables[i])]
+			}
+			return len(b.sel) > 0
+		}
+	}
+	err = v.Blocks(need, func(b *block) error {
+		sel := b.sel
+		selCur := 0
 		var gCodes []uint32
 		if mode == gRow {
 			gCodes = b.dims[group.dim]
@@ -386,18 +405,31 @@ func scanView(c *compiled, v dayView, st *stitch, gmap []uint32) (*partial, erro
 			if wantV {
 				u = int32(b.fuser[f])
 			}
-		rows:
-			for r := b.frows[f]; r < b.frows[f+1]; r++ {
+				pa, pz := int(b.frows[f]), int(b.frows[f+1])
+			if hasF {
+				for selCur < len(sel) && sel[selCur] < uint32(pa) {
+					selCur++
+				}
+				e := selCur
+				for e < len(sel) && sel[e] < uint32(pz) {
+					e++
+				}
+				pa, pz = selCur, e
+				selCur = e
+				if pa == pz {
+					continue
+				}
+			}
+			for pos := pa; pos < pz; pos++ {
+				r := uint32(pos)
+				if hasF {
+					r = sel[pos]
+				}
 				var t int64
 				if need.ts {
 					t = b.ts[r]
 					if !whole && (t < from || t >= to) {
 						continue
-					}
-				}
-				for i := range rowCodes {
-					if !rowAllowed[i][rowCodes[i][r]] {
-						continue rows
 					}
 				}
 				slot := fragSlot
@@ -518,6 +550,26 @@ func finishPartial(c *compiled, group *valueDim, mode int, keyMin int64, nSlots 
 	}
 	p.slots = order
 	return p
+}
+
+// selectRows writes the numbers of the rows whose code is allowed, without branching on the data.
+func selectRows(sel, codes []uint32, table []uint8) int {
+	n := 0
+	for r, c := range codes {
+		sel[n] = uint32(r)
+		n += int(table[c])
+	}
+	return n
+}
+
+// refineRows keeps the selected rows whose code is allowed.
+func refineRows(sel, codes []uint32, table []uint8) int {
+	n := 0
+	for _, r := range sel {
+		sel[n] = r
+		n += int(table[codes[r]])
+	}
+	return n
 }
 
 // groupPairs is a stable counting sort of (slot, value) pairs into per-group lists.

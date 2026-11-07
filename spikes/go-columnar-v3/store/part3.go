@@ -92,6 +92,11 @@ func (t *partV3) blockSec(b, c int) int { return numPartSecs + t.nChunks + b*num
 type needSet struct {
 	ts, typ, user, firstLast, pv, entry, exit, stable bool
 	dims                                              uint32
+	// preDims are decoded first and handed to pre, which leaves the matching rows in b.sel. If it
+	// returns false the block is skipped; if few rows match, other row columns are decoded only at
+	// those rows.
+	preDims uint32
+	pre     func(b *block) bool
 }
 
 func (n *needSet) dim(i int) { n.dims |= 1 << i }
@@ -99,6 +104,7 @@ func (n *needSet) dim(i int) { n.dims |= 1 << i }
 // block is one decoded run of whole fragments. Slices are only valid during the callback, and
 // only the columns asked for are set.
 type block struct {
+	sel       []uint32
 	rows, nf  int
 	firstFrag int // absolute index of the block's first fragment in the view
 	frows     []uint32
@@ -867,6 +873,54 @@ func (p *part) readBlock(bi int, need needSet, buf *blockBuf) (*block, error) {
 		return nil, p.corrupt("fragments", errors.New("rows do not cover the block"))
 	}
 	b.frows = buf.frows
+	dimCol := func(i int) error {
+		d, err := p.Dict(i)
+		if err != nil {
+			return err
+		}
+		if b.dims[i], err = u32col(cDim0+i, info.rows); err != nil {
+			return err
+		}
+		if int64(maxU32(b.dims[i])) >= int64(d.n()) {
+			return p.corrupt("codes", errors.New("out of range"))
+		}
+		return nil
+	}
+	var sparse []uint32
+	if need.pre != nil {
+		for i := 0; i < NumDims; i++ {
+			if need.preDims&(1<<i) != 0 {
+				if err := dimCol(i); err != nil {
+					return nil, err
+				}
+			}
+		}
+		if !need.pre(b) {
+			return nil, nil
+		}
+		if len(b.sel) < info.rows/8 {
+			sparse = b.sel
+		}
+	}
+	rowCol := func(c int) ([]uint32, uint32, error) { // the column and its largest value
+		if sparse == nil {
+			col, err := u32col(c, info.rows)
+			if err != nil {
+				return nil, 0, err
+			}
+			return col, maxU32(col), nil
+		}
+		raw, err := p.readSec(t.blockSec(bi, c), buf)
+		if err != nil {
+			return nil, 0, err
+		}
+		buf.u32[c] = growU32(buf.u32[c], info.rows)
+		m, err := decodeU32sAt(raw, buf.u32[c], sparse)
+		if err != nil {
+			return nil, 0, p.corrupt(fmt.Sprintf("block %d column %d", bi, c), err)
+		}
+		return buf.u32[c], m, nil
+	}
 	if need.user {
 		d, err := u32col(cFUser, info.frags)
 		if err != nil {
@@ -947,10 +1001,11 @@ func (p *part) readBlock(bi int, need needSet, buf *blockBuf) (*block, error) {
 		b.ts = buf.ts
 	}
 	if need.typ {
-		if b.typ, err = u32col(cTyp, info.rows); err != nil {
+		var m uint32
+		if b.typ, m, err = rowCol(cTyp); err != nil {
 			return nil, err
 		}
-		if maxU32(b.typ) > uint32(TypeCustom) {
+		if m > uint32(TypeCustom) {
 			return nil, p.corrupt("types", errors.New("bad event type"))
 		}
 	}
@@ -998,14 +1053,18 @@ func (p *part) readBlock(bi int, need needSet, buf *blockBuf) (*block, error) {
 		if need.dims&(1<<i) == 0 {
 			continue
 		}
+		if need.preDims&(1<<i) != 0 {
+			continue
+		}
 		d, err := p.Dict(i)
 		if err != nil {
 			return nil, err
 		}
-		if b.dims[i], err = u32col(cDim0+i, info.rows); err != nil {
+		var m uint32
+		if b.dims[i], m, err = rowCol(cDim0 + i); err != nil {
 			return nil, err
 		}
-		if int64(maxU32(b.dims[i])) >= int64(d.n()) {
+		if int64(m) >= int64(d.n()) {
 			return nil, p.corrupt("codes", errors.New("out of range"))
 		}
 	}
@@ -1023,6 +1082,9 @@ func (p *part) Blocks(need needSet, fn func(*block) error) error {
 		b, err := p.readBlock(bi, need, buf)
 		if err != nil {
 			return err
+		}
+		if b == nil {
+			continue
 		}
 		if err := fn(b); err != nil {
 			return err
@@ -1070,6 +1132,9 @@ func fullBlocks(v dayView, need needSet, fn func(*block) error) error {
 		}
 	}
 	if b.rows == 0 {
+		return nil
+	}
+	if need.pre != nil && !need.pre(b) {
 		return nil
 	}
 	return fn(b)
