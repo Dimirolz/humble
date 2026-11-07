@@ -184,6 +184,7 @@ type wal struct {
 type appendReq struct {
 	events []Event
 	tomb   *Tombstone
+	rotate bool   // seal the active segment
 	lsn    uint64 // first assigned LSN (or tombstone LSN)
 	done   chan error
 }
@@ -445,8 +446,10 @@ func (w *wal) commit(batch []*appendReq) error {
 	b := w.buf[:0]
 	var payload []byte
 	lsn := w.next
+	rotate := false
 	for _, r := range batch {
 		r.lsn = lsn
+		rotate = rotate || r.rotate
 		if r.tomb != nil {
 			r.tomb.LSN = lsn
 			payload = appendTomb(payload[:0], lsn, *r.tomb)
@@ -462,6 +465,9 @@ func (w *wal) commit(batch []*appendReq) error {
 	}
 	w.buf = b
 	if len(b) == 0 {
+		if rotate {
+			return w.rotate()
+		}
 		return nil
 	}
 	failpoint("wal-before-write")
@@ -494,6 +500,9 @@ func (w *wal) commit(batch []*appendReq) error {
 		recs[i] = durableRec{r}
 	}
 	w.onDurable(recs, lsn-1)
+	if rotate {
+		return w.rotate()
+	}
 	return nil
 }
 

@@ -716,10 +716,14 @@ func (s *Store) ApplyRetention(site string, n int, now time.Time) error {
 	return s.DropBefore(site, DayOf(now.UnixMicro())-int64(n))
 }
 
-// GCLog physically removes dead events from sealed log segments and forensic torn-tail files.
+// GCLog physically removes dead events from the log and forensic torn-tail files. It seals the active
+// segment first, so afterwards no byte of a deleted event remains in the log.
 func (s *Store) GCLog() error {
 	s.compactMu.Lock()
 	defer s.compactMu.Unlock()
+	if err := s.submit(&appendReq{rotate: true}); err != nil {
+		return err
+	}
 	s.mu.RLock()
 	tombs := append([]Tombstone(nil), s.tombs...)
 	s.mu.RUnlock()

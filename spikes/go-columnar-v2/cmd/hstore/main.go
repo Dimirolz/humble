@@ -1,0 +1,203 @@
+// hstore is the pure-Go store's command line: ingest generated data, compact, rebuild, query, verify,
+// and the benchmark phases (each in its own process, so RSS and cold numbers are real).
+package main
+
+import (
+	"encoding/json"
+	"flag"
+	"fmt"
+	"os"
+	"reflect"
+	"runtime"
+	"sort"
+	"time"
+
+	"github.com/Dimirolz/humble/spikes/go-columnar-v2/benchq"
+	"github.com/Dimirolz/humble/spikes/go-columnar-v2/gen"
+	"github.com/Dimirolz/humble/spikes/go-columnar-v2/store"
+)
+
+func die(err error) {
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "error:", err)
+		os.Exit(1)
+	}
+}
+
+func usage() {
+	fmt.Fprintln(os.Stderr, `usage: hstore <command> [flags] <dir>
+  ingest   -rows N [-batch 1000] [-tail 1000000]   generate and ingest (ack = fsync)
+  compact                                         compact the tail
+  rebuild                                         rebuild all derived files from the log
+  verify                                          check derived files against a fresh rebuild
+  query    -json '<store.Query>'                  run a query
+  gc                                              physically erase deleted events from the log
+  bench-open | bench-queries -runs N -out F | bench-flush -n N -out F | bench-compact -out F | bench-rebuild -out F`)
+	os.Exit(2)
+}
+
+func main() {
+	if len(os.Args) < 3 {
+		usage()
+	}
+	cmd := os.Args[1]
+	fl := flag.NewFlagSet(cmd, flag.ExitOnError)
+	rows := fl.Int("rows", 1_000_000, "pageviews")
+	batch := fl.Int("batch", 1000, "events per fsync")
+	tail := fl.Int("tail", 1_000_000, "auto-compact threshold")
+	runs := fl.Int("runs", 30, "warm repetitions")
+	out := fl.String("out", "/dev/stdout", "metrics file")
+	n := fl.Int("n", 30, "batches")
+	qj := fl.String("json", "", "query")
+	fl.Parse(os.Args[2:])
+	dir := fl.Arg(0)
+	if dir == "" {
+		usage()
+	}
+	switch cmd {
+	case "ingest":
+		s, err := store.Open(dir, store.Options{AutoCompactRows: *tail})
+		die(err)
+		t0 := time.Now()
+		total := 0
+		die(gen.Walk(*rows, func(evs []store.Event) error {
+			for len(evs) > 0 {
+				k := min(*batch, len(evs))
+				b := make([]store.Event, k)
+				copy(b, evs[:k])
+				if err := s.Append(b); err != nil {
+					return err
+				}
+				total += k
+				evs = evs[k:]
+			}
+			return nil
+		}))
+		ack := time.Since(t0)
+		t1 := time.Now()
+		die(s.Compact())
+		final := time.Since(t1)
+		die(s.Close())
+		die(benchq.Emit(*out, map[string]any{"events": total, "ack_s": ack.Seconds(), "final_compact_s": final.Seconds(),
+			"total_s": time.Since(t0).Seconds(), "peak_rss_mib": benchq.RSSMiB("VmHWM"), "rss_mib": benchq.RSSMiB("VmRSS")}))
+	case "compact":
+		s, err := store.Open(dir, store.Options{})
+		die(err)
+		t0 := time.Now()
+		die(s.Compact())
+		fmt.Println("compacted in", time.Since(t0))
+		die(s.Close())
+	case "rebuild":
+		s, err := store.Open(dir, store.Options{})
+		die(err)
+		t0 := time.Now()
+		die(s.Rebuild())
+		fmt.Println("rebuilt in", time.Since(t0), fmt.Sprintf("%+v", s.Stats()))
+		die(s.Close())
+	case "verify":
+		s, err := store.Open(dir, store.Options{})
+		die(err)
+		die(s.Compact())
+		got, w, err := s.PartDigests()
+		die(err)
+		die(s.Close())
+		want, err := store.RebuildDigests(nil, dir, w)
+		die(err)
+		if !reflect.DeepEqual(got, want) {
+			die(fmt.Errorf("derived files differ from a fresh rebuild"))
+		}
+		fmt.Printf("ok: %d parts equal a rebuild at watermark %d\n", len(got), w)
+	case "gc":
+		s, err := store.Open(dir, store.Options{})
+		die(err)
+		die(s.GCLog())
+		die(s.Close())
+	case "query":
+		var q store.Query
+		die(json.Unmarshal([]byte(*qj), &q))
+		s, err := store.Open(dir, store.Options{})
+		die(err)
+		rows, err := s.Query(q)
+		die(err)
+		for _, r := range rows {
+			fmt.Printf("%q pageviews=%d visitors=%d sessions=%d bounce=%.3f avg_s=%.1f views_per_session=%.2f events=%d\n",
+				r.Key, r.Pageviews, r.Visitors, r.Sessions, r.BounceRate(), r.AvgDurationSeconds(), r.ViewsPerSession(), r.Events)
+		}
+		die(s.Close())
+	case "bench-open":
+		t0 := time.Now()
+		s, err := store.Open(dir, store.Options{})
+		die(err)
+		openMS := ms(t0)
+		rssOpen := benchq.RSSMiB("VmRSS")
+		t1 := time.Now()
+		_, err = s.Query(store.Query{Site: benchq.Site, From: gen.Start.UnixMicro(), To: gen.Start.AddDate(0, 0, gen.Days).UnixMicro()})
+		die(err)
+		first := ms(t1)
+		die(s.Close())
+		die(benchq.Emit(*out, map[string]any{"open_ms": openMS, "first_query_ms": first, "rss_open_mib": rssOpen, "rss_first_query_mib": benchq.RSSMiB("VmRSS")}))
+	case "bench-queries":
+		s, err := store.Open(dir, store.Options{})
+		die(err)
+		res, err := benchq.RunAll(engine{s}, *runs)
+		die(err)
+		var ms runtime.MemStats
+		runtime.ReadMemStats(&ms)
+		res["rss_warm_mib"] = benchq.RSSMiB("VmRSS")
+		res["peak_rss_mib"] = benchq.RSSMiB("VmHWM")
+		res["go_heap_mib"] = float64(ms.HeapAlloc) / (1 << 20)
+		die(benchq.Emit(*out, res))
+		die(s.Close())
+	case "bench-flush":
+		s, err := store.Open(dir, store.Options{})
+		die(err)
+		lat := make([]float64, 0, *n)
+		qlat := make([]float64, 0, *n)
+		cl := make([]float64, 0, *n)
+		last := gen.Start.AddDate(0, 0, gen.Days)
+		q := store.Query{Site: benchq.Site, From: gen.Start.AddDate(0, 0, gen.Days-1).UnixMicro(), To: last.UnixMicro(), GroupBy: "path", Limit: 10}
+		for i := 0; i < *n; i++ {
+			b := benchq.MicroBatch(i, 1000)
+			t0 := time.Now()
+			die(s.Append(b))
+			lat = append(lat, ms2(t0))
+			t1 := time.Now()
+			_, err := s.Query(q) // freshness: the first query after a flush re-merges the newest day
+			die(err)
+			qlat = append(qlat, ms2(t1))
+			if i%5 == 4 { // a compaction of the newest day every 5 flushes
+				t2 := time.Now()
+				die(s.Compact())
+				cl = append(cl, ms2(t2))
+			}
+		}
+		die(s.Close())
+		die(benchq.Emit(*out, map[string]any{"append_p50_ms": pct(lat, .5), "append_p95_ms": pct(lat, .95),
+			"query_after_flush_p50_ms": pct(qlat, .5), "query_after_flush_p95_ms": pct(qlat, .95),
+			"newest_day_compact_p50_ms": pct(cl, .5), "newest_day_compact_p95_ms": pct(cl, .95)}))
+	case "bench-rebuild":
+		s, err := store.Open(dir, store.Options{})
+		die(err)
+		t0 := time.Now()
+		die(s.Rebuild())
+		sec := time.Since(t0).Seconds()
+		die(s.Close())
+		die(benchq.Emit(*out, map[string]any{"rebuild_s": sec, "peak_rss_mib": benchq.RSSMiB("VmHWM")}))
+	default:
+		usage()
+	}
+}
+
+type engine struct{ *store.Store }
+
+func ms(t time.Time) float64  { return float64(time.Since(t).Microseconds()) / 1000 }
+func ms2(t time.Time) float64 { return ms(t) }
+
+func pct(xs []float64, p float64) float64 {
+	if len(xs) == 0 {
+		return 0
+	}
+	s := append([]float64(nil), xs...)
+	sort.Float64s(s)
+	return s[min(int(float64(len(s))*p), len(s)-1)]
+}

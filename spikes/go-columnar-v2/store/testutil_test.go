@@ -5,6 +5,7 @@ import (
 	"math/rand/v2"
 	"sort"
 	"testing"
+	"time"
 )
 
 func openT(t *testing.T, dir string, o Options) *Store {
@@ -36,4 +37,12 @@ func tinyEvents(r *rand.Rand, n int, site string, base int64) []Event {
 
 func sortRows(rows []Row) {
 	sort.Slice(rows, func(i, j int) bool { return rows[i].Key < rows[j].Key })
+}
+
+func mustLoc(name string) *time.Location {
+	l, err := time.LoadLocation(name)
+	if err != nil {
+		panic(err)
+	}
+	return l
 }

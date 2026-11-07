@@ -1,6 +1,7 @@
 package store
 
 import (
+	"bytes"
 	"errors"
 	"math/rand/v2"
 	"os"
@@ -386,4 +387,64 @@ func TestConcurrentReadersDuringIngestAndCompaction(t *testing.T) {
 		t.Fatalf("final pageviews %d, acked %d", rows[0].Pageviews, acked.Load())
 	}
 	assertDerivedEqualRebuild(t, s, dir)
+}
+
+// TestDeleteErasesBytes: after DeleteSite + GCLog no byte of the site's events is on disk, compressed
+// or not (the tombstone keeps only the site's name).
+func TestDeleteErasesBytes(t *testing.T) {
+	dir := t.TempDir()
+	s := openT(t, dir, Options{SegmentBytes: 4 << 10})
+	const secret = "/secret-page-of-doomed-site"
+	r := rand.New(rand.NewPCG(1, 1))
+	for i := 0; i < 20; i++ {
+		evs := tinyEvents(r, 40, "doomed", day2025)
+		for k := range evs {
+			evs[k].Strs[DimPath] = secret
+		}
+		if err := s.Append(evs); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.Append(tinyEvents(r, 40, "keep", day2025)); err != nil {
+			t.Fatal(err)
+		}
+		if i%6 == 0 {
+			if err := s.Compact(); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if err := s.DeleteSite("doomed"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.GCLog(); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Compact(); err != nil {
+		t.Fatal(err)
+	}
+	assertDerivedEqualRebuild(t, s, dir)
+	s.Close()
+	err := filepath.Walk(dir, func(p string, fi os.FileInfo, err error) error {
+		if err != nil || fi.IsDir() {
+			return err
+		}
+		b, err := os.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		if filepath.Ext(p) == ".zst" {
+			if b, err = zstdDecPool.Get().(interface {
+				DecodeAll([]byte, []byte) ([]byte, error)
+			}).DecodeAll(b, nil); err != nil {
+				return err
+			}
+		}
+		if bytes.Contains(b, []byte(secret)) {
+			t.Errorf("%s still holds the deleted data", p)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 }
