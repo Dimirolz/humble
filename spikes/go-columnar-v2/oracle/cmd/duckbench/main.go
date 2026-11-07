@@ -2,25 +2,17 @@
 package main
 
 import (
-	"database/sql"
-	"encoding/hex"
 	"flag"
 	"fmt"
 	"os"
 	"sort"
 	"time"
 
-	duck "github.com/duckdb/duckdb-go/v2"
-
 	"github.com/Dimirolz/humble/spikes/go-columnar-v2/benchq"
 	"github.com/Dimirolz/humble/spikes/go-columnar-v2/gen"
 	"github.com/Dimirolz/humble/spikes/go-columnar-v2/oracle"
 	"github.com/Dimirolz/humble/spikes/go-columnar-v2/store"
 )
-
-var _ = duck.UUID{}
-var _ = hex.EncodeToString
-var _ *sql.DB
 
 func die(err error) {
 	if err != nil {
@@ -134,6 +126,30 @@ func main() {
 		die(db.Close())
 		die(benchq.Emit(*out, map[string]any{"append_p50_ms": pct(appendOnly, .5), "append_p95_ms": pct(appendOnly, .95),
 			"with_updates_p50_ms": pct(withUpdates, .5), "with_updates_p95_ms": pct(withUpdates, .95), "sessions_on_the_fly_ms": onFly, "sessions_on_the_fly_count": cnt}))
+	case "bench-lifecycle":
+		db, err := oracle.Open(path)
+		die(err)
+		t0 := time.Now()
+		die(db.Tombstone("site-d", (store.DayOf(gen.Start.UnixMicro())+7)*86400_000_000))
+		drop := ms(t0)
+		t1 := time.Now()
+		die(db.Tombstone("site-c", 1<<62))
+		del := ms(t1)
+		t2 := time.Now()
+		die(db.Materialize())
+		mat := ms(t2)
+		t3 := time.Now()
+		_, err = db.SQL.Exec("CHECKPOINT")
+		die(err)
+		cp := ms(t3)
+		res := map[string]any{}
+		for _, site := range []string{"site-c", "site-d"} {
+			r, err := db.Query(store.Query{Site: site, From: gen.Start.UnixMicro(), To: gen.Start.AddDate(0, 0, gen.Days).UnixMicro(), GroupBy: "time:week", TZ: "UTC"})
+			die(err)
+			res["q:after/"+site] = r
+		}
+		die(db.Close())
+		die(benchq.Emit(*out, map[string]any{"retention_ms": drop, "delete_site_ms": del, "rematerialize_ms": mat, "checkpoint_ms": cp, "results": res}))
 	default:
 		die(fmt.Errorf("unknown command %s", cmd))
 	}

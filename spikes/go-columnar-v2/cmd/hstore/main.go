@@ -10,6 +10,7 @@ import (
 	"reflect"
 	"runtime"
 	"sort"
+	"sync"
 	"time"
 
 	"github.com/Dimirolz/humble/spikes/go-columnar-v2/benchq"
@@ -32,7 +33,7 @@ func usage() {
   verify                                          check derived files against a fresh rebuild
   query    -json '<store.Query>'                  run a query
   gc                                              physically erase deleted events from the log
-  bench-open | bench-queries -runs N -out F | bench-flush -n N -out F | bench-compact -out F | bench-rebuild -out F`)
+  bench-open | bench-queries -runs N -out F | bench-flush -n N -out F | bench-small | bench-lifecycle | bench-rebuild`)
 	os.Exit(2)
 }
 
@@ -175,6 +176,49 @@ func main() {
 		die(benchq.Emit(*out, map[string]any{"append_p50_ms": pct(lat, .5), "append_p95_ms": pct(lat, .95),
 			"query_after_flush_p50_ms": pct(qlat, .5), "query_after_flush_p95_ms": pct(qlat, .95),
 			"newest_day_compact_p50_ms": pct(cl, .5), "newest_day_compact_p95_ms": pct(cl, .95)}))
+	case "bench-small":
+		// many small batches: 2000 flushes of 50 events on the newest day, then one compaction.
+		s, err := store.Open(dir, store.Options{})
+		die(err)
+		var wg sync.WaitGroup
+		sem := make(chan struct{}, 16)
+		t0 := time.Now()
+		for i := 0; i < 2000; i++ {
+			wg.Add(1)
+			sem <- struct{}{}
+			go func(i int) {
+				defer wg.Done()
+				defer func() { <-sem }()
+				die(s.Append(benchq.MicroBatch(100000+i, 50)))
+			}(i)
+		}
+		wg.Wait()
+		ingest := time.Since(t0).Seconds()
+		t1 := time.Now()
+		die(s.Compact())
+		c := time.Since(t1).Seconds()
+		die(s.Close())
+		die(benchq.Emit(*out, map[string]any{"small_batches": 2000, "events": 100000, "ingest_16_clients_s": ingest, "compact_s": c}))
+	case "bench-lifecycle":
+		s, err := store.Open(dir, store.Options{})
+		die(err)
+		t0 := time.Now()
+		die(s.DropBefore("site-d", store.DayOf(gen.Start.UnixMicro())+7))
+		drop := ms(t0)
+		t1 := time.Now()
+		die(s.DeleteSite("site-c"))
+		del := ms(t1)
+		t2 := time.Now()
+		die(s.GCLog())
+		gc := ms(t2)
+		res := map[string]any{}
+		for _, site := range []string{"site-c", "site-d"} {
+			r, err := s.Query(store.Query{Site: site, From: gen.Start.UnixMicro(), To: gen.Start.AddDate(0, 0, gen.Days).UnixMicro(), GroupBy: "time:week", TZ: "UTC"})
+			die(err)
+			res["q:after/"+site] = r
+		}
+		die(s.Close())
+		die(benchq.Emit(*out, map[string]any{"retention_ms": drop, "delete_site_ms": del, "log_gc_ms": gc, "results": res}))
 	case "bench-rebuild":
 		s, err := store.Open(dir, store.Options{})
 		die(err)
