@@ -596,6 +596,41 @@ mod tests {
             }
         }
     }
+
+    /// Sparse decode (Go's TestUnpackKernels, decodeU32sAt part): every width and length, with and
+    /// without a base, every third row; the returned maximum is what the scan checks against the
+    /// dictionary (Go's TestSparseDecodeChecksCodes covers that end to end).
+    #[test]
+    fn sparse_decode_matches() {
+        let mut seed = 9u64;
+        for w in 1..=32usize {
+            for n in [1usize, 2, 7, 8, 9, 15, 16, 17, 63, 64, 65, 1000] {
+                let vals: Vec<u32> = (0..n)
+                    .map(|_| {
+                        seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+                        ((seed >> 11) & mask64(w)) as u32
+                    })
+                    .collect();
+                for base in [0u32, 5] {
+                    let mut src = vec![ENC_BITS];
+                    crate::varint::put_uvarint(&mut src, base as u64);
+                    src.push(w as u8);
+                    append_packed(&mut src, &vals, 0, w);
+                    let rows: Vec<u32> = (0..n as u32).step_by(3).collect();
+                    let mut got = vec![0u32; n];
+                    let m = decode_u32s_at(&src, &mut got, &rows).unwrap();
+                    let mut want_m = 0;
+                    for &r in &rows {
+                        let want = vals[r as usize].wrapping_add(base);
+                        assert_eq!(got[r as usize], want, "w={w} n={n} base={base} row {r}");
+                        want_m = want_m.max(want);
+                    }
+                    assert_eq!(m, want_m, "w={w} n={n} base={base}: maximum");
+                }
+            }
+        }
+    }
+
     #[test]
     fn roundtrip_codecs() {
         let cols: Vec<Vec<u32>> = vec![

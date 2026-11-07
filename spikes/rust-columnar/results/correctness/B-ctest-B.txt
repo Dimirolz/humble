@@ -1,0 +1,57 @@
+   Compiling hstore v0.1.0 (/tmp/humble/spikes/rust-columnar/store)
+    Finished `release` profile [optimized + debuginfo] target(s) in 18.43s
+     Running unittests src/lib.rs (target/release/deps/hstore-11b7daf2ec8e909a)
+
+running 8 tests
+test enc::tests::roundtrip_codecs ... ok
+test json::tests::escape ... ok
+test json::tests::props ... ok
+test tz::tests::spans_dst ... ok
+test tz::tests::zip_has_zones ... ok
+test varint::tests::roundtrip ... ok
+test tz::tests::civil_roundtrip ... ok
+test enc::tests::unpack_matches_scalar ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/fuzz.rs (target/release/deps/fuzz-71f44a7ad4c5c70d)
+
+running 6 tests
+test fuzz_log_frames ... ok
+test fuzz_decode_record ... ok
+test fuzz_prop_value ... ok
+test fuzz_part_file ... ok
+test fuzz_recover_log ... ok
+test fuzz_part_sections_v3 ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 7.46s
+
+     Running tests/logflip.rs (target/release/deps/logflip-a14234475d8626bb)
+
+running 7 tests
+test bit_flip_final_batch_after_clean_close ... ok
+test bit_flip_active_segment_compacted ... ok
+test bit_flip_active_segment_uncompacted ... ok
+test torn_tail_still_recovers ... ok
+test scrub_finds_flip_in_sealed_segment_trailer ... ok
+test scrub_finds_flip_in_trailer_checksum ... ok
+test scrub_segment_without_trailer_as_written_by_v2 ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.43s
+
+     Running tests/powerloss.rs (target/release/deps/powerloss-40c266fa26c12558)
+
+running 2 tests
+test io_errors ... ok
+test power_loss has been running for over 60 seconds
+test power_loss ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 62.18s
+
+   Doc-tests hstore
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+EXIT 0

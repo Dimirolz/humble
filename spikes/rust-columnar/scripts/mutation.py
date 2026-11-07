@@ -223,7 +223,7 @@ COMPILER = {
 def run(cmd, cwd, env, timeout):
     t0 = time.time()
     try:
-        p = subprocess.run(cmd, cwd=cwd, env=env, shell=True, capture_output=True, text=True, timeout=timeout)
+        p = subprocess.run(cmd, cwd=cwd, env=env, shell=True, capture_output=True, text=True, errors="replace", timeout=timeout)
         out = p.stdout + p.stderr
         ok = p.returncode == 0
     except subprocess.TimeoutExpired:
@@ -256,6 +256,12 @@ def check():
 def refresh_copy():
     shutil.rmtree(WORK, ignore_errors=True)
     shutil.copytree(ROOT, WORK, ignore=shutil.ignore_patterns("target", ".duckdb", "results", "fuzz", "harness", "*.log"))
+    # copytree keeps the old mtimes: cargo would then reuse artifacts of the last mutant built in the
+    # shared target dir (it compares source mtimes with the build's). Touch every file.
+    now = time.time()
+    for d, _, fs in os.walk(WORK):
+        for f in fs:
+            os.utime(os.path.join(d, f), (now, now))
 
 
 FIRST = os.environ.get("MUT_FIRST") == "1"
@@ -278,7 +284,7 @@ def main():
         fc = f"--features {B_CLI}" if b else ""
         fs = f"--features {B_STORE}" if b else ""
         ms = [
-            ("unit", f"cargo test -q --release -p hstore {fs} --lib --test logflip --test fuzz", 400),
+            ("unit", f"cargo test -q --release -p hstore {fs} --lib --test logflip --test fuzz --test escape", 400),
             ("powerloss", f"cargo test -q --release -p hstore {fs} --test powerloss", 400),
             ("kill9", f"rm -rf {TMP} && mkdir -p {TMP} && {HARNESS} -test.run TestCrashLoopRust", 400),
             ("diff", f"rm -rf {TMP} && mkdir -p {TMP} && {HARNESS} -test.run TestDifferential3", 400),
