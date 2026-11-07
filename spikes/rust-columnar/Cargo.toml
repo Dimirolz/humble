@@ -27,3 +27,10 @@ opt-level = 1
 inherits = "release"
 debug = 0
 strip = true
+
+# Stage B build: dist + fat LTO, one codegen unit, abort on panic.
+[profile.dist-lto]
+inherits = "dist"
+lto = "fat"
+codegen-units = 1
+panic = "abort"

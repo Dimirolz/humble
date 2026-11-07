@@ -395,8 +395,19 @@ pub fn scan_view<'a>(c: &Compiled, v: &View, st: Option<&Stitch>, gmap: Option<&
         need.pre = Some(&pre);
     }
     let unit = c.unit;
+    let (mut blo, mut bhi, mut bslot) = (1i64, 0i64, 0usize);
+    #[cfg(feature = "kernel")]
+    let kfn = kernel::pick(has_f, mode, want_v, want_s, need.ts && !whole);
+    #[cfg(feature = "kernel")]
+    let mut kern = kernel::Kern {
+        from, to, spans: &spans, single_zone, zone_off, unit, key_min, want_p, want_e,
+        chain_frag, chain_id, ccur: 0, frag_f: &frag_f, gd, gmap, whole,
+        pv, evs, sess, bounce, dur, last_frag, last_user, touched, pairs, chain_pairs,
+        blo: 1, bhi: 0, bslot: 0,
+    };
     v.blocks(&need, &mut |b: &Block| -> Result<()> {
         let sel = b.sel;
+        #[cfg(not(feature = "kernel"))]
         let mut sel_cur = 0usize;
         let mut g_codes: &[u32] = &[];
         if mode == Mode::Row {
@@ -417,6 +428,8 @@ pub fn scan_view<'a>(c: &Compiled, v: &View, st: Option<&Stitch>, gmap: Option<&
                 g_codes = &tmp[..];
             }
         }
+        #[cfg(not(feature = "kernel"))]
+        {
         'frags: for f in 0..b.nf {
             let abs = (b.first_frag + f) as i32;
             let mut ch = -1i32;
@@ -492,7 +505,19 @@ pub fn scan_view<'a>(c: &Compiled, v: &View, st: Option<&Stitch>, gmap: Option<&
                                 }
                             }
                         }
-                        ((floor_local(t + off, unit) - key_min) / unit) as usize
+                        let lt = t + off;
+                        if cfg!(feature = "bucket") {
+                            // Stage B: rows of a fragment are close in time, so the bucket of the
+                            // previous row usually holds: no division per row.
+                            if lt < blo || lt >= bhi {
+                                blo = floor_local(lt, unit);
+                                bhi = blo + unit;
+                                bslot = ((blo - key_min) / unit) as usize;
+                            }
+                            bslot
+                        } else {
+                            ((floor_local(lt, unit) - key_min) / unit) as usize
+                        }
                     }
                     _ => frag_slot,
                 };
@@ -530,6 +555,12 @@ pub fn scan_view<'a>(c: &Compiled, v: &View, st: Option<&Stitch>, gmap: Option<&
                     }
                 }
             }
+        }
+        }
+        #[cfg(feature = "kernel")]
+        {
+            let _ = (&mut ccur, &mut blo, &mut bhi, &mut bslot);
+            (kfn)(&mut kern, b, g_codes);
         }
         Ok(())
     })?;
@@ -880,4 +911,233 @@ pub fn merge_partials(c: &Compiled, st: Option<&Stitch>, parts: &[Partial], n_de
         out.truncate(c.q.limit as usize);
     }
     Ok(out)
+}
+
+/// Stage B: the row loop of scan_view as a const-generic kernel. Every flag the loop tests per row
+/// (row selection, grouping mode, visitors, sessions, the time-range check) is a const parameter,
+/// so each of the 64 combinations compiles to its own loop without the dead branches; the choice is
+/// made once per scan. Same arithmetic, same order of updates as the generic loop.
+#[cfg(feature = "kernel")]
+pub mod kernel {
+    use super::*;
+
+    pub struct Kern<'x, 'g> {
+        pub from: i64,
+        pub to: i64,
+        pub whole: bool,
+        pub spans: &'x [ZoneSpan],
+        pub single_zone: bool,
+        pub zone_off: i64,
+        pub unit: i64,
+        pub key_min: i64,
+        pub want_p: bool,
+        pub want_e: bool,
+        pub chain_frag: &'x [i32],
+        pub chain_id: &'x [i32],
+        pub ccur: usize,
+        pub frag_f: &'x [FragFilter],
+        pub gd: Option<&'x ValueDim>,
+        pub gmap: Option<&'g [u32]>,
+        pub pv: &'x mut Vec<i64>,
+        pub evs: &'x mut Vec<i64>,
+        pub sess: &'x mut Vec<i64>,
+        pub bounce: &'x mut Vec<i64>,
+        pub dur: &'x mut Vec<i64>,
+        pub last_frag: &'x mut Vec<i32>,
+        pub last_user: &'x mut Vec<i32>,
+        pub touched: &'x mut Vec<bool>,
+        pub pairs: &'x mut Vec<u64>,
+        pub chain_pairs: &'x mut Vec<u64>,
+        pub blo: i64,
+        pub bhi: i64,
+        pub bslot: usize,
+    }
+
+    pub type KFn = for<'x, 'g, 'b> fn(&mut Kern<'x, 'g>, &Block<'b>, &[u32]);
+
+    const M_NONE: u8 = 0;
+    const M_ROW: u8 = 1;
+    const M_FRAG: u8 = 2;
+    const M_TIME: u8 = 3;
+
+    pub fn pick(has_f: bool, mode: Mode, v: bool, s: bool, tf: bool) -> KFn {
+        macro_rules! m {
+            ($hf:literal) => {
+                match (mode, v, s, tf) {
+                    (Mode::None, false, false, false) => block::<$hf, M_NONE, false, false, false>,
+                    (Mode::None, false, false, true) => block::<$hf, M_NONE, false, false, true>,
+                    (Mode::None, false, true, false) => block::<$hf, M_NONE, false, true, false>,
+                    (Mode::None, false, true, true) => block::<$hf, M_NONE, false, true, true>,
+                    (Mode::None, true, false, false) => block::<$hf, M_NONE, true, false, false>,
+                    (Mode::None, true, false, true) => block::<$hf, M_NONE, true, false, true>,
+                    (Mode::None, true, true, false) => block::<$hf, M_NONE, true, true, false>,
+                    (Mode::None, true, true, true) => block::<$hf, M_NONE, true, true, true>,
+                    (Mode::Row, false, false, false) => block::<$hf, M_ROW, false, false, false>,
+                    (Mode::Row, false, false, true) => block::<$hf, M_ROW, false, false, true>,
+                    (Mode::Row, false, true, false) => block::<$hf, M_ROW, false, true, false>,
+                    (Mode::Row, false, true, true) => block::<$hf, M_ROW, false, true, true>,
+                    (Mode::Row, true, false, false) => block::<$hf, M_ROW, true, false, false>,
+                    (Mode::Row, true, false, true) => block::<$hf, M_ROW, true, false, true>,
+                    (Mode::Row, true, true, false) => block::<$hf, M_ROW, true, true, false>,
+                    (Mode::Row, true, true, true) => block::<$hf, M_ROW, true, true, true>,
+                    (Mode::Frag, false, false, false) => block::<$hf, M_FRAG, false, false, false>,
+                    (Mode::Frag, false, false, true) => block::<$hf, M_FRAG, false, false, true>,
+                    (Mode::Frag, false, true, false) => block::<$hf, M_FRAG, false, true, false>,
+                    (Mode::Frag, false, true, true) => block::<$hf, M_FRAG, false, true, true>,
+                    (Mode::Frag, true, false, false) => block::<$hf, M_FRAG, true, false, false>,
+                    (Mode::Frag, true, false, true) => block::<$hf, M_FRAG, true, false, true>,
+                    (Mode::Frag, true, true, false) => block::<$hf, M_FRAG, true, true, false>,
+                    (Mode::Frag, true, true, true) => block::<$hf, M_FRAG, true, true, true>,
+                    (Mode::Time, false, false, false) => block::<$hf, M_TIME, false, false, false>,
+                    (Mode::Time, false, false, true) => block::<$hf, M_TIME, false, false, true>,
+                    (Mode::Time, false, true, false) => block::<$hf, M_TIME, false, true, false>,
+                    (Mode::Time, false, true, true) => block::<$hf, M_TIME, false, true, true>,
+                    (Mode::Time, true, false, false) => block::<$hf, M_TIME, true, false, false>,
+                    (Mode::Time, true, false, true) => block::<$hf, M_TIME, true, false, true>,
+                    (Mode::Time, true, true, false) => block::<$hf, M_TIME, true, true, false>,
+                    (Mode::Time, true, true, true) => block::<$hf, M_TIME, true, true, true>,
+                }
+            };
+        }
+        if has_f {
+            m!(true)
+        } else {
+            m!(false)
+        }
+    }
+
+    fn block<const HF: bool, const M: u8, const V: bool, const S: bool, const TF: bool>(k: &mut Kern, b: &Block, g_codes: &[u32]) {
+        let sel = b.sel;
+        let mut sel_cur = 0usize;
+        let ts = b.ts;
+        let typ = b.typ;
+        let (from, to) = (k.from, k.to);
+        'frags: for f in 0..b.nf {
+            let abs = (b.first_frag + f) as i32;
+            let mut ch = -1i32;
+            let mut ci = -1isize;
+            while k.ccur < k.chain_frag.len() && k.chain_frag[k.ccur] < abs {
+                k.ccur += 1;
+            }
+            if k.ccur < k.chain_frag.len() && k.chain_frag[k.ccur] == abs {
+                ch = k.chain_id[k.ccur];
+                ci = k.ccur as isize;
+            }
+            if !k.whole && (b.flast[f] < from || b.ffirst[f] >= to) {
+                continue;
+            }
+            for x in k.frag_f {
+                let code = if ci >= 0 {
+                    x.ovr.as_ref().unwrap()[ci as usize]
+                } else if x.exit {
+                    b.fexit[f]
+                } else {
+                    b.fentry[f]
+                };
+                if !x.allowed[code as usize] {
+                    continue 'frags;
+                }
+            }
+            let mut frag_slot = 0usize;
+            if M == M_FRAG {
+                let g = k.gd.unwrap();
+                frag_slot = if ci >= 0 {
+                    g.ovr.as_ref().unwrap()[ci as usize] as usize
+                } else if g.exit {
+                    b.fexit[f] as usize
+                } else {
+                    b.fentry[f] as usize
+                };
+            }
+            let u = if V { b.fuser[f] as i32 } else { 0 };
+            let (mut pa, mut pz) = (b.frows[f] as usize, b.frows[f + 1] as usize);
+            if HF {
+                while sel_cur < sel.len() && (sel[sel_cur] as usize) < pa {
+                    sel_cur += 1;
+                }
+                let mut e = sel_cur;
+                while e < sel.len() && (sel[e] as usize) < pz {
+                    e += 1;
+                }
+                pa = sel_cur;
+                pz = e;
+                sel_cur = e;
+                if pa == pz {
+                    continue;
+                }
+            }
+            let fdur = if S { b.flast[f] - b.ffirst[f] } else { 0 };
+            let fb = S && b.fpv[f] == 1;
+            for pos in pa..pz {
+                let r = if HF { sel[pos] as usize } else { pos };
+                let mut t = 0i64;
+                if TF || M == M_TIME {
+                    t = ts[r];
+                }
+                if TF && (t < from || t >= to) {
+                    continue;
+                }
+                let slot = match M {
+                    M_ROW => g_codes[r] as usize,
+                    M_TIME => {
+                        let mut off = k.zone_off;
+                        if !k.single_zone {
+                            for sp in k.spans {
+                                if t < sp.end {
+                                    off = sp.off;
+                                    break;
+                                }
+                            }
+                        }
+                        let lt = t + off;
+                        if cfg!(feature = "bucket") {
+                            if lt < k.blo || lt >= k.bhi {
+                                k.blo = floor_local(lt, k.unit);
+                                k.bhi = k.blo + k.unit;
+                                k.bslot = ((k.blo - k.key_min) / k.unit) as usize;
+                            }
+                            k.bslot
+                        } else {
+                            ((floor_local(lt, k.unit) - k.key_min) / k.unit) as usize
+                        }
+                    }
+                    M_FRAG => frag_slot,
+                    _ => 0,
+                };
+                if typ[r] != TYPE_PAGEVIEW as u32 {
+                    if k.want_e {
+                        k.evs[slot] += 1;
+                        k.touched[slot] = true;
+                    }
+                    continue;
+                }
+                if k.want_p {
+                    k.pv[slot] += 1;
+                    k.touched[slot] = true;
+                }
+                if V && k.last_user[slot] != u {
+                    k.last_user[slot] = u;
+                    let g = match k.gmap {
+                        Some(m) => m[u as usize],
+                        None => u as u32,
+                    };
+                    k.pairs.push((slot as u64) << 32 | g as u64);
+                    k.touched[slot] = true;
+                }
+                if S && k.last_frag[slot] != abs {
+                    k.last_frag[slot] = abs;
+                    k.touched[slot] = true;
+                    if ch >= 0 {
+                        k.chain_pairs.push((slot as u64) << 32 | ch as u32 as u64);
+                    } else {
+                        k.sess[slot] += 1;
+                        k.dur[slot] += fdur;
+                        if fb {
+                            k.bounce[slot] += 1;
+                        }
+                    }
+                }
+            }
+        }
+    }
 }

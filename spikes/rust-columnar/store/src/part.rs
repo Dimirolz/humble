@@ -584,6 +584,8 @@ pub struct Part {
     f: Box<dyn File>,
     cache: Arc<DictCache>,
     mu: Mutex<()>,
+    #[cfg(feature = "mmap")]
+    map: Option<memmap2::Mmap>,
 }
 
 impl Drop for Part {
@@ -697,7 +699,10 @@ pub fn open_part(fs: &dyn Fs, path: &str, id: u64, cache: Arc<DictCache>) -> Res
     let mut buf = vec![0u8; PREFIX_SIZE + hl as usize];
     f.read_at(&mut buf, 0)?;
     let (site, day, rows, min_ts, max_ts, version, v3, data_off) = parse_part_header(&buf, size).map_err(|e| e.ctx(path))?;
-    Ok(Part { id, site, day, rows, min_ts, max_ts, version, path: path.to_string(), data_off, size, v3, f, cache, mu: Mutex::new(()) })
+    Ok(Part { id, site, day, rows, min_ts, max_ts, version, path: path.to_string(), data_off, size, v3,
+        #[cfg(feature = "mmap")]
+        map: if size > 0 { f.map() } else { None },
+        f, cache, mu: Mutex::new(()) })
 }
 
 thread_local! {
@@ -725,9 +730,31 @@ impl Part {
     }
 
     /// Reads, checks and decompresses section i into raw/dec; the result aliases one of them.
-    pub fn read_sec<'b>(&self, i: usize, raw: &'b mut Vec<u8>, dec: &'b mut Vec<u8>) -> Result<&'b [u8]> {
+    pub fn read_sec<'b>(&'b self, i: usize, raw: &'b mut Vec<u8>, dec: &'b mut Vec<u8>) -> Result<&'b [u8]> {
         let s = self.v3.secs[i];
         let n = s.clen as usize;
+        #[cfg(feature = "mmap")]
+        if let Some(m) = &self.map {
+            // Stage B: zero-copy. The section is checked in place and, when stored raw, returned
+            // as a slice of the mapping.
+            let a = self.data_off as usize + s.off as usize;
+            let rb = m.get(a..a + n).ok_or_else(|| Error::part(format!("{}: section {i}: out of bounds", self.path)))?;
+            if crc(rb) != s.crc {
+                return Err(Error::part(format!("{}: section {i}: crc mismatch", self.path)));
+            }
+            if s.flags & SEC_ZSTD == 0 {
+                return Ok(rb);
+            }
+            if s.raw_len as u64 > MAX_SECTION_RAW {
+                return Err(Error::part(format!("{}: section {i} too large", self.path)));
+            }
+            zstd_decompress_into(rb, dec, s.raw_len as usize).map_err(|e| Error::part(format!("{}: section {i}: {e}", self.path)))?;
+            if dec.len() != s.raw_len as usize {
+                return Err(Error::part(format!("{}: section {i}: raw length mismatch", self.path)));
+            }
+            let _ = raw;
+            return Ok(&dec[..]);
+        }
         if raw.len() < n {
             if raw.capacity() < n {
                 *raw = Vec::with_capacity(n + n / 4);

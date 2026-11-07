@@ -53,6 +53,8 @@ pub mod counting {
 }
 
 mod bench;
+#[cfg(feature = "prof")]
+mod prof;
 mod crash;
 mod gorand;
 mod serve;
@@ -137,6 +139,10 @@ fn main() {
         "crashworker" => return crash::main(&argv[2..]),
         _ => {}
     }
+    // HSTORE_PROF=path: sample the command with SIGPROF (perf is unavailable in containers) and write
+    // path.svg (flamegraph) and path.txt (top functions by self samples).
+    #[cfg(feature = "prof")]
+    let _prof = std::env::var("HSTORE_PROF").ok().map(prof::Prof::start);
     let fl = Flags::parse(&argv[2..]);
     let Some(dir) = fl.args.first().cloned() else { usage() };
     let out = fl.str("out", "/dev/stdout");

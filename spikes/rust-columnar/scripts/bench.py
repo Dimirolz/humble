@@ -27,6 +27,7 @@ ap.add_argument('--reps', type=int, default=3)
 ap.add_argument('--threads', default='4,1')
 ap.add_argument('--engines', default=f'go={HSTORE},rsA={ROOT}/target/x86_64-unknown-linux-musl/dist/rstore')
 ap.add_argument('--countalloc', default=f'{ROOT}/target/countalloc/release/rstore')
+ap.add_argument('--share', default='', help='engine whose datasets the other Rust engines read (variants of one format)')
 ap.add_argument('phases', nargs='+')
 a = ap.parse_args()
 ENG = dict(e.split('=', 1) for e in a.engines.split(','))
@@ -105,6 +106,8 @@ def stream(size, hc=False):
 
 
 def data(eng, size):
+    if a.share and eng not in ('go', a.share):
+        eng = a.share
     return f'{OUT}/data/{eng}-{size}'
 
 

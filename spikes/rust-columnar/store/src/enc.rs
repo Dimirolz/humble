@@ -396,7 +396,121 @@ pub fn unpack32(out: &mut [u32], p: &[u8], w: usize, base: u32) {
         out.fill(base);
         return;
     }
-    unpack32_scalar(out, p, w, base, 0)
+    #[cfg(all(feature = "simd", target_arch = "x86_64"))]
+    if w <= 25 && std::arch::is_x86_feature_detected!("avx2") {
+        // SAFETY: AVX2 is present (checked at run time).
+        let i = unsafe { avx2::unpack(out, p, w, base) };
+        return unpack32_tail(out, p, w, base, i);
+    }
+    unpack32_tail(out, p, w, base, 0)
+}
+
+#[inline]
+fn unpack32_tail(out: &mut [u32], p: &[u8], w: usize, base: u32, i: usize) {
+    #[cfg(feature = "widths")]
+    {
+        macro_rules! by_width {
+            ($($n:literal)*) => {
+                match w {
+                    $($n => return unpack32_w::<$n>(out, p, base, i),)*
+                    _ => {}
+                }
+            };
+        }
+        by_width!(1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32);
+    }
+    unpack32_scalar(out, p, w, base, i)
+}
+
+/// Stage B (feature widths): unpack32_scalar monomorphized per bit width. With W a constant the
+/// values per 8-byte load, the mask and every shift are constants, so LLVM unrolls the inner loop.
+#[cfg(feature = "widths")]
+fn unpack32_w<const W: usize>(out: &mut [u32], p: &[u8], base: u32, mut i: usize) {
+    let mask: u64 = if W >= 64 { !0 } else { (1u64 << W) - 1 };
+    let per: usize = 57 / W;
+    let n = out.len();
+    let mut bit = i * W;
+    while i + per <= n {
+        let off = bit >> 3;
+        if off + 8 > p.len() {
+            break;
+        }
+        let mut v = u64::from_le_bytes(p[off..off + 8].try_into().unwrap()) >> (bit & 7);
+        for o in &mut out[i..i + per] {
+            *o = ((v & mask) as u32).wrapping_add(base);
+            v >>= W;
+        }
+        i += per;
+        bit += per * W;
+    }
+    while i < n {
+        let v = load64(p, bit >> 3);
+        out[i] = (((v >> (bit & 7)) & mask) as u32).wrapping_add(base);
+        bit += W;
+        i += 1;
+    }
+}
+
+/// Stage B: Go's GOEXPERIMENT=simd unpacker (enc_simd_amd64.go) with std::arch and run-time
+/// dispatch. Each group of 8 values starts on a byte: two 16-byte loads (values 0-3 and 4-7), a
+/// per-lane byte shuffle gathering 4 bytes per value, a variable shift, a mask and the base.
+#[cfg(all(feature = "simd", target_arch = "x86_64"))]
+mod avx2 {
+    use std::arch::x86_64::*;
+    use std::sync::OnceLock;
+
+    struct Tab {
+        shuf: [i8; 32],
+        sh: [u32; 8],
+        mk: [u32; 8],
+    }
+
+    fn tables() -> &'static [Tab; 26] {
+        static T: OnceLock<[Tab; 26]> = OnceLock::new();
+        T.get_or_init(|| {
+            std::array::from_fn(|w| {
+                let mut t = Tab { shuf: [0; 32], sh: [0; 8], mk: [0; 8] };
+                if w == 0 {
+                    return t;
+                }
+                for j in 0..8 {
+                    let lane = j / 4;
+                    let bit = j * w;
+                    let from = if lane == 1 { (4 * w) / 8 } else { 0 };
+                    let b = bit / 8 - from;
+                    t.sh[j] = (bit % 8) as u32;
+                    t.mk[j] = ((1u64 << w) - 1) as u32;
+                    for k in 0..4 {
+                        t.shuf[j * 4 + k] = (b + k) as i8;
+                    }
+                }
+                t
+            })
+        })
+    }
+
+    /// Unpacks whole groups of 8 while 16-byte loads stay in bounds; returns how many values it
+    /// wrote (the scalar loop does the rest).
+    #[target_feature(enable = "avx2")]
+    pub unsafe fn unpack(out: &mut [u32], p: &[u8], w: usize, base: u32) -> usize {
+        let t = &tables()[w];
+        let shuf = _mm256_loadu_si256(t.shuf.as_ptr() as *const __m256i);
+        let sh = _mm256_loadu_si256(t.sh.as_ptr() as *const __m256i);
+        let mk = _mm256_loadu_si256(t.mk.as_ptr() as *const __m256i);
+        let bv = _mm256_set1_epi32(base as i32);
+        let hi = w / 2;
+        let (mut i, mut off) = (0usize, 0usize);
+        while i + 8 <= out.len() && off + hi + 16 <= p.len() {
+            let lo = _mm_loadu_si128(p.as_ptr().add(off) as *const __m128i);
+            let h = _mm_loadu_si128(p.as_ptr().add(off + hi) as *const __m128i);
+            let v = _mm256_set_m128i(h, lo);
+            let x = _mm256_add_epi32(_mm256_and_si256(_mm256_srlv_epi32(_mm256_shuffle_epi8(v, shuf), sh), mk), bv);
+            _mm256_storeu_si256(out.as_mut_ptr().add(i) as *mut __m256i, x);
+            i += 8;
+            off += w;
+        }
+        i
+    }
 }
 
 /// Go's unpack32Go: an unaligned 8-byte load gives several values at once.
@@ -449,6 +563,39 @@ pub fn max_u32(v: &[u32]) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The dispatched unpacker equals the scalar one for every width, length and base.
+    #[test]
+    fn unpack_matches_scalar() {
+        let mut seed = 7u64;
+        for w in 1..=32usize {
+            for n in [0usize, 1, 7, 8, 9, 15, 16, 17, 63, 64, 65, 200, 1000] {
+                let vals: Vec<u64> = (0..n)
+                    .map(|_| {
+                        seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+                        (seed >> 11) & mask64(w)
+                    })
+                    .collect();
+                let mut p = vec![0u8; packed_len(n, w)];
+                for (i, &v) in vals.iter().enumerate() {
+                    for b in 0..w {
+                        if v >> b & 1 == 1 {
+                            let bit = i * w + b;
+                            p[bit / 8] |= 1 << (bit % 8);
+                        }
+                    }
+                }
+                let base = 12345u32;
+                let mut a = vec![0u32; n];
+                let mut s = vec![0u32; n];
+                unpack32(&mut a, &p, w, base);
+                unpack32_scalar(&mut s, &p, w, base, 0);
+                assert_eq!(a, s, "w={w} n={n}");
+                let want: Vec<u32> = vals.iter().map(|&v| (v as u32).wrapping_add(base)).collect();
+                assert_eq!(s, want, "w={w} n={n}");
+            }
+        }
+    }
     #[test]
     fn roundtrip_codecs() {
         let cols: Vec<Vec<u32>> = vec![

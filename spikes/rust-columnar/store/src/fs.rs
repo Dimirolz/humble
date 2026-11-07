@@ -13,6 +13,11 @@ pub trait File: Send + Sync {
     fn sync(&mut self) -> Result<()>;
     fn size(&self) -> Result<u64>;
     fn truncate(&mut self, n: u64) -> Result<()>;
+    /// Stage B (feature mmap): a read-only mapping of the whole file, for immutable files (parts).
+    #[cfg(feature = "mmap")]
+    fn map(&self) -> Option<memmap2::Mmap> {
+        None
+    }
 }
 
 pub trait Fs: Send + Sync {
@@ -49,6 +54,12 @@ impl File for OsFile {
     }
     fn size(&self) -> Result<u64> {
         Ok(self.0.metadata()?.len())
+    }
+    #[cfg(feature = "mmap")]
+    fn map(&self) -> Option<memmap2::Mmap> {
+        // SAFETY: parts are never modified after their rename into place; a removed part's
+        // mapping stays valid (the inode lives on until unmapped).
+        unsafe { memmap2::Mmap::map(&self.0).ok() }
     }
     fn truncate(&mut self, n: u64) -> Result<()> {
         self.0.set_len(n)?;
