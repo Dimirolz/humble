@@ -25,7 +25,7 @@ M = [
  ("gap-off-by-one", "session gap boundary", S+"mem.go", 'ts[r]-ts[r-1] > gapUS', 'ts[r]-ts[r-1] >= gapUS'),
  ('stitch-gap-off-by-one', 'cross-midnight gap boundary', S+'stitch.go', 'b.first[ib]-a.last[ia] <= gapUS', 'b.first[ib]-a.last[ia] < gapUS'),
  ("stitch-entry-not-kept", "empty first fragment loses the entry page", S+"stitch.go", 'if c.pv == 0 {\n\t\t\t\t\t\tc.entry = in(d.Get(int(e.entry[ib])))\n\t\t\t\t\t}', ''),
- ('chain-double-count', 'crossing session counted once per day', S+'scan.go', 'ch, ci = chainID[ccur], ccur', 'ch, ci = -1, -1'),
+ ('chain-double-count', 'crossing session counted once per day', S+'scan.go', 'ch, ci = chainID[ccur], ccur', 'ch, ci = -1, -1\n\t\t\t\t_ = chainID'),
  ("merge-tie", "equal timestamps reordered by the tail merge", S+"mem.go", 'bTS[i] <= m.ts[order[j]]', 'bTS[i] < m.ts[order[j]]'),
  ("exit-from-first", "exit page of a fragment is its first page", S+"mem.go", 't.exit[f] = path[r]', 'if t.pv[f] == 0 {\n\t\t\t\tt.exit[f] = path[r]\n\t\t\t}'),
  ('dst-first-offset', "bucket uses the day's first offset across a DST change", S+'scan.go', 'if !singleZone {', 'if false {'),
@@ -45,7 +45,7 @@ M = [
  ("spill-size-unchecked", "short spill file not noticed", S+"rebuild.go", 'if int64(len(head)) != d.spilled {', 'if false {'),
  ("tmp-not-cleared", "spill files of an interrupted rebuild stay forever", S+"store.go", 's.snap = s.newSnapshot(parts)\n\ts.clearTmp()', 's.snap = s.newSnapshot(parts)'),
  ("mark-claims-too-much", "mark claims the batch it is in as durable", S+"log.go", 'payload = appendMark(payload[:0], lsn, w.synced)', 'payload = appendMark(payload[:0], lsn, lsn-1)'),
- ("no-mark-proof", "mid-segment flip treated as a torn tail", S+"log.go", 'if proof {\n\t\t\t\treturn nil', 'if false {\n\t\t\t\treturn nil'),
+ ("no-mark-proof", "mid-segment flip treated as a torn tail", S+"log.go", 'if proof {\n\t\t\t\treturn nil', 'if _ = proof; false {\n\t\t\t\treturn nil'),
  ("no-close-mark", "clean shutdown leaves the final batch unprotected", S+"log.go", 'if w.err() == nil && w.marked < w.synced {', 'if false {'),
  ("refuse-after-mutating", "watermark refusal comes after the truncate", S+"log.go", 'if maxl < after {\n\t\t\t\treturn nil, fmt.Errorf("%w: segment %s: bad frame at offset %d, below the manifest watermark %d", ErrCorrupt, s.name, n+segHeaderSize, after)\n\t\t\t}', ''),
  ("scrub-ignores-crc", "scrub accepts a damaged compressed segment", S+"log.go", 'if crc != binary.LittleEndian.Uint32(tr[12:]) {', 'if false {'),
@@ -61,13 +61,13 @@ M = [
  ("block-first-frag", "fragment numbers restart in every block: chains land on wrong sessions", S+"part3.go", 'firstRow: rsum, firstFrag: fsum}', 'firstRow: rsum, firstFrag: 0}'),
  ("dense-index-collapse", "two users share a dense number", S+"index.go", 'n++\n', '_ = n\n'),
  ("rollup-edge-in-counters", "edge fragments folded into session counters: chains double count", S+"rollup.go", 'if edge >= 0 {\n\t\t\t\t\t\trb.edges', 'if false {\n\t\t\t\t\t\trb.edges'),
- ("rollup-chain-ignored", "rollup counts a chained edge fragment as its own session", S+"rollup.go", 'if ci >= 0 {\n\t\t\tchainPairs = append(chainPairs, uint64(slot)<<32|uint64(chain.chain[ci]))\n\t\t\treturn\n\t\t}', ''),
+ ("rollup-chain-ignored", "rollup counts a chained edge fragment as its own session", S+"rollup.go", 'if ci >= 0 {\n\t\t\tchainPairs = append(chainPairs, uint64(slot)<<32|uint64(chain.chain[ci]))\n\t\t\treturn\n\t\t}', '_ = ci'),
  ("rollup-entry-no-override", "rollup ignores the chain's entry page", S+"rollup.go", 'slot = int(group.ovr[ci])', 'slot = int(edges.entry[e])'),
  ("rollup-partial-day", "rollup answers a day the range only partly covers", S+"rollup.go", 'if q.From > dayStart || q.To < dayStart+dayUS {\n\t\treturn nil, false, nil\n\t}', ''),
  ("rollup-cross-filter", "filter on another dimension ignored", S+"rollup.go", '|| (filter != nil && filter.dim != group.dim)', ''),
  ("rollup-many-values", "single group over several filter values double counts", S+"rollup.go", 'if only >= 0 {\n\t\t\t\t\t\treturn nil, false, nil\n\t\t\t\t\t}\n', ''),
  ("rollup-filter-unapplied", "allowed values ignored when grouping by the filter's dimension", S+"rollup.go", '} else if filter != nil && !filter.allowed[code] {\n\t\t\tcontinue\n\t\t}', '}'),
- ("rollup-bucket-split", "time bucket rollup on a day two buckets share", S+"rollup.go", 'if a != z || (i > 0 && a != bucket) {\n\t\t\t\treturn nil, false, nil\n\t\t\t}', ''),
+ ("rollup-bucket-split", "time bucket rollup on a day two buckets share", S+"rollup.go", 'if a != z || (i > 0 && a != bucket) {\n\t\t\t\treturn nil, false, nil\n\t\t\t}', '_ = i\n\t\t\t_ = z'),
  ("rollup-gmap-ignored", "rollup users not mapped to dense numbers", S+"rollup.go", 'if l.gmap != nil {\n\t\t\tfn(l.gmap[u])\n\t\t} else {\n\t\t\tfn(uint32(u))\n\t\t}', 'fn(uint32(u))'),
  ("rollup-custom-as-visitor", "custom events add visitors", S+"rollup.go", 'if typ[x] != TypePageview {\n\t\t\t\t\trb.ev[c]++\n\t\t\t\t\tcontinue\n\t\t\t\t}', 'if typ[x] != TypePageview {\n\t\t\t\t\trb.ev[c]++\n\t\t\t\t}'),
  ("rollup-frag-events", "entry rollup loses custom events", S+"rollup.go", 'rb.ev[c] += ft.rows[f+1] - ft.rows[f] - ft.pv[f]', ''),
@@ -76,6 +76,11 @@ M = [
  ("rollup-counter-swap", "bounces and sessions swapped", S+"rollup.go", 'sess[slot] += int64(t.sess[code])\n\t\t\t\tbounce[slot] += int64(t.bounce[code])', 'sess[slot] += int64(t.bounce[code])\n\t\t\t\tbounce[slot] += int64(t.sess[code])'),
 ]
 
+# Mutants no test can catch, because the program cannot reach the difference.
+EQUIVALENT = {
+ "rollup-partial-day": "scanView calls rollupView only for whole days; the guard inside is a second copy",
+ "mark-claims-too-much": "commits are serialized, so w.synced is always lsn-1 when a batch starts",
+}
 ORACLE_ENV = None
 def run(cmd, cwd, env, timeout=240):
     t0 = time.time()
@@ -118,7 +123,7 @@ def main():
     oenv = dict(base, CGO_ENABLED="1", CGO_LDFLAGS=f"-lduckdb -L{duck} -Wl,-rpath,{duck}", LD_LIBRARY_PATH=duck, GOFLAGS="-tags=duckdb_use_lib")
     renv = dict(base, CGO_ENABLED="1")
     mechs = [
-      ("unit",      "go test ./store -run 'Test(Sessions|Cross|Funnel|Delete|Derived|Ties|Corrupt|LogCorr|LogGolden|Part|Old|BitFlip|TornTail|Scrub|Unpack|Rebuild|PropGroup)'", base),
+      ("unit",      "go test ./store -run 'Test(Sessions|Cross|Funnel|Delete|Derived|Ties|Corrupt|LogCorr|LogGolden|Part|Old|BitFlip|TornTail|Scrub|Unpack|Rebuild|PropGroup|SparseDecode|LogGC|HourBuckets)'", base),
       ("powerloss", "go test ./store -run 'PowerLoss|IOErrors'", base),
       ("kill9",     "go test ./crashtest", base),
       ("race",      "go test -race ./store -run TestConcurrent", renv),
@@ -151,6 +156,8 @@ def main():
         if any(v["first"].startswith("COMPILE ERROR") for v in row["mech"].values()):
             row["invalid"] = True
             print(name, "INVALID: mutant does not compile", flush=True)
+        if name in EQUIVALENT:
+            row["equivalent"] = EQUIVALENT[name]
         print(name, "caught by:", caught or "NOTHING", flush=True)
         results.append(row)
         json.dump(results, open(out_path, "w"), indent=1)

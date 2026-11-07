@@ -1,205 +1,229 @@
-# Spike v2: an own pure-Go analytics store, built and kept correct by an agent, vs DuckDB
+# Spike v3: a memory-lean own store
 
-Question: can an agent build a richer own store **and keep it correct**, with tests it runs itself? And how
-does it compare with DuckDB on features and speed? The whole thing was built in one session by one agent;
-see [JOURNAL.md](JOURNAL.md) for the timeline, every bug and which mechanism caught it, and the open doubts.
+Question: v2 was fast but held 1.5 GiB at 10M events, and 4 GiB during rebuild. How lean can it get, with good
+performance and with the same correctness bar? v2 stays untouched in `../go-columnar-v2`, as the baseline.
 
-## Design
+## Result at 10M events (11.2M with custom events)
 
-- **Raw event log is the only source of truth** (`store/log.go`). Append-only segments
-  `<seq>-<baseLSN>.seg`, header `HMBLLOG1`, frames `[len u32][crc32c u32][payload]`, kinds event / tombstone /
-  seal. A group-commit writer batches fsyncs, and `Append` returns only after its batch is fsynced. If an fsync
-  fails, the store stops (no retry, after fsyncgate). Recovery truncates a torn tail of the **last** segment only
-  (the bytes are kept as `.torn-<off>`); a bad frame in a sealed segment or a missing sequence number is
-  `ErrCorrupt` (fail closed). Sealed segments are zstd-compressed.
-- **Derived columnar parts** per (site, UTC day) (`store/part.go`): `parts/<hexsite>/<day>-<gen>.col`, versioned
-  header (PartVersion 2; v1 files are read and upgraded), per-section CRC32C, zstd columns, lazily decoded into a
-  byte-budget LRU. A part is a **pure function of that day's events** sorted by (user, ts, lsn), so
-  "derived == fresh rebuild" is a byte comparison (SHA-256). Files are written to a temp file, fsynced and renamed,
-  and the directory is fsynced. `MANIFEST` (JSON + CRC: watermark, generation, parts, tombstones) is written
-  atomically, last.
-- **Sessions are computed, never updated** (`store/mem.go`, `store/stitch.go`). Gap > 30 min starts a new session
-  per (site, user). Each part stores its day's session fragments. Sessions crossing midnight are stitched at read
-  time, so a part never changes because of the next day's events. Queries and compaction both read through the
-  same merged view (part + unflushed tail).
-- **One generic query engine** (`store/query.go`, `store/analysis.go`). Filters `eq/neq/in/contains/prefix` on
-  any dimension, AND-combined, including `entry_page`, `exit_page` and `prop:<key>`. Group by any dimension or
-  `time:hour|day|week` in the site's timezone (local wall clock, DST-correct, weeks start Monday). Metrics:
-  pageviews, visitors, sessions, bounce rate, avg session duration, views per session, custom event counts.
-  Dashboard breakdowns are config (`benchq.Dashboard`), not code. Also period comparison, realtime (last 5 min
-  including the unflushed tail), funnels, weekly retention cohorts.
-- **Lifecycle**: `DeleteSite` and `DropBefore` (retention) write a tombstone to the log; queries hide covered
-  events at once. `GCLog` physically rewrites log segments, and the next compaction drops the covered parts.
-  Compaction of many small batches is just compaction (no merge tree needed: one part per site-day).
-- **Oracle**: `oracle/` (its own go.mod; only package with cgo) runs every feature as DuckDB SQL over the same
-  events, with sessions derived by window functions. It links the prebuilt `libduckdb.so` dynamically
-  (`-tags=duckdb_use_lib`). The store package and its tests are `CGO_ENABLED=0`; `bin/hstore` is static.
+v2 was measured again on this machine, with the same log. Query times are medians of three interleaved runs of both
+binaries (`results/final/interleaved-10m.json`), because the machine drifts by up to 20% between runs.
 
-### Semantics I chose (no oracle can check these; see JOURNAL)
+| target | v2 | v3 | met? |
+|---|---|---|---|
+| warm RSS after dashboard ≤ 200 MiB | 1561 | 92-101 dashboard alone; 163-176 with 300 random queries too | yes |
+| stretch: ≤ 100 MiB | - | dashboard alone 92-101, borderline; with random queries 66 under `GOMEMLIMIT=64MiB`, 30d sum 12% slower | borderline; met with tuning |
+| rebuild peak ≤ 500 MiB | 4098 | 395 (and faster: 19 s vs 28 s) | yes |
+| ingest peak ≤ 500 MiB | 1225, generator in process | 382, generator in another process | store yes; **976 with the generator in process** |
+| every query's p50 within 2x | - | 46 of 49; 37 faster than v2 | **no: 3 misses** |
 
-- visitors = distinct user among matching pageviews; sessions = sessions with ≥1 matching pageview in the group;
-  bounce (session with exactly 1 pageview) and duration (last − first event of any type) are whole-session
-  properties; entry/exit are the session's first/last pageview.
-- Fall-back hour: both local 01:00 hours merge into one bucket; spring-forward: that hour has no bucket.
-- Previous period: same calendar days if both ends are local midnights, else the same duration.
-- Funnel: greedy, each step strictly later than the previous, within one session, events in range + base filters.
-- **Retention and the rotating user_id**: humble's user_id rotates daily (salted), so "the same visitor next week"
-  can't be computed from it. Even sessions break at midnight in real humble data. I assume an optional
-  long-lived `Stable` id (cookie or login). The generator gives one to ~35% of visitors. Cohort = first active
-  local week within the range; the cell (W, k) = stable ids from cohort W active in week W+k. With humble's
-  current ids the feature has no meaning; the generator keeps user_id across midnight so stitching is tested.
+The three misses: `realtime` 26x (2.3 ms vs 0.09 ms: v2 has the day's columns in RAM), `filter_country_path` 2.4x at
+30d and 2.1x at 7d (37 ms vs 15 ms). Next closest: `series_hour/7d` 1.7x, `series_day/30d` 1.7x.
 
-## Commands
+Sum of the 30-day p50s: 585 ms vs 1223 ms. Cold dashboard: 1.0 s vs 2.8 s. Disk: parts 272 MiB vs 223 (+22%), log the same.
+All 349 results compared are identical to v2's at both 1M and 10M.
 
-```sh
-cd spikes/go-columnar-v2
-go test ./store                                  # unit, format/golden, power-loss, I/O errors, concurrency (CGO-free)
-go test -race ./store -run TestConcurrent        # RACE_SECONDS=180 for the long run
-go test ./crashtest                              # kill -9 loop; CRASH_ITERS=500 CRASH_SEED=1000; CRASH_ONLY=rebuild-
-POWERLOSS_ITERS=3000 go test ./store -run 'PowerLoss|IOErrors'
-go test ./store -run '^$' -fuzz FuzzPartFile -fuzztime 90s -fuzzminimizetime 10x   # also FuzzLogFrames, FuzzDecodeRecord,
-                                                 # FuzzRecoverLog, FuzzPartSections, FuzzPropValue
-go test ./store -run 'Golden|PartFormats|OldParts' -update   # regenerate format goldens (only on purpose)
+Not met in the high-cardinality case (below): with 1M distinct paths, top-10 queries peak at 555-651 MiB, and
+store-only ingest at 646 MiB.
 
-./scripts/fetch-duckdb.sh                        # libduckdb.so v2.0.0 into .duckdb/ (gitignored)
-. scripts/env-oracle.sh && (cd oracle && DIFF_SEEDS=150 go test -run 'TestDifferential|TestPreviousRange' .)
+## Where the time and memory went in v2
 
-./scripts/mutation.py out.json                   # inject 30 bugs, record which mechanism catches each
-./scripts/build.sh                               # bin/hstore (static), bin/crashworker, bin/duckbench
-./scripts/bench.sh 1000000 results/1m /path/data 30 && ./scripts/bench.sh 10000000 results/10m /path/data 15
-python3 scripts/report.py results/1m results/10m > results/report.md
-bin/hstore rebuild <dir>; bin/hstore verify <dir>; bin/hstore gc <dir>
-```
+Pprof at 10M, `results/profiles/`. Analytics here bottlenecks on materialized memory and distinct counting, not on decompression:
 
-## Features
+- Dashboard CPU: row loop 37% flat (`scanView` 54%), distinct visitors (`unionUUIDs`) 34%, JSON props 8%, GC 2%, zstd about 0 when warm.
+- Allocations: 88 GiB in 15 dashboard runs, 69 of them in `unionUUIDs`, 14 in visitor lists.
+- Live at peak: decoded code columns 248 MiB, union buffers 102, timestamps 87, fragment tables 45.
+- Ingest: half the CPU and a third of live memory are the generator. Rebuild: the whole log in `memDay`, 1426 of 1728 MiB live.
+- Page cache: v3's file-backed RSS is 4.6 MiB. Compressed bytes live in the page cache and are read with `pread`; no mmap.
 
-Own and DuckDB both implement everything below. Latency is p50 / p95 in ms for the 30-day range (7-day numbers
-and the full table are in [results/report.md](results/report.md)). Every feature was compared exactly by the
-differential tester (random data and states; 0 differences over 36,000 queries + 9,000 funnels + 4,500
-retention, twice, 150 seeds each) **and** at benchmark size (351 result sets per size, including 300 random
-queries; 0 differences at 1M and 10M). DuckDB here queries a pre-materialized table with session columns, the
-most favourable layout for it.
+## Step by step
 
-| feature | own lines (where) | own 1M | own 10M | DuckDB 1M | DuckDB 10M |
+At 10M; `results/steps/table.md` has p50/p95 per query per step at 1M and 10M. One run per step, so differences under 20% are noise.
+
+| step | warm RSS | peak | Go heap | parts | rebuild peak | sum 30d p50 |
+|---|---|---|---|---|---|---|
+| v2 | 1561 | 1561 | 865 | 223 | 4098 | 1417 |
+| 1: streaming blocks, dense visitor numbers | 168 | 209 | 79 | 177 | 4799 | 1693 |
+| 2: bit-packed | 150 | 188 | 117 | 209 | 3974 | 1179 |
+| 2b: bit-packed + zstd | 147 | 191 | 120 | 172 | 4262 | 1368 |
+| 3, 4: rollups, day-at-a-time rebuild | 150 | 180 | 103 | 272 | 390 | 672 |
+| final | 163 | 197 | 117 | 272 | 395 | 748 |
+| final, interleaved medians | 169 | 174 | 111 | 272 | - | 585 |
+
+At 1M: warm 202 to 57 MiB, rebuild 445 to 273 MiB, parts 23 to 31 MiB, sum 178 to 112 ms.
+
+### What paid off
+
+- **Dropping decoded-column caching, plus dense visitor numbers and bitsets**: nearly all of the warm memory gain, 1561 to 168 MiB.
+  Distinct counts go from allocating 69 GiB to a bitset per group, and only for groups that can reach the top K.
+- **Bit-packing instead of zstd**: gave back the time streaming lost. zstd on top saves 18% disk for about 16% more query time; off by default.
+- **Day-at-a-time rebuild**: 4098 to 395 MiB, and faster.
+- **Rollups**: 2-7x on the top-N queries, at +30% parts. 7-day queries gain less, since 2 of the 8 UTC days are partial and scan.
+- **Filters first, over codes**: `filter_contains` 2.3x to 1.3x. Other columns are read at the selected rows only.
+- **`GOMEMLIMIT`**: cheap, and separate from all of the above. `128MiB`: warm 128, no measurable query cost, rebuild 201 MiB in 27 s instead of 378 in 17 s.
+
+| setting | warm | peak | sum 30d p50 | rebuild peak | rebuild |
 |---|---|---|---|---|---|
-| totals (pv, visitors, sessions, bounce, duration, views/session) | query.go 903 (shared engine) | 7.6 / 12.2 | 69 / 87 | 42 / 59 | 250 / 285 |
-| time series hour / day / week, site TZ, DST | (engine) | 5.5 / 4.2 / 5.4 | 43 / 35 / 44 | 103 / 122 / 124 | 728 / 715 / 732 |
-| top pages | (engine) | 34 / 45 | 166 / 221 | 111 / 145 | 778 / 896 |
-| top referrers / countries / cities | (engine) | 7.9 / 7.8 / 10.0 | 52 / 49 / 54 | 41 / 47 / 51 | 242 / 275 / 311 |
-| browsers / OS / devices | (engine) | 7.6 / 6.3 / 7.8 | 54 / 50 / 54 | 56 / 51 / 46 | 339 / 290 / 297 |
-| UTM source (medium, campaign similar) | (engine) | 2.8 / 5.4 | 20 / 27 | 22 / 32 | 79 / 87 |
-| entry / exit pages | mem.go 443 + stitch.go 172 | 18.5 / 18.2 | 96 / 90 | 74 / 78 | 408 / 423 |
-| arbitrary AND filters (country+path, contains, entry page) | (engine) | 2.5 / 2.7 / 9.8 | 17 / 21 / 41 | 26 / 22 / 47 | 101 / 88 / 219 |
-| period comparison | 34 (Compare, PreviousRange) | 11.8 / 16.4 | 111 / 165 | 74 / 94 | 407 / 447 |
-| realtime last 5 min incl. unflushed tail | 34 | 0.0 / 0.0 | 0.1 / 0.3 | 12 / 21 | 22 / 34 |
-| custom events by name | (engine) | 1.6 / 2.0 | 14 / 23 | 17 / 26 | 46 / 57 |
-| custom event property breakdown (`prop:plan`) | ~70 (PropValue + resolver) | 14.1 / 20.9 | 108 / 118 | 18 / 28 | **57 / 66** |
-| funnels (3 steps) | 197 (Funnel, compile, run) | 2.7 / 3.1 | 28 / 41 | 129 / 158 | 979 / 1068 |
-| weekly retention cohorts (stable id) | 135 + stable-id column | 7.3 / 11.5 | 79 / 87 | 43 / 60 | 211 / 239 |
-| retention drop / delete site (logical) | store.go | 13 / 12 ms | 9 / 14 ms | 12 / 21 ms | 25 / 133 ms |
-| physical erase after delete | store.go GCLog | 2.7 s | 26.7 s | 2.6 s | 19.0 s (rematerialize + checkpoint) |
-| 2000 small batches (16 clients, 100k events) | (no extra code) | ingest 0.6 s, compact 0.07-0.09 s | same | - | - |
+| default | 159 | 161 | 595 | 378 | 17.5 s |
+| `GOGC=50` | 118 | 130 | 613 | 301 | 18.2 s |
+| `GOGC=25` | 91 | 99 | 768 | 261 | 22.7 s |
+| `GOMEMLIMIT=64MiB` | 66 | 78 | 666 | 207 | 46.4 s |
+| `GOMEMLIMIT=128MiB` | 128 | 133 | 591 | 201 | 27.4 s |
+| `GOMEMLIMIT=256MiB` | 165 | 165 | 566 | 275 | 17.3 s |
 
-Sum of all 30-day p50s: own 202 ms vs DuckDB 1,383 ms at 1M; own 1,329 ms vs DuckDB 8,137 ms at 10M. The one
-query where DuckDB wins is the JSON property breakdown at 10M (the own store parses the raw JSON text per row).
+### What did not
 
-### Ingest, flush, storage (10M pageviews + custom events = 11.2M events, 42 days, 4 sites/timezones)
+- **Rollups for time series**: `series_hour` and `series_day` still scan unless the zone aligns with UTC. Counting sessions across slots needs a list of fragments per slot, about the size of the data. They stay at 1.6-1.7x.
+- **Spilling group-by state**: not built. At normal cardinality there is nothing to spill. See below.
+- **HLL**: not built. The exact path is fast enough, so there was nothing to trade.
+- **`realtime`**: nothing cheap fixes it on compacted data, since a 5-minute window over user-sorted rows must decode the day's timestamps. In production the last minutes are in the tail, which this benchmark does not exercise.
 
-| metric | own 1M | own 10M | DuckDB 1M | DuckDB 10M |
-|---|---|---|---|---|
-| ingest to ack, 1000 events/commit | 9.3 s (121k ev/s) | 102 s (109k ev/s) | 23.9 s (47k ev/s) | 254 s (44k ev/s) |
-| total to queryable (incl. sessions) | 10.0 s | 104 s | 27.6 s | 281 s |
-| peak RSS ingest | 677 MiB | 1.4 GiB | 1.4 GiB | 7.4 GiB |
-| on disk | 81 MiB (log 58 + parts 23) | 656 MiB (433 + 223) | 135 MiB | 977 MiB |
-| cold open / first query | 248 / 164 ms | 191 / 1024 ms | 63 / 92 ms | 58 / 644 ms |
-| RSS warm after all queries | 191 MiB | 1.6 GiB | 217 MiB | 601 MiB |
-| steady 1 s flush of 1000 events, p50 / p95 | 2.9 / 5.8 ms | 3.4 / 10.7 ms | 12.2 / 24.2 ms | 12.2 / 19.7 ms |
-| humble-style flush incl. 600 session UPDATEs | no updates exist | no updates exist | 1222 / 1358 ms | **3712 / 3997 ms** |
-| first query after a flush (newest day), p50 / p95 | 6.6 / 12.7 ms | 25 / 42 ms | needs rematerialize | needs rematerialize |
-| newest-day compaction, p50 / p95 | 43 / 57 ms | 136 / 140 ms | - | - |
-| rebuild everything from the log | 3.9 s (545 MiB) | 26.3 s (**4.2 GiB**) | - | sessions on the fly, one site: 1.3 s |
+### SIMD verdict: not worth it
 
-At 10M the humble-style DuckDB flush (append plus UPDATE of open sessions) takes 3.7 s per 1-second flush, so it
-can't keep up. The own store never updates anything.
+Only one kernel showed up in the profile: unpack, at about 11% of dashboard CPU before rollups.
 
-## Durability and crash results
+| kernel, 64k values | before | pure Go | AVX2 (`GOEXPERIMENT=simd`) |
+|---|---|---|---|
+| unpack w≤8 | 1.5 ns/value | 1.05 | 0.55-0.75 |
+| unpack w=16 | 1.5 | 2.0: slower than before at w≥16, where only one value fits a load | 0.55 |
+| filter selection, 50% match | 5.3 ns/value branchy | 0.77 branchless | - |
+| filter selection, 1% match | 0.65 branchy | 0.66 branchless | - |
 
-| test | size | result |
+End to end, sum of 30d p50: pure Go 565 and 594 ms, AVX2 591 and 568 ms, so no gain above noise. The branchless Go loop is
+the real gain, and it needs no assembly. The AVX2 experiment stays in `store/enc_simd_amd64.go`, used only in a
+`GOEXPERIMENT=simd` build and only with AVX2, with the pure Go loop as fallback. There is no CPU floor. I would delete it.
+
+### High cardinality: 1M distinct paths over the range
+
+`scripts/highcard.sh`; v2 and v3 give identical results on all 5 queries. `results/steps/highcard.txt`.
+
+| | v2 | v3 | v3, `GOMEMLIMIT=256MiB` |
+|---|---|---|---|
+| parts | 298 MiB | 530 MiB | |
+| rebuild | 5390 MiB, 37 s | 551 MiB, 21 s | 311 MiB, 28 s |
+| ingest, generator in process | 1489 MiB | 1179 MiB | |
+| ingest, store only | - | 646 MiB | |
+| top 10 by pageviews, 30d | 1826 MiB, 7.1 s | 651 MiB, 1.7 s | 555 MiB, 2.3 s |
+| top 10 by visitors, whole range | 2232 MiB, 9.5 s | 812 MiB, 3.2 s | |
+| no limit, whole range (999k rows) | 2302 MiB, 15.8 s | 1095 MiB, 10.5 s | 842 MiB, 9.0 s |
+
+These run cold, in a new process. 3x better than v2, and over budget. The profile shows per-day group state at about
+244 MiB live (per-day flat arrays and scan buffers), not a leak. I did not add spilling: for a dashboard the next
+step is more compact per-day state, and only then a spill. If 1M-path sites matter, that is the open work, and it
+would be a rollup size question too (+78% disk over v2).
+
+## DuckDB alongside
+
+Same generator and seed, same 349 answers; `results/final/duck-memory-limit.json`. This machine, 5 warm runs.
+
+| engine | warm RSS | peak | sum 30d p50 | disk | ingest |
+|---|---|---|---|---|---|
+| v3 | 169 | 174 | 585 ms | 272 + 434 MiB log | 382 MiB store only, 125 s |
+| v2 | 1561 | 1561 | 1223 ms | 223 + 433 | 1225 MiB, 115 s |
+| DuckDB default | 610 | 1401 | 7863 ms | 977 MiB | 7548 MiB, 253 s |
+| DuckDB `memory_limit=500MB` | 511 | 651 | 10122 ms | | |
+| DuckDB `memory_limit=200MB` | 336 | 352 | 14668 ms | | |
+
+All DuckDB limits returned the same results, with no errors. DuckDB computes sessions in SQL over a general engine; v3
+has only this job, and a mutation-tested but young implementation of it. See v2's README for that wider comparison.
+
+## Other costs, at 10M
+
+| | v2 (other machine) | v3 |
 |---|---|---|
-| kill -9 loop (real fs, 27 named failpoints + random times) | 500 kills, 1,233,750 acked events checked | pass; every acked event present exactly once, every delete atomic, derived parts == fresh rebuild after each restart |
-| kill -9, targeted at Rebuild | 120 iterations, 46 kills inside Rebuild | pass |
-| simulated power loss (lost unsynced bytes, torn/garbage pages, per-dir op prefixes) | 3,000 seeds × 5 cuts = 15,000 power cuts | pass; also asserts no self-healing rebuild was needed |
-| I/O errors injected at every op | 3,000 seeds | pass; no false ack, fail-stop on WAL fsync error |
-| concurrent readers during ingest + compaction + rebuild, `-race` | 180 s | pass, no races |
-| fuzz (log frames, record decode, recovery, part file, part sections, prop JSON) | 90 s each, 0.45-3.1M execs | no crashers |
-| format version: log golden, part v1 + v2 goldens, v1 auto-upgrade | | pass |
+| append batch p50 / p95 | 3.4 / 10.7 ms | 3.4 / 11.3 ms |
+| newest day compact p50 | 136 ms | 167 ms |
+| query after flush p50 | 25 ms | 36 ms |
+| Open, then first query, cold page cache | 191 + 1024 ms | 227 + 440 ms |
+| log GC | 26.7 s | 29.6 s |
 
-Failures found and fixed: none in the store itself by these runs. The harness had gaps, found by mutation testing
-(below). One store risk is open: a flipped bit in the middle of the *active* log segment is treated as a torn tail,
-and acknowledged events after it are truncated away (kept only in a `.torn-*` file). See JOURNAL #13.
+## Log recovery fixes
 
-### Mutation matrix: can the tests fail?
+All three problems found in the v2 review are fixed, with tests in `store/logflip_test.go`:
 
-30 realistic bugs injected one at a time (missing fsyncs, off-by-one watermark, lost tombstone replay, CRC check
-removed, unlocked publish, unpinned snapshot, session gap boundary, stitch errors, DST/UTC buckets, Sunday
-weeks, contains-as-prefix, missing visitor dedupe, funnel reset at midnight, retention in UTC, ...).
+1. A bit flip mid active segment, in uncompacted events: Open used to cut acknowledged events into `.torn-*`. Now each batch starts with a mark frame recording the fsynced LSN, and Close writes a last one. A later valid mark proves the damage is in acknowledged data, and Open refuses.
+2. A flip in events already in parts: Open refused, after truncating. It now decides first; refusal leaves the log byte-identical.
+3. A flip in a sealed `.zst` segment went unnoticed until a rebuild. Segments now end in a checksum trailer, and `ScrubLog` / `Options.ScrubOnOpen` / `LogHealth` / `hstore scrub` check them in 137-218 ms and 13 MiB for 434 MiB of log. Segments from before the trailer are checked by decompressing them: 14 s and 246 MiB.
 
-Final run: **30 of 30 caught**, baseline clean, no invalid mutants. In round 1, 5 escaped every test and 1 mutant
-did not compile (counted as caught by everything, a harness bug). All were fixed by strengthening the tests, not
-the store. Power loss alone catches 7 and the differential alone catches 7; kill -9 and the race detector never
-catch anything the others miss. Full matrix in [JOURNAL.md](JOURNAL.md#mutation-matrix-what-each-mechanism-catches);
-raw data in `results/correctness/mutation-*.json`.
+**Remaining gap**: a flip in the final batch before a crash, with no later mark, looks like a torn write. It is cut into `.torn-*`, and `Stats.TornValidFrames` flags it. An active segment written by v2 has no marks until its first new batch.
+
+Format: part version 3. A v2 data dir upgrades on Open (`NoUpgrade` reads it as it is); checked on a real 1M v2 dir, 49 of 49 results equal. v3 logs have mark frames v2 cannot read: there is no way back.
+
+## Correctness
+
+All on the final code. Logs in `results/correctness/`.
+
+| suite | result |
+|---|---|
+| store unit, format, bit-flip and escape tests | pass |
+| DuckDB differential, 150 seeds | 36,000 queries (7,964 answered from rollups), 9,000 funnels, 4,500 retention: 0 differences. Each query runs through rollups and through the scan, both against DuckDB. Seeds also vary block size, codec and rebuild buffer. 623 s |
+| kill -9 loop | 500 kills, 1,579,169 acknowledged events all found; plus 120 kills on rebuild and spill failpoints (610,536) |
+| power loss, simulated FS | 3000 seeds × 5 cuts, rebuild with tiny buffers, no spill files left behind |
+| race | 180 s of readers during ingest, compaction and rebuild |
+| fuzz | 7 fuzzers × 90 s, 0 failures (log frames, records, recovery, part file, part sections v2/v3, props) |
+| mutation matrix | 64 of 64 caught; 2 equivalent mutants. See below |
+| v2 data dir | upgraded on Open, 49 of 49 results equal; v1/v2 goldens still read |
+
+The long kill -9, power-loss, race and fuzz runs ran before a one-line fix to the prop-group remap (the differential found that bug,
+see JOURNAL). That fix touches only the scan, and the differential and unit tests ran again after it.
+
+**Mutation matrix**: 66 injected bugs, 30 from v2 and 36 for the new code (rollups, encodings, sparse decode,
+spill files, log marks, trailers). Round 1: 56 caught, 6 escaped, 4 did not compile. Of the 6, 4 were test gaps
+(short spill file, sparse decode validation, GC dropping the trailer, hourly buckets on a DST day), now covered in
+`store/escape_test.go`. 2 are equivalent: a guard the caller duplicates, and a value always equal to the original.
+Final run: every non-equivalent mutant caught, baseline clean.
 
 | mechanism | unit | power loss | kill -9 | race | differential |
 |---|---|---|---|---|---|
-| caught | 15 | 14 | 8 | 5 | 20 |
-| caught by it alone | 2 | 7 | 0 | 0 | 7 |
+| caught | 40 | 21 | 13 | 8 | 43 |
+| caught by it alone | 11 | 8 | 0 | 0 | 15 |
 
-## JOURNAL summary
+The one bug the tests found in new code: a prop group with a selective filter read rows that sparse decode had
+not filled, an index out of range. Only the 150-seed differential found it; the 10-seed runs missed it.
 
-- Build: one session, 09:16-11:40 UTC. Store 4,813 lines; tests + oracle 3,136 lines; generator/bench 1,265.
-- Iteration loop: store unit tests 0.4 s warm / 1.2 s after an edit / 13 s cold; oracle tests 2 s warm / 29 s
-  cold (dynamic libduckdb, no C++ build); 10-seed differential 48 s. Details in [results/buildtimes.txt](results/buildtimes.txt).
-- Bugs by mechanism: differential 2 (1 harness bug, 1 JSON-semantics divergence, documented), mutation matrix 5
-  harness gaps, failpoint counters 1 harness gap, manual review 2 store bugs (1 fixed, 1 open), go vet 1,
-  smoke bench 1 bench bug, crash loop / power loss / race / fuzz 0 store bugs.
-- No store bug that reached a commit was caught by any automated test. Either the code was right, or the tests
-  share the agent's misunderstanding. The mutation matrix shows the tests do catch every injected bug class; it
-  can't show that the semantics match what humble's users expect.
+## Cost in code
 
-## Binary sizes
+| | v2 | v3 |
+|---|---|---|
+| store code | 4,813 lines | 8,759 (+82%), including v1/v2 part readers kept for the upgrade |
+| store tests | 1,696 | 2,648 |
+| oracle + crash tests | 1,198 | 1,238 |
+| `bin/hstore`, static, `-s -w` | 4.7 MB | 5.3 MB |
 
-`bin/hstore` 4.1 MB, static (`CGO_ENABLED=0`, `-s -w`); `bin/crashworker` 3.8 MB; `bin/duckbench` 6.2 MB +
-`libduckdb.so` 96 MB (dynamic).
+Where the new lines went: rollups 611, streaming block format 1,245, encodings 451, filter-first scan about 900,
+day router and spill 412, log marks, trailers and scrub 200 more in `log.go`.
 
-## Skipped or simplified
+The complexity is in two places. Rollups need a second code path for every query shape that must give exactly
+the scan's answer, including sessions that cross midnight. The differential runs both paths for that reason.
+Sparse decode leaves stale values in rows nobody selected, which caused the one bug found. Each new
+code path relies on the differential and on mutants that hit it.
 
-- Session-level attribution of UTM/referrer/country (they filter pageviews, not sessions).
-- "Event visitors" metric (distinct users of custom events) and goal conversion rate.
-- Per-day repair: `Repair` rebuilds everything, which takes 26 s at 10M.
-- Streaming rebuild: rebuild holds the log in memory (4.2 GiB at 10M).
-- Bit rot inside the active log segment is not distinguished from a torn tail (JOURNAL #13).
-- Power loss is simulated, not tested on real hardware with cut power.
-- tzdata version pinning between store and host.
-- Merging parts across days or sites (not needed at this scale: one file per site-day).
-- JSON numbers in properties keep their raw text (DuckDB normalizes them); duplicate keys use the last value.
+## Commands
+
+```bash
+./scripts/build.sh && ./scripts/fetch-duckdb.sh
+go test ./store                                   # unit, format, power loss, bit flips (CGO-free)
+CRASH_ITERS=500 go test ./crashtest               # kill -9 loop
+. scripts/env-oracle.sh; (cd oracle && DIFF_SEEDS=150 go test -run TestDifferential .)
+scripts/longruns.sh                               # everything long, into results/correctness/
+scripts/mutation.py OUT.json                      # mutation matrix; --check validates the patterns
+scripts/stepbench.py NAME [1m,10m] [-- ENV=V ...] # one step's numbers; needs /tmp/runs/base and data
+bin/hstore gen-stream -rows 10000000 | bin/hstore ingest -stdin DIR   # ingest without the generator's memory
+bin/hstore scrub DIR
+```
+
+Environment knobs for comparisons: `HSTORE_CODEC=fixed|packed|packedzstd`, `HSTORE_BLOCK`, `HSTORE_REBUILD_BUF_MB`, `HSTORE_REBUILD_INFLIGHT_MB`, `HSTORE_HIGHCARD_PATHS`, `DUCKDB_MEMORY_LIMIT`.
 
 ## Verdict
 
-**Viable, with one condition: a human signs off on the semantics.** The agent built a store with every requested
-feature within 30 minutes of starting (on the design lessons of the v1 spike in `spikes/go-columnar/`), plus a harness that catches all 30 injected bug classes. Both engines
-agree exactly on 49,500 random queries and on every benchmark result. The own store is 3-35× faster on every query but
-one (JSON property breakdown at 10M), 2.5× faster to ingest, and never needs the per-flush session UPDATEs that make humble's DuckDB flush
-take 3.7 s at 10M. A static 4 MB binary replaces a 96 MB native library.
+Lean: at 10M events v3 holds 92-101 MiB after the dashboard and 163-176 MiB after 300 more random queries, against
+1.5 GiB for v2 (with `GOMEMLIMIT=128MiB`, 128 MiB at no measurable query cost). Rebuild peaks at 395 MiB instead of 4.1 GiB,
+and most queries got faster: the 30-day dashboard sums to 0.6 s against 1.2 s. The memory went into caching decoded columns
+and allocating per visitor, not into compression, so streaming with bitsets and rollups fixed memory and speed together.
 
-- **Cost per new feature**: a breakdown or filter is config (zero code). A new metric or analysis is ~100-200 lines
-  of Go + ~30-60 lines of DuckDB SQL in the oracle + generator support for the case that breaks it. Each one
-  needs at least one mutation to prove a test notices (in round 1, 5 of 30 bug classes escaped every test, plus 1 invalid mutant, until the
-  tests and generator were taught to produce the data and checks that expose them).
-- **Remaining risks**: semantics shared between store and oracle (one author); active-segment bit rot (open);
-  in-memory rebuild and a 1.6 GiB column cache at 10M; tzdata drift; power loss tested only in simulation; the
-  JSON-number divergence.
-- **What would make me trust it in production**: an independent spec or humble's current SQL as a third oracle,
-  written by someone else; fix #13 and run the crash and power-loss suites in CI on every change, plus a nightly
-  150-seed differential and mutation matrix; a real power-cut test on the target disk; run it in shadow mode next
-  to the current store for a few weeks and diff the dashboards; streaming rebuild before 50M+ events per instance.
+The cost: about 4,000 more lines of store code, 22% more disk for parts, and two code paths that must agree.
+Misses: `realtime` 26x slower in this benchmark, `filter_country_path` 2.1-2.4x, ingest with the generator in
+process at 976 MiB, and 1M-path sites at 555-1095 MiB per query. SIMD bought nothing end to end.
+
+I would take v3's format and rebuild to the next stage, set `GOMEMLIMIT`, and leave the SIMD out. Before
+production: serve `realtime` from the tail, and decide whether high-cardinality sites matter enough for compact
+per-day group state.
