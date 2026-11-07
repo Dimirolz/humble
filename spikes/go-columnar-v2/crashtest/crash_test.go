@@ -195,7 +195,20 @@ func TestCrashLoop(t *testing.T) {
 		cmd := exec.Command(bin, dir, strconv.FormatUint(uint64(iter)*10_000_000, 10))
 		spec := ""
 		if r.IntN(3) != 0 {
-			spec = points[r.IntN(len(points))] + ":" + strconv.Itoa(1+r.IntN(6))
+			pool := points
+			if only := os.Getenv("CRASH_ONLY"); only != "" { // e.g. CRASH_ONLY=rebuild- to target a few points
+				pool = nil
+				for _, p := range points {
+					if strings.HasPrefix(p, only) {
+						pool = append(pool, p)
+					}
+				}
+			}
+			nth := 1 + r.IntN(6)
+			if len(pool) < len(points) {
+				nth = 1 + r.IntN(2) // targeted points may be reached only once or twice per run
+			}
+			spec = pool[r.IntN(len(pool))] + ":" + strconv.Itoa(nth)
 			cmd.Env = append(os.Environ(), "CRASH_POINT="+spec)
 		}
 		out, err := cmd.StdoutPipe()

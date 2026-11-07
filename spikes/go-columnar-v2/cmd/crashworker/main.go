@@ -118,7 +118,7 @@ func main() {
 					fmt.Fprintln(os.Stderr, "gc:", err)
 					os.Exit(2)
 				}
-			} else if i%29 == 28 {
+			} else if i%11 == 3 { // early enough that a 2 s run reaches it
 				if err := s.Rebuild(); err != nil {
 					fmt.Fprintln(os.Stderr, "rebuild:", err)
 					os.Exit(2)
