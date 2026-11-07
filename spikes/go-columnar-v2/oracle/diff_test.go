@@ -43,10 +43,18 @@ type dataset struct {
 	users  []store.UUID
 	stable []store.UUID
 	lastTS map[store.UUID]int64
+	last   map[store.UUID]store.Event
+	cross  []crossing
+}
+
+// crossing is a pair of pageviews of one session on both sides of a UTC midnight.
+type crossing struct {
+	site, a, b string
+	ts         int64
 }
 
 func newDataset(r *rand.Rand) *dataset {
-	d := &dataset{r: r, anchor: anchors[r.IntN(len(anchors))], sites: []string{"s1", "s2", "ü site/../x"}, lastTS: map[store.UUID]int64{}}
+	d := &dataset{r: r, anchor: anchors[r.IntN(len(anchors))], sites: []string{"s1", "s2", "ü site/../x"}, lastTS: map[store.UUID]int64{}, last: map[store.UUID]store.Event{}}
 	nu := 1 + r.IntN(40)
 	for i := 0; i < nu; i++ {
 		var u store.UUID
@@ -71,6 +79,10 @@ func (d *dataset) event() store.Event {
 	e := store.Event{Site: d.sites[r.IntN(len(d.sites))], User: u, Stable: d.stable[i]}
 	if r.IntN(10) == 0 {
 		e.Stable = store.UUID{}
+	}
+	prev, hadPrev := d.last[u]
+	if hadPrev && r.IntN(5) != 0 {
+		e.Site = prev.Site // sessions are per (site, user): keep boundaries and ties in one site
 	}
 	last, ok := d.lastTS[u]
 	switch {
@@ -106,6 +118,11 @@ func (d *dataset) event() store.Event {
 		e.Strs[store.DimEventName] = d.pick([]string{"signup", "purchase", "click"})
 		e.Strs[store.DimProps] = d.pick(propPool)
 	}
+	if hadPrev && prev.Site == e.Site && prev.Type == store.TypePageview && e.Type == store.TypePageview &&
+		store.DayOf(prev.TS) != store.DayOf(e.TS) && e.TS > prev.TS && e.TS-prev.TS <= 30*minute {
+		d.cross = append(d.cross, crossing{e.Site, prev.Strs[store.DimPath], e.Strs[store.DimPath], e.TS})
+	}
+	d.last[u] = e
 	return e
 }
 
@@ -223,6 +240,15 @@ func (d *dataset) funnel() store.FunnelQuery {
 	r := d.r
 	from, to := d.rangeOf()
 	q := store.FunnelQuery{Site: d.sites[r.IntN(len(d.sites))], From: from, To: to}
+	if len(d.cross) > 0 && r.IntN(2) == 0 {
+		// Steps taken on both sides of a midnight: the funnel state must survive the day boundary.
+		c := d.cross[r.IntN(len(d.cross))]
+		q = store.FunnelQuery{Site: c.site, From: c.ts - 2*day, To: c.ts + 2*day, Steps: []store.FunnelStep{
+			{Type: "pageview", Filters: []store.Filter{{Dim: "path", Op: "eq", Values: []string{c.a}}}},
+			{Type: "pageview", Filters: []store.Filter{{Dim: "path", Op: "eq", Values: []string{c.b}}}},
+		}}
+		return q
+	}
 	if r.IntN(3) == 0 {
 		q.Filters = append(q.Filters, d.filter())
 	}
@@ -283,6 +309,13 @@ func TestDifferential(t *testing.T) {
 			evs := make([]store.Event, 1+d.r.IntN(400))
 			for i := range evs {
 				evs[i] = d.event()
+			}
+			// Rows tied with what an earlier batch wrote: their order across a compaction boundary matters.
+			for i := 0; i < min(5, len(evs)); i++ {
+				u := d.users[d.r.IntN(len(d.users))]
+				if p, ok := d.last[u]; ok {
+					evs[i].User, evs[i].Stable, evs[i].Site, evs[i].TS = u, p.Stable, p.Site, p.TS
+				}
 			}
 			if err := s.Append(evs); err != nil {
 				t.Fatal(err)

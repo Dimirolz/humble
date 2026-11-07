@@ -9,7 +9,7 @@ S = "store/"
 M = [
  ("wal-no-fsync", "acked without fsync", S+"log.go", 'failpoint("wal-before-fsync")\n\tif err := w.active.Sync(); err != nil {\n\t\treturn err\n\t}', 'failpoint("wal-before-fsync")'),
  ("atomic-no-file-fsync", "manifest/segments renamed before their data is durable", S+"fs.go", 'if err := f.Sync(); err != nil {\n\t\tf.Close()\n\t\treturn err\n\t}\n\tif err := f.Close(); err != nil {\n\t\treturn err\n\t}\n\tfailpoint(fp + "-before-rename")', 'if err := f.Close(); err != nil {\n\t\treturn err\n\t}\n\tfailpoint(fp + "-before-rename")'),
- ("atomic-no-dirsync", "rename not made durable", S+"fs.go", 'return fs.SyncDir(filepath.Dir(path))', 'return nil'),
+ ("atomic-no-dirsync", "rename not made durable", S+"fs.go", 'return fs.SyncDir(filepath.Dir(path))', '_ = filepath.Dir(path)\n\treturn nil'),
  ("part-no-fsync", "part renamed before its data is durable", S+"store.go", 'failpoint("part-before-fsync")\n\tif err := f.Sync(); err != nil {\n\t\tf.Close()\n\t\treturn nil, manifestPart{}, err\n\t}', 'failpoint("part-before-fsync")'),
  ("parts-no-dirsync", "part names not durable before the manifest", S+"store.go", 'if err := s.fs.SyncDir(d); err != nil {\n\t\t\tcloseAll()\n\t\t\treturn nil, err\n\t\t}', '_ = d'),
  ("seg-no-dirsync", "new log segment name not durable", S+"log.go", 'if err := w.fs.SyncDir(w.dir); err != nil {\n\t\tf.Close()\n\t\treturn err\n\t}', ''),
@@ -48,6 +48,9 @@ def run(cmd, cwd, env, timeout=240):
         ok = p.returncode == 0
     except subprocess.TimeoutExpired as e:
         ok, out = False, "TIMEOUT"
+    if "[build failed]" in out or "[setup failed]" in out or "imported and not used" in out:
+        # A mutant that does not compile proves nothing about the harness.
+        return ok, "COMPILE ERROR: " + out[:200], round(time.time() - t0, 1)
     first = ""
     for l in out.splitlines():
         s = l.strip()
@@ -65,7 +68,7 @@ def main():
     oenv = dict(base, CGO_ENABLED="1", CGO_LDFLAGS=f"-lduckdb -L{duck} -Wl,-rpath,{duck}", LD_LIBRARY_PATH=duck, GOFLAGS="-tags=duckdb_use_lib")
     renv = dict(base, CGO_ENABLED="1")
     mechs = [
-      ("unit",      "go test ./store -run 'Test(Sessions|Cross|Funnel|Delete|Derived|Corrupt|LogCorr|LogGolden|Part|Old)'", base),
+      ("unit",      "go test ./store -run 'Test(Sessions|Cross|Funnel|Delete|Derived|Ties|Corrupt|LogCorr|LogGolden|Part|Old)'", base),
       ("powerloss", "go test ./store -run 'PowerLoss|IOErrors'", base),
       ("kill9",     "go test ./crashtest", base),
       ("race",      "go test -race ./store -run TestConcurrent", renv),
@@ -95,6 +98,9 @@ def main():
             ok, first, secs = run(cmd, d, env)
             row["mech"][mech] = {"caught": not ok, "first": first, "s": secs}
         caught = [m for m, v in row["mech"].items() if v["caught"]]
+        if any(v["first"].startswith("COMPILE ERROR") for v in row["mech"].values()):
+            row["invalid"] = True
+            print(name, "INVALID: mutant does not compile", flush=True)
         print(name, "caught by:", caught or "NOTHING", flush=True)
         results.append(row)
         json.dump(results, open(out_path, "w"), indent=1)

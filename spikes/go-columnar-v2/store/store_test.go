@@ -448,3 +448,136 @@ func TestDeleteErasesBytes(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// TestTiesAcrossCompaction: rows with the same user and timestamp keep arrival order whether they are
+// in a part, the tail, or both, and the merged result is byte-identical to a rebuild.
+func TestTiesAcrossCompaction(t *testing.T) {
+	dir := t.TempDir()
+	s := openT(t, dir, Options{})
+	defer s.Close()
+	mk := func(path string) []Event {
+		e := Event{Site: "a", TS: day2025 + hourUS}
+		e.User[0] = 7
+		e.Strs[DimPath] = path
+		return []Event{e}
+	}
+	q := Query{Site: "a", From: day2025, To: day2025 + dayUS}
+	check := func(stage string) {
+		t.Helper()
+		for dim, want := range map[string]string{"entry_page": "/first", "exit_page": "/last"} {
+			q.GroupBy = dim
+			rows, err := s.Query(q)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(rows) != 1 || rows[0].Key != want {
+				t.Fatalf("%s: %s: %+v, want %s", stage, dim, rows, want)
+			}
+		}
+	}
+	for _, step := range []string{"/first", "/mid"} {
+		if err := s.Append(mk(step)); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.Compact(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.Append(mk("/last")); err != nil {
+		t.Fatal(err)
+	}
+	check("part+tail")
+	if err := s.Compact(); err != nil {
+		t.Fatal(err)
+	}
+	check("parts")
+	got, w, err := s.PartDigests()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := RebuildDigests(s.fs, dir, w)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("compacted parts differ from a rebuild: %v vs %v", got, want)
+	}
+}
+
+// TestFunnelAcrossMidnight: step 1 before a UTC midnight and step 2 after it, in one session.
+func TestFunnelAcrossMidnight(t *testing.T) {
+	s := openT(t, t.TempDir(), Options{})
+	defer s.Close()
+	mk := func(ts int64, path string) Event {
+		e := Event{Site: "a", TS: ts}
+		e.User[0] = 7
+		e.Strs[DimPath] = path
+		return e
+	}
+	if err := s.Append([]Event{mk(day2025+dayUS-300_000_000, "/a"), mk(day2025+dayUS+300_000_000, "/b")}); err != nil {
+		t.Fatal(err)
+	}
+	q := FunnelQuery{Site: "a", From: day2025, To: day2025 + 2*dayUS, Steps: []FunnelStep{
+		{Type: "pageview", Filters: []Filter{{Dim: "path", Op: "eq", Values: []string{"/a"}}}},
+		{Type: "pageview", Filters: []Filter{{Dim: "path", Op: "eq", Values: []string{"/b"}}}},
+	}}
+	for _, stage := range []string{"tail", "parts"} {
+		got, err := s.Funnel(q)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(got, []int64{1, 1}) {
+			t.Fatalf("%s: funnel %v, want [1 1]", stage, got)
+		}
+		if err := s.Compact(); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// TestPartBitFlipsAreDetected: a flipped bit anywhere in a part file must surface as ErrPartCorrupt
+// when the file is opened or its sections read. No byte of the format may go unchecked.
+func TestPartBitFlipsAreDetected(t *testing.T) {
+	dir := t.TempDir()
+	s := openT(t, dir, Options{})
+	r := rand.New(rand.NewPCG(9, 9))
+	if err := s.Append(tinyEvents(r, 400, "a", day2025)); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Compact(); err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+	matches, _ := filepath.Glob(filepath.Join(dir, "parts", "*", "*.col"))
+	if len(matches) == 0 {
+		t.Fatal("no parts")
+	}
+	orig, err := os.ReadFile(matches[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "x.col")
+	readAll := func() error {
+		p, err := openPart(OSFS, path, 1, nil)
+		if err != nil {
+			return err
+		}
+		defer p.f.Close()
+		for name := range p.secs {
+			if _, _, err := p.raw(name); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	for off := range orig {
+		b := append([]byte(nil), orig...)
+		b[off] ^= 1 << r.IntN(8)
+		if err := os.WriteFile(path, b, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := readAll(); !errors.Is(err, ErrPartCorrupt) {
+			t.Fatalf("flip at offset %d of %d: got %v, want ErrPartCorrupt", off, len(orig), err)
+		}
+	}
+}

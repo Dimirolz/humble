@@ -81,11 +81,12 @@ func cloneParts(in map[string]map[int64]*part) map[string]map[int64]*part {
 
 // Store is safe for concurrent use.
 type Store struct {
-	dir   string
-	fs    FS
-	opts  Options
-	cache *colCache
-	w     *wal
+	rebuiltOnOpen bool
+	dir           string
+	fs            FS
+	opts          Options
+	cache         *colCache
+	w             *wal
 
 	compactMu sync.Mutex // serializes everything that changes parts or the manifest
 
@@ -220,6 +221,7 @@ func Open(dir string, opts Options) (*Store, error) {
 	if older && !opts.NoUpgrade {
 		needRebuild = true
 	}
+	s.rebuiltOnOpen = needRebuild
 	s.watermark, s.gen, s.tombs = m.Watermark, m.Gen, m.Tombstones
 	replayFrom := m.Watermark
 	if needRebuild {
@@ -951,13 +953,17 @@ func (s *Store) Close() error {
 type Stats struct {
 	Parts, PartRows, TailRows int
 	Watermark, Durable        uint64
+	// RebuiltOnOpen: derived files could not be trusted at Open and were regenerated from the log.
+	// The data is still right, but after a crash this means an ordering bug: a correct store never
+	// needs it, so the power-loss test asserts it stays false.
+	RebuiltOnOpen bool
 }
 
 // Stats returns current counters.
 func (s *Store) Stats() Stats {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	st := Stats{TailRows: s.tailRows, Watermark: s.watermark, Durable: s.durable}
+	st := Stats{TailRows: s.tailRows, Watermark: s.watermark, Durable: s.durable, RebuiltOnOpen: s.rebuiltOnOpen}
 	for _, days := range s.snap.parts {
 		for _, p := range days {
 			st.Parts++

@@ -31,6 +31,10 @@ func plVerify(t *testing.T, fs FS, dir string, l *plLedger, tag string) *Store {
 	if err != nil {
 		t.Fatalf("%s: open: %v", tag, err)
 	}
+	// Self-healing must not hide an ordering bug: every file the manifest names has to be durable.
+	if s.Stats().RebuiltOnOpen {
+		t.Fatalf("%s: derived files were lost: the manifest became durable before them", tag)
+	}
 	count := map[uint64]int{}
 	err = s.Scan("", func(e Event) error {
 		id, err := strconv.ParseUint(strings.TrimPrefix(e.Strs[DimPath], "/e/"), 10, 64)

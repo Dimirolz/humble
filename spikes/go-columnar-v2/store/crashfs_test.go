@@ -327,6 +327,9 @@ func (c *crashFS) reboot() *crashFS {
 		if extra := len(i.data) - len(i.durable); extra > 0 && hasPrefix(i.data, i.durable) {
 			// The unsynced tail: some prefix made it, maybe mangled.
 			k := c.r.IntN(extra + 1)
+			if c.r.IntN(3) == 0 {
+				k = extra // the size reached the disk, its data pages may not have
+			}
 			tail := append([]byte(nil), i.data[len(i.durable):len(i.durable)+k]...)
 			switch c.r.IntN(4) {
 			case 0: // an unwritten extent reads as zeros
