@@ -1,0 +1,4 @@
+ok: 171 parts equal a rebuild at watermark 1120467
+ok: 172 parts equal a rebuild at watermark 1250467
+ok: 172 parts equal a rebuild at watermark 1250467
+ok: 122 parts equal a rebuild at watermark 1250470
