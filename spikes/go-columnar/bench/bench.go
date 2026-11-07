@@ -113,6 +113,8 @@ type Report struct {
 	Queries   []QStat           `json:",omitempty"`
 	MicroP50  float64           `json:",omitempty"`
 	MicroP95  float64           `json:",omitempty"`
+	AppendP50 float64           `json:",omitempty"` // same batches without session updates
+	AppendP95 float64           `json:",omitempty"`
 	Results   map[string]Result `json:",omitempty"`
 }
 
