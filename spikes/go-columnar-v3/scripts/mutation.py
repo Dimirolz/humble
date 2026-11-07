@@ -54,6 +54,7 @@ M = [
  ("unpack-advance", "multi-value unpack advances one value short", S+"enc.go", 'i += per\n\t\tbit += per * w', 'i += per\n\t\tbit += (per - 1) * w'),
  ("sparse-base", "sparse decode forgets the base", S+"enc.go", 'x := uint32((v>>(uint(bit)&7))&mask) + uint32(base)', 'x := uint32((v >> (uint(bit) & 7)) & mask)'),
  ("sparse-no-validate", "sparse decode returns no maximum, bad codes reach a table", S+"enc.go", 'm = max(m, x)', '_ = x'),
+ ("sparse-remap-all", "prop group remaps rows that were not decoded", S+"scan.go", 'if hasF {\n\t\t\t\t\t// Only the selected rows are decoded, the others hold anything.', 'if false {\n\t\t\t\t\t// Only the selected rows are decoded, the others hold anything.'),
  ("select-keeps-all", "filter selection keeps every row", S+"scan.go", 'n += int(table[c])\n\t}\n\treturn n\n}\n\n// refineRows', 'n += 1\n\t\t_ = c\n\t}\n\treturn n\n}\n\n// refineRows'),
  ("refine-noop", "second filter ignored", S+"scan.go", 'n += int(table[codes[r]])', 'n++\n\t\t_ = codes'),
  ("sel-frag-boundary", "selected rows of the next fragment counted in this one", S+"scan.go", 'for e < len(sel) && sel[e] < uint32(pz) {', 'for e < len(sel) && sel[e] <= uint32(pz) {'),
@@ -117,7 +118,7 @@ def main():
     oenv = dict(base, CGO_ENABLED="1", CGO_LDFLAGS=f"-lduckdb -L{duck} -Wl,-rpath,{duck}", LD_LIBRARY_PATH=duck, GOFLAGS="-tags=duckdb_use_lib")
     renv = dict(base, CGO_ENABLED="1")
     mechs = [
-      ("unit",      "go test ./store -run 'Test(Sessions|Cross|Funnel|Delete|Derived|Ties|Corrupt|LogCorr|LogGolden|Part|Old|BitFlip|TornTail|Scrub|Unpack|Rebuild)'", base),
+      ("unit",      "go test ./store -run 'Test(Sessions|Cross|Funnel|Delete|Derived|Ties|Corrupt|LogCorr|LogGolden|Part|Old|BitFlip|TornTail|Scrub|Unpack|Rebuild|PropGroup)'", base),
       ("powerloss", "go test ./store -run 'PowerLoss|IOErrors'", base),
       ("kill9",     "go test ./crashtest", base),
       ("race",      "go test -race ./store -run TestConcurrent", renv),

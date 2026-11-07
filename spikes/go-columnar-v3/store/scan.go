@@ -355,8 +355,15 @@ func scanView(c *compiled, v dayView, st *stitch, gmap []uint32) (*partial, erro
 			gCodes = b.dims[group.dim]
 			if group.remap != nil {
 				sc.tmp = growU32(sc.tmp, len(gCodes))
-				for k, x := range gCodes {
-					sc.tmp[k] = group.remap[x]
+				if hasF {
+					// Only the selected rows are decoded, the others hold anything.
+					for _, k := range sel {
+						sc.tmp[k] = group.remap[gCodes[k]]
+					}
+				} else {
+					for k, x := range gCodes {
+						sc.tmp[k] = group.remap[x]
+					}
 				}
 				gCodes = sc.tmp
 			}

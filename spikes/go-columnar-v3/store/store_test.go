@@ -3,6 +3,7 @@ package store
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"math/rand/v2"
 	"os"
 	"path/filepath"
@@ -256,6 +257,82 @@ func TestRebuildSpills(t *testing.T) {
 			t.Fatalf("spill files left: %v", names)
 		}
 		s.Close()
+	}
+}
+
+// Found by the differential at 150 seeds. With a selective filter, a group column is decoded at the
+// selected rows only, and the other rows hold whatever the pooled buffer had: here codes of a day with
+// many property strings, too large for the next day's table.
+func TestPropGroupWithSparseFilter(t *testing.T) {
+	dir := t.TempDir()
+	s := openT(t, dir, Options{})
+	defer s.Close()
+	var evs []Event
+	for day := int64(0); day < 2; day++ {
+		for i := 0; i < 4000; i++ {
+			e := Event{Site: "a", Type: TypePageview, TS: day2025 + day*dayUS + int64(i)*1000}
+			e.User[0], e.User[1] = byte(i), byte(i>>8)
+			e.Strs[DimPath] = "/common"
+			if int64(i)%100 == day*50 {
+				e.Strs[DimPath] = "/rare"
+			}
+			if day == 0 {
+				e.Strs[DimProps] = fmt.Sprintf(`{"plan":"p%d"}`, i%1000)
+			} else {
+				e.Strs[DimProps] = fmt.Sprintf(`{"plan":"q%d"}`, i%3) // packed, not constant
+			}
+			evs = append(evs, e)
+		}
+	}
+	if err := s.Append(evs); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Compact(); err != nil {
+		t.Fatal(err)
+	}
+	q := Query{Site: "a", From: day2025, To: day2025 + 2*dayUS, GroupBy: "prop:plan", Metrics: MPageviews,
+		Filters: []Filter{{Dim: "path", Op: "eq", Values: []string{"/rare"}}}}
+	all := q
+	all.Filters = nil
+	cAll, err := s.compile(all)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cq, err := s.compile(q)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sn, views, err := s.snapshotRead("a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sn.release()
+	if len(views) != 2 {
+		t.Fatalf("%d views", len(views))
+	}
+	st, err := s.stitchFor("a", views)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// One goroutine, in this order: the pooled buffer goes from day 0 to day 1.
+	for run := 0; run < 30; run++ {
+		if _, err := scanView(cAll, views[0], st, nil); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := scanView(cq, views[1], st, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rows, err := s.Query(q)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var n int64
+	for _, r := range rows {
+		n += r.Pageviews
+	}
+	if n != 80 {
+		t.Fatalf("got %d pageviews, want 80", n)
 	}
 }
 

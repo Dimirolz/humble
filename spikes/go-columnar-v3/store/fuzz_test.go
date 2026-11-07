@@ -170,6 +170,23 @@ func exercisePart(raw []byte) {
 			mergePartials(c, st, []*partial{ps}, n)
 		}
 	}
+	// The rollup path: whole day, nothing or one filter on the group's dimension.
+	for _, g := range []string{"", "path", "country", "entry_page", "exit_page", "time:week"} {
+		for _, f := range [][]Filter{nil, {{Dim: "country", Op: "eq", Values: []string{"x"}}}, {{Dim: "path", Op: "neq", Values: []string{"x"}}}} {
+			for _, order := range []string{"", "visitors"} {
+				c := &compiled{q: Query{Site: "s", From: 0, To: 1 << 62, GroupBy: g, Filters: f, Limit: 3, OrderBy: order}, metrics: MAll, sessions: true}
+				if u, ok := parseTimeGroup(g); ok {
+					c.unit = u
+				}
+				c.loc = mustLoc("UTC")
+				ps, err := scanView(c, v, st, nil)
+				if err == nil {
+					n, _ := v.NumUsers()
+					mergePartials(c, st, []*partial{ps}, n)
+				}
+			}
+		}
+	}
 	scanViewEvents("s", v, func(Event) error { return nil })
 }
 
@@ -239,6 +256,10 @@ func FuzzPartSectionsV3(f *testing.F) {
 		f.Add(b, uint16(p.v3.blockSec(0, cDim0)), []byte{encBits, 0, 3, 0xff, 0xff})
 		f.Add(b, uint16(p.v3.blockSec(0, cFRows)), []byte{encConst, 1})
 		f.Add(b, uint16(psEdges), []byte{1, 0, 3})
+		for _, r := range []int{0, rollAll, rollEntry} {
+			f.Add(b, uint16(psRoll0+2*r), []byte{1, 0, 2, encConst, 0})
+			f.Add(b, uint16(psRoll0+2*r+1), []byte{0xff, 0xff, 0xff, 0x7f})
+		}
 	}
 	f.Fuzz(func(t *testing.T, b []byte, sec uint16, data []byte) {
 		hl := 0
