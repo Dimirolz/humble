@@ -9,7 +9,7 @@
   "assets": { "directory": "./public", "binding": "ASSETS", "run_worker_first": ["/api/*"] },
   // no database_id: `wrangler deploy` (and the Deploy button) provisions the database and writes the id
   // back here; after `wrangler d1 create humble` you can paste the id instead.
-  "d1_databases": [{ "binding": "DB", "database_name": "humble", "migrations_dir": "migrations" }],
+  "d1_databases": [{ "binding": "DB", "database_name": "humble", "database_id": "00000000-0000-0000-0000-000000000000", "migrations_dir": "migrations" }],
   // optional R2 for column blobs (set BLOB_BACKEND to "r2" too):
   // "r2_buckets": [{ "binding": "BLOBS", "bucket_name": "humble-blobs" }],
   // compaction: the raw log tail becomes column blobs and rollups once an hour (minute 7)
@@ -18,6 +18,9 @@
   // blog.example.com/_a/ and the Worker strips PREFIX. More specific than any apex catch-all route.
   // <script is:inline defer src="/_a/script.js" data-site="blog.example.com"></script>
   "routes": [{ "pattern": "blog.example.com/_a/*", "zone_name": "blog.example.com" }],
+  // keep humble.<subdomain>.workers.dev too (wrangler turns it off by default when routes are set)
+  "workers_dev": true,
+  "preview_urls": false,
   "vars": {
     "SITES": "blog.example.com",   // allow-list of data-site values, comma-separated; empty accepts any
     "TZ": "Europe/Berlin",     // dashboard day boundaries (today / 7d / 30d), IANA name

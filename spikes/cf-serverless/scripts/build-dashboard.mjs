@@ -1,12 +1,13 @@
 // Builds ./public: the dashboard SPA (bundled with esbuild), the tracker and the Wasm core.
 import { build } from "esbuild";
-import { mkdirSync, copyFileSync, readdirSync, readFileSync } from "node:fs";
+import { mkdirSync, copyFileSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { gzipSync } from "node:zlib";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const pub = join(root, "public");
+rmSync(pub, { recursive: true, force: true }); // only what this script builds gets uploaded as assets
 mkdirSync(pub, { recursive: true });
 await build({
   entryPoints: [join(root, "dashboard/app.ts")],
