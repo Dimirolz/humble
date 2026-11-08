@@ -61,6 +61,8 @@ func main() {
 		die(runOracle(*rows, *qf, *out, *rollups))
 	case "queries":
 		die(writeJSON(*out, randomQueries(*n, *seed)))
+	case "worker":
+		die(runWorker(*url, *qf, *out, *rollups, *token))
 	case "compare":
 		die(compare(fl.Arg(0), fl.Arg(1)))
 	case "events":
@@ -523,6 +525,52 @@ func randomQueries(n int, seed uint64) []Query {
 		qs[i].ID = fmt.Sprintf("q%03d", i)
 	}
 	return qs
+}
+
+// runWorker asks the Worker's query API one query at a time and records D1 meters per query.
+func runWorker(url, qf, out string, rollups bool, token string) error {
+	qs, err := readQueries(qf)
+	if err != nil {
+		return err
+	}
+	type meterT struct {
+		RowsRead    int64   `json:"rows_read"`
+		RowsWritten int64   `json:"rows_written"`
+		CoreMS      float64 `json:"core_ms"`
+	}
+	var res []map[string]any
+	var tot meterT
+	t0 := time.Now()
+	for _, q := range qs {
+		body, _ := json.Marshal(map[string]any{"queries": []Query{q}, "use_rollups": rollups})
+		req, _ := http.NewRequest("POST", url+"/api/query", bytes.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+token)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			return err
+		}
+		b, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		var m meterT
+		json.Unmarshal([]byte(resp.Header.Get("x-meter")), &m)
+		tot.RowsRead += m.RowsRead
+		tot.RowsWritten += m.RowsWritten
+		tot.CoreMS += m.CoreMS
+		var r struct {
+			Results []struct {
+				Rows  []OutRow       `json:"rows"`
+				Stats map[string]any `json:"stats"`
+			} `json:"results"`
+			Error string `json:"error"`
+		}
+		if err := json.Unmarshal(b, &r); err != nil || resp.StatusCode != 200 {
+			res = append(res, map[string]any{"id": q.ID, "error": fmt.Sprintf("%d %s", resp.StatusCode, b)})
+			continue
+		}
+		res = append(res, map[string]any{"id": q.ID, "rows": r.Results[0].Rows, "stats": r.Results[0].Stats, "meter": m})
+	}
+	fmt.Fprintf(os.Stderr, `{"queries":%d,"rows_read":%d,"rows_written":%d,"core_ms":%.1f,"wall_s":%.1f}`+"\n", len(qs), tot.RowsRead, tot.RowsWritten, tot.CoreMS, time.Since(t0).Seconds())
+	return writeJSON(out, res)
 }
 
 // ---------------------------------------------------------------- compare

@@ -3,6 +3,7 @@ core/zig-out/
 core/.zig-cache/
 .wrangler/
 dist/
+public/
 wrangler.jsonc
 .dev.vars
 selfhost/humble

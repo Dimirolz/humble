@@ -10,7 +10,7 @@ const [evf, qf, outf, ...rest] = process.argv.slice(2);
 const every = +(rest[rest.indexOf("--compact-every") + 1] || 0) || 20000;
 const useRollups = !rest.includes("--no-rollups");
 const tailN = rest.includes("--tail") ? +rest[rest.indexOf("--tail") + 1] : 0;
-const core = await Core.load(new WebAssembly.Module(readFileSync(new URL("../core/zig-out/bin/hbcore.wasm", import.meta.url))));
+const core = await Core.load(new WebAssembly.Module(readFileSync(new URL("../core/hbcore.wasm", import.meta.url))));
 const st = new MemoryStorage();
 const eng = new Engine(core, st, { nowUs: () => Date.now() * 1000 }, {
   sites: null, ownerToken: "", compactBatch: 50000, lazyCompactEvery: 0, compactOnQuery: false, saltGraceDays: 2, testMode: true,

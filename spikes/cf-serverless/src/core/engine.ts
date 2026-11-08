@@ -15,8 +15,11 @@ export interface Facts {
 
 const hex = (b: Uint8Array) => Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
 
+// per isolate/process: the day's salt is read once, not per request
+const saltCache = new Map<number, string>();
+
 export class Engine {
-  private salts = new Map<number, string>();
+  private salts = saltCache;
   readonly core: Core;
   readonly st: Storage;
   readonly clock: Clock;
