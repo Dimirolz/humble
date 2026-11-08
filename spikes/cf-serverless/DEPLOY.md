@@ -11,7 +11,7 @@ Needs Node 20+ and a Cloudflare account. Nothing here was run by the spike: it w
 4. Apply migrations, build and deploy: `npm run deploy`
    (= build `public/`, `wrangler d1 migrations apply DB --remote`, `wrangler deploy`). Note the printed
    URL, e.g. `https://humble.<your-subdomain>.workers.dev`.
-5. Set the dashboard password: `npx wrangler secret put DASHBOARD_TOKEN` (paste a long random string,
+5. Unless PUBLIC_DASHBOARD is "true", set the dashboard password: `npx wrangler secret put DASHBOARD_TOKEN` (paste a long random string,
    e.g. from `openssl rand -base64 24`). Until it is set, the dashboard API answers 401.
 6. Add the tracker to the Astro layout's `<head>` (see below), deploy the blog, open
    `https://humble.<your-subdomain>.workers.dev/`, enter the token. The first pageview shows in the
@@ -58,11 +58,28 @@ and `DASHBOARD_TOKEN` is prompted from `.dev.vars.example` with the description 
 | var | default | meaning |
 |---|---|---|
 | SITES | dimailin.com | allow-list of `data-site` values (comma-separated); others get 202 `{ok:false}` and are dropped |
+| PUBLIC_DASHBOARD | true | dashboard and read-only stats API without a token (see below); "false" requires DASHBOARD_TOKEN |
 | TZ | Asia/Tbilisi | time zone for Today / 7 days / 30 days |
 | PREFIX | /_a | stripped when served from the zone route |
 | BLOB_BACKEND | d1 | `r2` stores column blobs in R2 (add the `r2_buckets` binding) |
 | LOG_TRIM | delete | `drop` uses per-day log tables |
 | LAZY_COMPACT_EVERY / COMPACT_ON_QUERY | off | compaction without the cron |
+
+## Public dashboard (`PUBLIC_DASHBOARD=true`)
+
+With it, `/_a/` and the read-only stats API (`/api/config`, `/api/realtime`, `/api/query`, `/api/bundle`,
+`/api/manifest`, `/api/blob`, `/api/tail`) need no token, and the UI shows no token form. `POST /api/compact` and
+the test endpoints still need `DASHBOARD_TOKEN` (without the secret they are simply closed; the cron compacts).
+Not reachable through any endpoint: daily salts, IPs and full user agents (none are stored), the
+Cloudflare token, and secrets. What *is* public, by design of the browser-side filtered views:
+- the aggregates on the dashboard, and
+- the event-level data behind them: column blobs and the uncompacted log tail. Per event that is the time
+  (microseconds), path, referrer host/path, UTM values, country and city, browser/OS with versions, device
+  class, custom event names and props, plus a 16-byte visitor hash that changes every UTC day. So anyone can
+  follow one visitor's path through the site within a day (not across days). On a small blog, city + browser
+  version + time can single someone out in combination; set PUBLIC_DASHBOARD=false if that matters.
+- Cost: a public stats API spends the owner's D1 reads (Free: 5M rows/day). One dashboard view reads tens
+  of rows, so this only matters under deliberate abuse; blob range requests are capped (512 ranges, 64 MiB each).
 
 ## Privacy
 

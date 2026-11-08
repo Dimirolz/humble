@@ -24,13 +24,15 @@
   "vars": {
     "SITES": "blog.example.com",   // allow-list of data-site values, comma-separated; empty accepts any
     "TZ": "Europe/Berlin",     // dashboard day boundaries (today / 7d / 30d), IANA name
+    "PUBLIC_DASHBOARD": "true", // "true": dashboard + read-only stats API open to anyone; "false": DASHBOARD_TOKEN needed
     "PREFIX": "/_a",           // path prefix stripped when served from a zone route
     "BLOB_BACKEND": "d1",      // "d1" or "r2"
     "LOG_TRIM": "delete",      // "delete" (one log table) or "drop" (per-day log tables)
     "LAZY_COMPACT_EVERY": "",  // "N": also compact after ~1 in N ingests (no cron needed)
     "COMPACT_ON_QUERY": ""     // "1": compact before answering the dashboard
   },
-  // secret, not a var: `npx wrangler secret put DASHBOARD_TOKEN`
+  // secret, not a var: `npx wrangler secret put DASHBOARD_TOKEN` (needed unless PUBLIC_DASHBOARD is "true";
+  // it still guards POST /api/compact)
   "rules": [{ "type": "CompiledWasm", "globs": ["**/*.wasm"], "fallthrough": true }],
   "observability": { "enabled": true }
 }

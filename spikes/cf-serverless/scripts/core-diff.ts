@@ -13,7 +13,7 @@ const tailN = rest.includes("--tail") ? +rest[rest.indexOf("--tail") + 1] : 0;
 const core = await Core.load(new WebAssembly.Module(readFileSync(new URL("../core/hbcore.wasm", import.meta.url))));
 const st = new MemoryStorage();
 const eng = new Engine(core, st, { nowUs: () => Date.now() * 1000 }, {
-  sites: null, ownerToken: "", tz: "UTC", compactBatch: 50000, lazyCompactEvery: 0, compactOnQuery: false, saltGraceDays: 2, testMode: true,
+  sites: null, ownerToken: "", tz: "UTC", publicDashboard: false, compactBatch: 50000, lazyCompactEvery: 0, compactOnQuery: false, saltGraceDays: 2, testMode: true,
 });
 const lines = readFileSync(evf, "utf8").split("\n").filter(Boolean);
 const t0 = performance.now();

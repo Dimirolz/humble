@@ -23,7 +23,7 @@ const LISTS: [string, string][] = [
 ];
 
 async function api(path: string, body?: unknown): Promise<{ json: any; meter: string | null }> {
-  const r = await fetch(path.replace(/^\//, ""), { method: body ? "POST" : "GET", headers: { authorization: "Bearer " + token }, body: body ? JSON.stringify(body) : undefined });
+  const r = await fetch(path.replace(/^\//, ""), { method: body ? "POST" : "GET", headers: token ? { authorization: "Bearer " + token } : {}, body: body ? JSON.stringify(body) : undefined });
   if (r.status === 401) throw new Error("unauthorized");
   if (!r.ok) throw new Error(await r.text());
   return { json: await r.json(), meter: r.headers.get("x-meter") };
@@ -178,13 +178,13 @@ function showLogin() {
 }
 
 async function start() {
-  if (!token) return showLogin();
-  let c: { sites: string[]; tz: string; testMode: boolean };
+  let c: { sites: string[]; tz: string; testMode: boolean; publicDashboard?: boolean };
   try {
-    c = (await api("/api/config")).json;
+    c = (await api("/api/config")).json; // a public dashboard answers without a token
   } catch {
     return showLogin();
   }
+  $("logout").hidden = !!c.publicDashboard;
   state.tz = c.tz;
   state.testMode = c.testMode;
   $("tz").textContent = c.tz;

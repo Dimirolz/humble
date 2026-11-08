@@ -30,7 +30,7 @@ export class HttpSource implements ReadSource {
   }
 
   private async get(path: string): Promise<Response> {
-    const r = await fetch(this.url(path), { headers: { authorization: "Bearer " + this.token } });
+    const r = await fetch(this.url(path), { headers: this.token ? { authorization: "Bearer " + this.token } : {} });
     this.meter.requests++;
     if (!r.ok) throw new Error(`${path}: ${r.status} ${await r.text()}`);
     return r;

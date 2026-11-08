@@ -61,6 +61,7 @@ export interface Config {
   sites: string[] | null; // allowlist of site ids; null accepts any
   ownerToken: string; // dashboard/API auth (DASHBOARD_TOKEN)
   tz: string; // site time zone for the dashboard's day boundaries
+  publicDashboard: boolean; // read-only stats API and dashboard need no token (writes/admin still do)
   compactBatch: number; // max raw events per compaction run
   lazyCompactEvery: number; // 0: off; N: an ingest triggers compaction with probability 1/N
   compactOnQuery: boolean; // compact pending events before answering the dashboard

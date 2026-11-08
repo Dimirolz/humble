@@ -3,7 +3,7 @@
 // 3 missing prerequisite, 4 a step failed.
 //   npm run setup -- --target cloudflare --yes
 //       deploy config (edits wrangler.jsonc vars): [--sites dimailin.com,other] [--tz Europe/Berlin]
-//       [--d1-id <id from wrangler d1 create>] [--blob d1|r2] [--trim delete|drop] [--cron "7 * * * *"]
+//       [--public-dashboard true|false] [--d1-id <id from wrangler d1 create>] [--blob d1|r2] [--trim delete|drop] [--cron "7 * * * *"]
 //       local-only (written to .dev.vars, which overrides vars under wrangler dev): [--token T]
 //       [--test-mode] [--local-sites a,b (or "" for any)] [--lazy N] [--compact-on-query]
 //   npm run setup -- --target selfhost --yes      (builds the static Go binary; needs Go)
@@ -27,7 +27,7 @@ function opt(name, def) {
   const v = args[i + 1];
   return v === undefined || v.startsWith("--") ? true : v;
 }
-const known = ["target", "yes", "sites", "tz", "d1-id", "blob", "trim", "cron", "test-mode", "local-sites", "lazy", "compact-on-query", "token"];
+const known = ["target", "yes", "sites", "tz", "public-dashboard", "d1-id", "blob", "trim", "cron", "test-mode", "local-sites", "lazy", "compact-on-query", "token"];
 for (const a of args) if (a.startsWith("--") && !known.includes(a.slice(2))) done(2, { error: `unknown option ${a}`, usage: known });
 const target = opt("target");
 out.target = target ?? null;
@@ -90,6 +90,7 @@ step("wrangler.jsonc", () => {
   if (str("tz") !== undefined && !validTz(str("tz"))) throw new Error(`unknown time zone ${str("tz")}`);
   setVar("SITES", str("sites"));
   setVar("TZ", str("tz"));
+  if (str("public-dashboard") !== undefined) setVar("PUBLIC_DASHBOARD", ["true", "1", ""].includes(str("public-dashboard")) ? "true" : "false");
   setVar("BLOB_BACKEND", blob);
   setVar("LOG_TRIM", trim);
   if (str("cron")) c = c.replace(/("crons":\s*\[)"[^"]*"/, `$1${JSON.stringify(str("cron"))}`);

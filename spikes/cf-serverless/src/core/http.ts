@@ -14,6 +14,12 @@ export interface Platform {
   meter?(): Record<string, number>;
 }
 
+/** read-only stats endpoints: open without a token when the dashboard is public. Everything else that
+ *  needs auth (compaction, test bulk ingest) still requires DASHBOARD_TOKEN. Salts are never served. */
+const READ_ONLY = new Set(["/api/config", "/api/realtime", "/api/query", "/api/bundle", "/api/manifest", "/api/blob", "/api/tail"]);
+const MAX_RANGES = 512;
+const MAX_RANGE_BYTES = 64 << 20;
+
 const cors = { "access-control-allow-origin": "*", "access-control-allow-headers": "authorization, content-type" };
 
 function json(v: unknown, status = 200, extra: Record<string, string> = {}): Response {
@@ -63,11 +69,11 @@ export async function handle(req: Request, p: Platform): Promise<Response | null
   }
   if (path === "/api/health") return json({ ok: true, core: eng.core.call(OP.info, {}).json, testMode: cfg.testMode });
 
-  if (!authed(req, cfg.ownerToken)) return json({ error: "unauthorized" }, 401);
+  if (!(cfg.publicDashboard && READ_ONLY.has(path)) && !authed(req, cfg.ownerToken)) return json({ error: "unauthorized" }, 401);
 
   if (path === "/api/config") {
     const m = (await eng.manifest()).body;
-    return json({ sites: cfg.sites ?? Object.keys(m.sites), tz: cfg.tz, testMode: cfg.testMode }, 200, meterHeaders(p));
+    return json({ sites: cfg.sites ?? Object.keys(m.sites), tz: cfg.tz, testMode: cfg.testMode, publicDashboard: cfg.publicDashboard }, 200, meterHeaders(p));
   }
   if (path === "/api/realtime") {
     // the last 5 minutes: almost always only the uncompacted tail, plus today's blob right after a cron run
@@ -116,10 +122,12 @@ export async function handle(req: Request, p: Platform): Promise<Response | null
   if (path === "/api/blob") {
     // ?k=KEY&r=off-len,off-len  -> the ranges concatenated; immutable, so cacheable forever
     const k = url.searchParams.get("k") ?? "";
-    const rs = (url.searchParams.get("r") ?? "")
-      .split(",")
-      .filter(Boolean)
-      .map((x) => x.split("-").map(Number) as [number, number]);
+    const parts0 = (url.searchParams.get("r") ?? "").split(",").filter(Boolean);
+    if (parts0.some((x) => !/^\d{1,15}-\d{1,9}$/.test(x))) return json({ error: "bad ranges" }, 400);
+    const rs = parts0.map((x) => x.split("-").map(Number) as [number, number]);
+    // bounded: the chunk loop in storage is linear in the range, and the endpoint may be public
+    if (rs.length > MAX_RANGES || rs.some(([o, l]) => !Number.isSafeInteger(o) || !Number.isSafeInteger(l) || o < 0 || l < 0 || l > MAX_RANGE_BYTES))
+      return json({ error: "bad ranges" }, 400);
     const parts = await eng.st.getBlob(k, rs.length ? rs : undefined);
     if (!parts) return json({ error: "no such blob" }, 404);
     let n = 0;

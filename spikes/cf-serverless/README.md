@@ -51,7 +51,7 @@ HttpSource as a read-only source), Go via wazero (`selfhost/`, in progress).
 - Ingest: site allow-list, bot UA list, `request.cf` country/city, small UA parser in Zig (browser,
   OS, versions), referrer host/path (internal navigation is not a referral), UTM params. Visitor id is
   SHA-256(salt, site, IP, UA)[:16] with a D1 salt rotated at UTC midnight; IP and full UA are never stored.
-- Dashboard: token form, Today / 7 days / 30 days in the configured TZ, visitors, pageviews, sessions,
+- Dashboard: public (`PUBLIC_DASHBOARD=true`, what that exposes: DEPLOY.md) or a token form, Today / 7 days / 30 days in the configured TZ, visitors, pageviews, sessions,
   bounce rate, visit duration, events, a timeseries (hours or days, empty buckets as gaps), top pages,
   entry/exit pages, referrers, countries, browsers, OS, devices, UTM sources, events, realtime visitors in
   the last 5 min (refreshes every 30 s), click-to-filter (filtered views compute in the browser).

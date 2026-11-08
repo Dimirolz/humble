@@ -14,6 +14,7 @@ export interface Env {
   OWNER_TOKEN?: string; // older name, still accepted
   SITES?: string; // comma-separated site ids; empty accepts any
   TZ?: string;
+  PUBLIC_DASHBOARD?: string; // "true": the dashboard and read-only stats API need no token
   PREFIX?: string; // stripped from paths when the Worker sits on a zone route (dimailin.com/_a/*)
   BLOB_BACKEND?: string; // "d1" (default) or "r2"
   LOG_TRIM?: string; // "delete" (default) or "drop"
@@ -30,6 +31,7 @@ function config(env: Env): Config {
     sites: sites.length ? sites : null,
     ownerToken: env.DASHBOARD_TOKEN ?? env.OWNER_TOKEN ?? "",
     tz: env.TZ || "UTC",
+    publicDashboard: /^(true|1)$/i.test(env.PUBLIC_DASHBOARD ?? ""),
     compactBatch: 20_000,
     lazyCompactEvery: +(env.LAZY_COMPACT_EVERY ?? 0) || 0,
     compactOnQuery: env.COMPACT_ON_QUERY === "1",
