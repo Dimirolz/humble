@@ -1,15 +1,16 @@
-// The dashboard SPA. Default view: one POST /api/query, answered by the Worker from rollups.
-// Filtered views (or "compute in browser"): the same queries run here, in the same Wasm core, over
-// column blobs fetched from the Worker and cached in the browser.
+// The dashboard SPA. Every view runs here, in the same Wasm core as the Worker, over the normalized
+// cache (store.ts): one bundle request syncs the manifest diff and log tail, then only missing column
+// chunks are fetched (HTTP Range on immutable objects). "Compute on the Worker" sends the same queries
+// to POST /api/query instead (comparison; what agents use).
 import { Core } from "../src/core/wasm.ts";
-import { runQueries, type Query } from "../src/core/engine.ts";
-import { HttpSource } from "./source.ts";
+import { type Query } from "../src/core/engine.ts";
+import { Store } from "./store.ts";
 
 const $ = (id: string) => document.getElementById(id)!;
 const DAY = 86_400_000_000;
 type Filter = { dim: string; op: string; values: string[] };
-const state: { site: string; days: number; tz: string; filters: Filter[]; browser: boolean; testMode: boolean } = {
-  site: "", days: 7, tz: "UTC", filters: [], browser: false, testMode: false,
+const state: { site: string; days: number; tz: string; filters: Filter[]; server: boolean; testMode: boolean } = {
+  site: "", days: 7, tz: "UTC", filters: [], server: false, testMode: false,
 };
 let token = new URLSearchParams(location.hash.slice(1)).get("token") ?? localStorage.getItem("humble-token") ?? "";
 if (location.hash.includes("token=")) { localStorage.setItem("humble-token", token); history.replaceState(null, "", location.pathname + location.search); }
@@ -125,40 +126,57 @@ function renderChart(rows: any[]) {
   $("chart").querySelector("svg")!.addEventListener("pointerleave", () => (tip.hidden = true));
 }
 
-const src = () => new HttpSource(".", token);
+let store = new Store(".", token);
+
+/** "syncing…" overlay while a view downloads more than 1 MB or 10 ranges (first open, a long range) */
+function watchSync(s: Store) {
+  s.progress = { done: 0, total: 0, requests: 0 };
+  s.onProgress = (p) => {
+    const big = p.total > 1 << 20 || p.requests > 10;
+    $("sync").hidden = !big || p.done >= p.total;
+    if (big) $("sync").textContent = `syncing… ${(p.done / 1048576).toFixed(1)} / ${(p.total / 1048576).toFixed(1)} MB`;
+  };
+}
 
 /** the browser path; also the test hook for the differential (window.humbleTest) */
-async function browserQueries(qs: Query[], opts: { useRollups?: boolean; eventual?: boolean; cache?: boolean } = {}) {
+async function browserQueries(qs: Query[], opts: { useRollups?: boolean; cache?: boolean; cold?: boolean; results?: boolean } = {}) {
   const core = await loadCore();
-  const s = new HttpSource(".", token, opts.cache ?? true);
+  const s = opts.cache === false ? new Store(".", token, { persist: false, core }) : store;
+  if (opts.cold) await s.reset();
+  const m0 = { ...s.meter };
   const out: any[] = [];
   const t0 = performance.now();
   const bySite = new Map<string, Query[]>();
   for (const q of qs) (bySite.get(q.site) ?? bySite.set(q.site, []).get(q.site)!).push(q);
   const stats: any[] = [];
   for (const [site, group] of bySite) {
-    await s.load(site, opts.eventual);
-    const r = await runQueries(core, s, group, { useRollups: opts.useRollups ?? true });
+    await s.sync(site, Math.floor(Math.min(...group.map((q) => q.from)) / DAY));
+    const r = await s.query(core, group, { useRollups: opts.useRollups ?? true, results: opts.results });
     out.push(...r.results);
     stats.push(r.stats);
   }
-  return { results: qs.map((q) => out.find((r) => r.id === q.id)), meter: s.meter, ms: performance.now() - t0, stats };
+  const meter = Object.fromEntries(Object.entries(s.meter).map(([k, v]) => [k, v - (m0 as any)[k]]));
+  return { results: qs.map((q) => out.find((r) => r.id === q.id)), meter, ms: performance.now() - t0, stats };
 }
-(window as any).humbleTest = { browserQueries, token: (t: string) => (token = t) };
+(window as any).humbleTest = { browserQueries, token: (t: string) => { token = t; store = new Store(".", token); } };
 
 async function refresh() {
   const qs = queries();
   const t0 = performance.now();
   try {
-    if (state.filters.length || state.browser) {
-      const r = await browserQueries(qs);
-      render(r.results, `computed in this browser (Wasm core): ${(r.meter.bytes / 1024).toFixed(0)} KiB downloaded, ${(r.meter.cached / 1024).toFixed(0)} KiB from cache, ${r.meter.requests} requests, ${Math.round(r.ms)} ms`);
-    } else {
+    if (state.server) {
       const r = await api("/api/query", { queries: qs });
-      render(r.json.results, `computed by the Worker from rollups: ${Math.round(performance.now() - t0)} ms`);
+      render(r.json.results, `computed by the Worker: ${Math.round(performance.now() - t0)} ms`);
+    } else {
+      watchSync(store);
+      const r = await browserQueries(qs);
+      $("sync").hidden = true;
+      const kb = (n: number) => (n / 1024).toFixed(0) + " KiB";
+      render(r.results, `computed in this browser: ${kb(r.meter.bytes)} downloaded in ${r.meter.requests} requests, ${kb(r.meter.idbBytes)} from IndexedDB, ${kb(r.meter.memBytes)} from memory, ${r.meter.resultHits}/${qs.length} cached results, ${Math.round(r.ms)} ms`);
     }
   } catch (e: any) {
-    if (String(e.message).includes("unauthorized")) return showLogin();
+    $("sync").hidden = true;
+    if (String(e.message).includes("unauthorized") || String(e.message).includes(" 401")) return showLogin();
     $("status").textContent = "error: " + e.message;
   }
 }
@@ -172,6 +190,7 @@ function showLogin() {
   $("go").onclick = () => {
     token = ($("token") as HTMLInputElement).value.trim();
     localStorage.setItem("humble-token", token);
+    store = new Store(".", token);
     $("login").hidden = true;
     start();
   };
@@ -194,34 +213,48 @@ async function start() {
   sel.value = state.site;
   sel.hidden = c.sites.length < 2;
   if (state.testMode) await pickAnchor();
-  refresh();
+  rtTimer = 0;
+  await refresh();
   realtime();
 }
 
 let rtTimer = 0;
+/** every 30 s: a diff sync (usually just the tail), realtime computed here, the view redrawn if data changed */
 async function realtime() {
   clearTimeout(rtTimer);
   try {
-    const r = (await api(`/api/realtime?site=${encodeURIComponent(state.site)}`)).json;
-    $("rt").innerHTML = `<span class="dot"></span><b>${r.totals.visitors}</b> ${r.totals.visitors === 1 ? "visitor" : "visitors"} in the last 5 min` +
-      (r.pages.length ? ` <span class="muted">· ${r.pages.slice(0, 3).map((p: any) => esc(p.key)).join(", ")}</span>` : "");
+    const core = await loadCore();
+    const changed = await store.sync(state.site, Math.floor(queries()[0].from / DAY));
+    // test data lives in the past: "now" is its newest event there
+    const now = state.testMode ? newestEvent() : Date.now() * 1000;
+    const base = { site: state.site, from: now - 300_000_000, to: now + 60_000_000, tz: "UTC" };
+    const r = await store.query(core, [{ ...base, id: "totals" }, { ...base, id: "pages", group_by: "path", limit: 5 }], { window: true });
+    const t = r.results[0].rows[0], pages = r.results[1].rows as any[];
+    $("rt").innerHTML = `<span class="dot"></span><b>${t.visitors}</b> ${t.visitors === 1 ? "visitor" : "visitors"} in the last 5 min` +
+      (pages.length ? ` <span class="muted">· ${pages.slice(0, 3).map((p: any) => esc(p.key)).join(", ")}</span>` : "");
+    if (changed && rtTimer) refresh();
   } catch {
     $("rt").textContent = "";
   }
   rtTimer = setTimeout(realtime, 30_000) as unknown as number;
 }
 
+function newestEvent(): number {
+  let t = 0;
+  for (const r of store.rowsOf(state.site)) for (const g of r.segs) t = Math.max(t, g.tmax);
+  return t;
+}
+
 async function pickAnchor() {
-  const s = src();
-  await s.load(state.site, true);
-  const days = Object.keys((await s.manifest()).sites[state.site]?.days ?? {}).map(Number);
+  await store.sync(state.site, -1e6);
+  const days = store.rowsOf(state.site).map((r) => r.day);
   dataEnd = days.length ? new Date(Math.max(...days) * 86_400_000) : null;
 }
 
 $("logout").onclick = () => { localStorage.removeItem("humble-token"); token = ""; location.reload(); };
 $("range").onchange = (e) => { state.days = +(e.target as HTMLSelectElement).value; refresh(); };
 $("site").onchange = async (e) => { state.site = (e.target as HTMLSelectElement).value; state.filters = []; renderFilters(); if (state.testMode) await pickAnchor(); refresh(); realtime(); };
-$("browser").onchange = (e) => { state.browser = (e.target as HTMLInputElement).checked; refresh(); };
+$("server").onchange = (e) => { state.server = (e.target as HTMLInputElement).checked; refresh(); };
 $("lists").onclick = (e) => {
   const td = (e.target as Element).closest("td.k") as HTMLElement | null;
   if (!td) return;
@@ -236,5 +269,4 @@ $("filters").onclick = (e) => {
   renderFilters();
   refresh();
 };
-void DAY;
 start();

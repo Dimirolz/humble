@@ -62,8 +62,15 @@ export class MemoryStorage implements Storage {
   async getState() {
     return this.state ? structuredClone(this.state) : null;
   }
-  async getDays(site: string | null, from: number, to: number) {
-    return [...this.days.values()].filter((r) => (site === null || r.site === site) && r.day >= from && r.day <= to).map((r) => structuredClone(r));
+  async getDays(site: string | null, from: number, to: number, sinceVer = 0) {
+    return [...this.days.values()].filter((r) => (site === null || r.site === site) && r.day >= from && r.day <= to && (r.ver ?? 0) > sinceVer).map((r) => structuredClone(r));
+  }
+  async snapshot(site: string, from: number, to: number, sinceVer = 0, afterId = 0) {
+    const state = await this.getState();
+    const rows = await this.getDays(site, from, to, sinceVer);
+    const s = Math.max((state?.body.logPos as number) ?? 0, afterId);
+    const tail = this.log.filter((x) => x.id > s && x.rec.site === site).map((x) => ({ ...x.rec, id: x.id }));
+    return { state, rows, tail };
   }
   async getDay(site: string, day: number) {
     const r = this.days.get(site + "\u0000" + day);
@@ -73,7 +80,7 @@ export class MemoryStorage implements Storage {
     if ((this.state?.version ?? 0) !== expected) return false;
     this.meter.commits++;
     this.state = { version: expected + 1, body: structuredClone(state) };
-    for (const d of days) this.days.set(d.site + "\u0000" + d.day, structuredClone(d));
+    for (const d of days) this.days.set(d.site + "\u0000" + d.day, { ...structuredClone(d), ver: expected + 1 });
     return true;
   }
   async legacyManifest() {

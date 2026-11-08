@@ -13,6 +13,7 @@ export interface LogRecord {
   site: string;
   day: number; // UTC day of the event
   data: Uint8Array; // the core's event encoding (go-columnar-v3 log record layout)
+  id?: number; // log row id where the target has one (lets readers fetch only newer tail records)
 }
 
 /** One immutable segment object: a slice of one (site, UTC day), see core/hbcore/src/seg.rs. */
@@ -50,6 +51,7 @@ export interface DayRow {
   day: number;
   segs: Seg[];
   legacy?: LegacyDayEntry;
+  ver?: number; // state version of the commit that last wrote this row (set by storage; clients diff on it)
 }
 
 export interface State {
@@ -59,6 +61,8 @@ export interface State {
   lastPartUs: number; // when the last L0 part was cut (T trigger)
   drainedUs: number; // every event ingested before this instant is in a segment
   work: string[]; // "site\u0000day" of days that may need merging or sealing
+  trash?: [string, number][]; // replaced object keys and when: deleted after TRASH_GRACE_US (readers of an older manifest still fetch them)
+  lastGcUs?: number;
 }
 
 export interface Versioned<T> {
@@ -83,9 +87,15 @@ export interface Storage {
   listObjects(prefix: string): Promise<{ key: string; uploadedMs: number }[]>;
 
   getState(): Promise<Versioned<State> | null>;
-  /** Day rows of one site in [from, to] (UTC days); site null: all sites. */
-  getDays(site: string | null, from: number, to: number): Promise<DayRow[]>;
+  /** Day rows of one site in [from, to] (UTC days); site null: all sites. sinceVer: only rows written after that state version. */
+  getDays(site: string | null, from: number, to: number, sinceVer?: number): Promise<DayRow[]>;
   getDay(site: string, day: number): Promise<DayRow | null>;
+  /**
+   * What a reader needs, from one consistent snapshot: the state, the site's day rows in [from, to]
+   * (written after sinceVer) and the site's log records after the state's log position. A commit
+   * between separate reads could otherwise count a part's events twice (rows new, tail old) or drop them.
+   */
+  snapshot(site: string, from: number, to: number, sinceVer?: number, afterId?: number): Promise<{ state: Versioned<State> | null; rows: DayRow[]; tail: LogRecord[] }>;
   /** Atomic: state version expected -> expected+1 with this body, and the day rows written, or nothing. */
   commit(expected: number, state: State, days: DayRow[]): Promise<boolean>;
 

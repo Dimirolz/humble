@@ -33,6 +33,9 @@ export async function objectKey(site: string, day: number, bytes: Uint8Array): P
 }
 
 /** events ingested within this margin of a run may still be in flight to the log */
+/** Replaced objects stay readable this long: a browser that loaded the manifest just before a merge still finishes its sync. */
+export const TRASH_GRACE_US = 15 * 60_000_000;
+const GC_EVERY_US = DAY_US;
 const DRAIN_MARGIN_US = 60_000_000;
 const workKey = (site: string, day: number) => site + "\u0000" + day;
 const fromWork = (w: string) => {
@@ -158,7 +161,8 @@ export class Engine {
   async tick(nowUs = this.clock.nowUs()): Promise<StepStats> {
     const t0 = Date.now();
     const cm0 = this.core.coreMs;
-    const s = await this.state();
+    let s = await this.state();
+    if (s.body.trash?.some(([, t]) => nowUs - t >= TRASH_GRACE_US)) s = await this.emptyTrash(s, nowUs);
     let r: StepStats;
     if (s.version === 0 && this.st.legacyManifest && (await this.st.legacyManifest())) r = await this.migrateStart(s);
     else if (s.body.work.some((w) => w.startsWith("legacy\u0000"))) r = await this.migrateDay(s);
@@ -166,7 +170,7 @@ export class Engine {
       const pending = await this.st.logPending(s.body.logPos);
       if (pending >= this.cfg.partEvents || (pending > 0 && nowUs - s.body.lastPartUs >= this.cfg.partAgeUs)) r = await this.l0(s, nowUs);
       // an empty log means everything ingested before now (minus in-flight margin) is in segments
-      else r = await this.dayStep(s, pending === 0 ? Math.max(s.body.drainedUs, nowUs - DRAIN_MARGIN_US) : s.body.drainedUs);
+      else r = await this.dayStep(s, pending === 0 ? Math.max(s.body.drainedUs, nowUs - DRAIN_MARGIN_US) : s.body.drainedUs, nowUs);
     }
     r.coreMs = this.core.coreMs - cm0;
     r.wallMs = Date.now() - t0;
@@ -236,7 +240,7 @@ export class Engine {
   }
 
   /** One merge/split/seal step on the first day in the work list that has one. */
-  async dayStep(s: Versioned<State>, drainedUs: number): Promise<StepStats> {
+  async dayStep(s: Versioned<State>, drainedUs: number, nowUs = this.clock.nowUs()): Promise<StepStats> {
     const work = [...s.body.work].sort((a, b) => fromWork(a).day - fromWork(b).day);
     const done: string[] = [];
     for (let i = 0; i < Math.min(work.length, 4); i++) {
@@ -248,7 +252,7 @@ export class Engine {
         if (closed || !row) done.push(work[i]);
         continue;
       }
-      return await this.runAction(s, row!, act, done, drainedUs);
+      return await this.runAction(s, row!, act, done, drainedUs, nowUs);
     }
     if (done.length) {
       const next: State = { ...s.body, drainedUs, work: s.body.work.filter((w) => !done.includes(w)) };
@@ -258,7 +262,7 @@ export class Engine {
     return this.empty("idle");
   }
 
-  private async runAction(s: Versioned<State>, row: DayRow, act: Action, done: string[], drainedUs: number): Promise<StepStats> {
+  private async runAction(s: Versioned<State>, row: DayRow, act: Action, done: string[], drainedUs: number, now: number): Promise<StepStats> {
     const { site, day } = row;
     const st = this.empty(act.kind);
     st.site = site;
@@ -286,12 +290,12 @@ export class Engine {
     const gone = new Set(ins.map((g) => g.k));
     const keep = row.segs.filter((g) => !gone.has(g.k));
     const segs = [...keep, ...outs].sort((a, b) => a.seq - b.seq || a.lo - b.lo);
-    const next: State = { ...s.body, drainedUs, work: s.body.work.filter((w) => !done.includes(w)) };
+    const live = new Set(segs.map((g) => g.k));
+    const trash = [...(s.body.trash ?? []), ...ins.filter((g) => !live.has(g.k)).map((g) => [g.k, now] as [string, number])];
+    const next: State = { ...s.body, drainedUs, work: s.body.work.filter((w) => !done.includes(w)), trash };
     this.hit("before-commit");
     if (!(await this.st.commit(s.version, next, [{ site, day, segs }]))) return { ...st, action: "conflict", more: true };
     this.hit("after-commit");
-    const live = new Set(segs.map((g) => g.k));
-    await this.st.deleteObjects(ins.map((g) => g.k).filter((k) => !live.has(k)));
     st.more = true;
     return st;
   }
@@ -346,20 +350,50 @@ export class Engine {
 
   // ---------------------------------------------------------------- maintenance
 
+  /** Deletes trashed objects past the grace period (unless a later commit made the same key live again). */
+  private async emptyTrash(s: Versioned<State>, nowUs: number): Promise<Versioned<State>> {
+    const due = s.body.trash!.filter(([, t]) => nowUs - t >= TRASH_GRACE_US).map(([k]) => k);
+    const live = new Set<string>();
+    for (const w of new Set(due.map((k) => k.slice(0, k.lastIndexOf("/"))))) {
+      const i = w.lastIndexOf("/");
+      const row = await this.st.getDay(decodeURIComponent(w.slice(0, i)), +w.slice(i + 1));
+      for (const g of row?.segs ?? []) live.add(g.k);
+    }
+    await this.st.deleteObjects(due.filter((k) => !live.has(k)));
+    const gone = new Set(due);
+    const next: State = { ...s.body, trash: s.body.trash!.filter(([k]) => !gone.has(k)) };
+    // a lost race only means the keys are deleted again later (a no-op)
+    return (await this.st.commit(s.version, next, [])) ? { version: s.version + 1, body: next } : await this.state();
+  }
+
   /** Deletes objects of a site that no day row references and that are older than an hour (left by crashes or lost CAS races). */
   async gc(site: string, nowMs = Date.now()): Promise<number> {
     const rows = await this.st.getDays(site, -1e9, 1e9);
     const live = new Set(rows.flatMap((r) => r.segs.map((g) => g.k)));
+    for (const [k] of (await this.state()).body.trash ?? []) live.add(k); // trashed: still readable until the grace ends
     const objs = await this.st.listObjects(encodeURIComponent(site) + "/");
     const dead = objs.filter((o) => !live.has(o.key) && nowMs - o.uploadedMs > 3_600_000).map((o) => o.key);
     await this.st.deleteObjects(dead);
     return dead.length;
   }
 
-  async maintenance(): Promise<void> {
-    if (this.cfg.testMode) return; // test data lives in the past; its salts must survive
-    const today = Math.floor(this.clock.nowUs() / DAY_US);
-    await this.st.dropSaltsBefore(today - this.cfg.saltGraceDays);
+  /** Cron housekeeping: salts past their grace, and once a day a GC of unreferenced objects. */
+  async maintenance(): Promise<{ gc?: number }> {
+    const now = this.clock.nowUs();
+    const s = await this.state();
+    let out: { gc?: number } = {};
+    if (s.version > 0 && now - (s.body.lastGcUs ?? 0) >= GC_EVERY_US) {
+      const next: State = { ...s.body, lastGcUs: now };
+      if (await this.st.commit(s.version, next, [])) {
+        const sites = new Set((await this.st.getDays(null, -1e9, 1e9)).map((r) => r.site));
+        let n = 0;
+        for (const site of sites) n += await this.gc(site, Math.floor(now / 1000));
+        out = { gc: n };
+      }
+    }
+    if (this.cfg.testMode) return out; // test data lives in the past; its salts must survive
+    await this.st.dropSaltsBefore(Math.floor(now / DAY_US) - this.cfg.saltGraceDays);
+    return out;
   }
 }
 
@@ -485,22 +519,17 @@ export function sliceRuns(offs: number[], phys: number[], runs: { start: number;
 }
 
 export function storageSource(st: Storage): ReadSource {
+  let last: { logPos: LogPos; tail: LogRecord[] } | null = null;
   const src: ReadSource = {
     reads: 0,
     async days(site, from, to) {
-      const s = await st.getState();
-      return { rows: await st.getDays(site, from, to), logPos: s?.body.logPos ?? null };
+      const s = await st.snapshot(site, from, to);
+      last = { logPos: s.state?.body.logPos ?? null, tail: s.tail };
+      return { rows: s.rows, logPos: last.logPos };
     },
     async tail(site, since) {
-      const out: LogRecord[] = [];
-      let pos = since;
-      for (;;) {
-        const r = await st.readLog(pos, 10_000);
-        for (const x of r.recs) if (x.site === site) out.push(x);
-        if (r.recs.length < 10_000) break;
-        pos = r.pos;
-      }
-      return out;
+      if (last && last.logPos === since) return last.tail.filter((r) => r.site === site);
+      return (await st.snapshot(site, 0, -1)).tail; // only after days() of another snapshot
     },
     async chunks(seg, phys) {
       const runs = coalesce(seg.offs, phys);
