@@ -15,23 +15,35 @@ FIREFOX_UA="Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:144.0) Gecko/20100101 F
 printf '{"args":"--no-sandbox,%s,--user-agent=%s"}' "$RULES" "$CHROME_UA" > $TMP/chrome.json
 printf '{"args":"--no-sandbox,%s,--user-agent=%s"}' "$RULES" "$FIREFOX_UA" > $TMP/firefox.json
 printf '{"args":"--no-sandbox,%s"}' "$RULES" > $TMP/plain.json
-ab() { s=$1; shift; agent-browser --session "$s" --config "$TMP/$s.json" "$@" >/dev/null; }
+# One Chrome at a time: a headless Chrome is ~160 threads, and small containers cap pids (512 here).
+ab() { s=$1; shift; timeout 60 agent-browser --session "$s" --config "$TMP/$s.json" "$@" >/dev/null; }
+budget() {
+  f=/sys/fs/cgroup/pids.current; m=/sys/fs/cgroup/pids.max
+  if [ -r $f ] && [ "$(cat $m)" != max ] && [ $(( $(cat $m) - $(cat $f) )) -lt 220 ]; then
+    echo "not enough pids for Chrome: $(cat $f)/$(cat $m)"; exit 1; fi
+}
+done_s() { timeout 30 agent-browser --session "$1" close >/dev/null 2>&1 || true; sleep 2; }
 pause() { sleep 1.5; }
 
+budget
 echo "== desktop Chrome: newsletter link with UTMs, SPA navigation, custom event, back button"
 ab chrome open http://news.test:4321/news.html; ab chrome click "#utm"; pause
 ab chrome click "#p1"; pause; ab chrome click "#sub"; pause; ab chrome click "#p2"; pause
 ab chrome back; pause
 echo "== desktop Chrome again: plain link from news.test"
 ab chrome open http://news.test:4321/news.html; ab chrome click "#plain"; pause
+done_s chrome; budget
 echo "== phone (iPhone 14 emulation): direct visit with utm_source=mastodon, two SPA navigations"
-cp $TMP/plain.json $TMP/phone.json
-agent-browser --session phone --config $TMP/phone.json set device "iPhone 14" >/dev/null
-ab phone open "http://blog.test:4321/?utm_source=mastodon"; pause; ab phone click "#p2"; pause; ab phone click "#home"; pause
+CHROME=${CHROME:-$(ls -d ~/.agent-browser/browsers/chrome-*/chrome | sort -V | tail -1)}
+# agent-browser drops device emulation on every `open`, so the phone runs through a tiny CDP driver
+node scripts/cdp-phone.mjs "$CHROME" '[["goto","http://blog.test:4321/?utm_source=mastodon"],["eval","innerWidth"],["click","#p2"],["click","#home"]]'
+budget
 echo "== desktop Firefox: direct visit"
 ab firefox open http://blog.test:4321/; pause
+done_s firefox; budget
 echo "== headless Chrome with its own UA (HeadlessChrome): must be dropped as a bot"
 ab plain open http://blog.test:4321/posts/second.html; pause
+done_s plain
 
 echo "== direct POSTs: bot UA, unknown site, good event"
 post() { curl -s -X POST $W/api/event -H "user-agent: $1" --data "$2"; echo; }
@@ -59,7 +71,6 @@ curl -s -X POST $W/api/query -H "authorization: Bearer $TOKEN" --data "{\"querie
  | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{for(const r of JSON.parse(s).results)console.log(r.id.padEnd(8),JSON.stringify(r.rows.map(x=>r.id==="totals"?{pv:x.pageviews,vis:x.visitors,ses:x.sessions,bounces:x.bounces,ev:x.events}:[x.key,x.pageviews,x.visitors,x.events])))})'
 
 echo "== phone-width dashboard screenshot -> docs/dashboard-phone.png"
-ab phone open "$W/#token=$TOKEN"; sleep 4
-agent-browser --session phone screenshot --full "$PWD/docs/dashboard-phone.png" >/dev/null
-for s in chrome phone firefox plain; do agent-browser --session $s close >/dev/null 2>&1 || true; done
+budget
+node scripts/cdp-phone.mjs "$CHROME" "[[\"goto\",\"$W/#token=$TOKEN\"],[\"wait\",3000]]" "$PWD/docs/dashboard-phone.png"
 rm -rf $TMP

@@ -88,7 +88,7 @@ function render(results: any[], how: string) {
   const got = new Map((by.series as any[]).map((r) => [r.key, r]));
   renderChart(bucketKeys.map((k) => got.get(k) ?? { key: k, visitors: 0, pageviews: 0 }));
   $("lists").innerHTML = LISTS.map(([g, title]) => {
-    const rows = by[g] as any[];
+    const rows = (by[g] as any[]).filter((r) => g !== "event_name" || r.key !== "");
     const metric = g === "event_name" ? "events" : "visitors";
     const max = Math.max(1, ...rows.map((r) => r[metric]));
     return `<div class="list"><h3>${title}</h3><table>${rows.map((r) => `<tr><td class="k" data-dim="${g}" data-v="${esc(r.key)}"><div class="bar" style="width:${(100 * r[metric]) / max}%"></div><span>${esc(r.key || "(none)")}</span></td><td class="n">${fmtN(r[metric])}</td></tr>`).join("") || `<tr><td class="n">no data</td></tr>`}</table></div>`;
@@ -105,6 +105,7 @@ function renderChart(rows: any[]) {
   const bw = Math.min(24, (W / n) * 0.7);
   const bars = rows.map((r, i) => {
     const h = ((H - pad) * r.visitors) / max;
+    if (r.visitors === 0) return `<rect x="${(W / n) * i}" y="0" width="${W / n}" height="${H}" fill="transparent" data-i="${i}"></rect>`;
     const x = (W / n) * (i + 0.5) - bw / 2;
     return `<path d="M${x},${H - pad} v${-Math.max(h - 4, 0)} q0,-4 4,-4 h${bw - 8} q4,0 4,4 v${Math.max(h - 4, 0)} z" fill="var(--series-1)" data-i="${i}"></path><rect x="${(W / n) * i}" y="0" width="${W / n}" height="${H}" fill="transparent" data-i="${i}"></rect>`;
   }).join("");

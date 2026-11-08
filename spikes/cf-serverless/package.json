@@ -9,14 +9,22 @@
     "build:core": "cd core && zig build && cp zig-out/bin/hbcore.wasm hbcore.wasm",
     "build:dashboard": "node scripts/build-dashboard.mjs",
     "dev": "wrangler dev --local --test-scheduled --port 8787",
-    "deploy": "wrangler deploy",
+    "deploy": "node scripts/build-dashboard.mjs && wrangler d1 migrations apply DB --remote && wrangler deploy",
     "test:core": "node --test test/",
-    "typecheck": "tsc --noEmit -p . && tsc --noEmit -p dashboard"
+    "typecheck": "tsc --noEmit -p . && tsc --noEmit -p dashboard",
+    "build": "node scripts/build-dashboard.mjs"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "5.20261108.1",
     "esbuild": "0.28.2",
     "typescript": "7.0.2",
     "wrangler": "4.158.0"
+  },
+  "cloudflare": {
+    "bindings": {
+      "DASHBOARD_TOKEN": {
+        "description": "Password for the dashboard: any long random string, e.g. the output of `openssl rand -base64 24`. You type it once on the dashboard; it is kept in that browser's localStorage."
+      }
+    }
   }
 }

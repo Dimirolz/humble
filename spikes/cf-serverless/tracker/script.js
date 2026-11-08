@@ -6,7 +6,7 @@
 // Custom events: humble("signup", {plan: "free"}).
 (function (w, d) {
   var s = d.currentScript, n = w.navigator, last;
-  if (!s) return;
+  if (!s || w.humble) return; // loaded twice (e.g. a re-run script after a view transition)
   var api = s.getAttribute("data-api") || new URL("api/event", s.src).href;
   var site = s.getAttribute("data-site") || location.hostname;
   function off() {
