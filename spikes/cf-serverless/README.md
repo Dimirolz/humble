@@ -110,7 +110,9 @@ the referrer page on `news.test:4321`. Results on a clean local D1:
 | POST for `someone-else.com` | dropped | `{"ok":false,"reason":"UnknownSite"}` |
 | totals | 9 pv, 3 visitors, 3 sessions | 9 / 3 / 3 (bounce 33%); identical before and after the cron |
 
-Realtime gave the same numbers from the log tail (before the cron) and from today's blob (after it).
+v0.2 run (2026-11-08, clean local D1 + R2): the same 9 / 3 / 3 / 1 event from the log tail (realtime), after
+the first cron tick cut today's part into R2 (one HBD2 segment, 68 chunks, open day), from `/api/query`, and in
+Chrome from the dashboard's own Store (cold: 1,050 B in 1 Range request; warm: 120 B, chunks from IndexedDB).
 Screenshot at phone width: [docs/dashboard-phone.png](docs/dashboard-phone.png).
 Note: as in Plausible, every SPA pageview carries the landing page's `document.referrer`, so the
 referrer list counts pageviews from news.test (5); visitors per referrer are right (1).
@@ -135,6 +137,68 @@ Invariants checked after every Node run: every live object exists; GC leaves exa
 never deletes trash inside its grace; 32 minutes later nothing unreferenced is left; every closed day is
 sealed and every multi-shard closed day has a current day rollup.
 
-Mutation check (`core/tests/mutants.py`, 34 mutants in the core, the engine and the storage): see below.
+Mutation check (`core/tests/mutants.py`, 34 mutants in the core, the engine and the storage): **30 caught**.
+The 4 survivors are equivalent under the host contract:
+- `slot-bucket-split-unchecked`: the offset check already covers it on 15-minute zones;
+- `merge-ignores-day`: the engine only sends one day's events to a merge;
+- `in-range-to-exclusive`: the day pre-filter admits one more day, and the per-event time filter drops it;
+- `per-user-never`: it disables per-visitor storage of constant dimensions, so only the bytes change.
+
+`l0-trim-too-far` first escaped because MemoryStorage never reused log ids. It now assigns ids like
+SQLite (max + 1), so a log trimmed to empty restarts at 1 and the lost events show up.
 
 Bugs the checks found while building v0.2: JOURNAL.md.
+
+## v0.1 vs v0.2 at 1M pageviews/month
+
+Local wrangler dev + headless Chrome, median of 3. Details, 100k numbers and method: [napkin/V02.md](napkin/V02.md).
+v0.1 numbers are from [napkin/README.md](napkin/README.md).
+
+| | v0.1 | v0.2 |
+|---|---|---|
+| storage | D1 `blobs`, 1 MB chunks, uncompressed | R2, immutable content-hash keys, per-chunk LZ4 |
+| stored per month of data | 32 MB | 28 MB (incl. 4-5 shards/day + day rollups) |
+| compaction | hourly cron rebuilds each touched day: 49 ms p50, 106 ms max core | per-minute cron, one bounded step: p95 ≤ 8 ms CPU (rollup 10), core max 15-25 ms |
+| today on every view | rebuilt from the full day blob + tail (~64 ms) | never rebuilt: today's parts + small tail |
+| default 30-day view | Worker `/api/query`: 103 ms core, 1,431 D1 rows read | browser: Worker serves bundle (33 rows, no Wasm) + Range streams |
+| (a) 30 days in the browser, cold bytes / requests | 6.85 MB / 36 | 2.84 MB / 45 |
+| (a) cold: none / Fast 4G / Slow 4G | 1.27 / 8.6 / 42.7 s | 0.78 / 4.8 / 21.4 s |
+| (a) warm: bytes, none / Fast 4G / Slow 4G | 52 KB bundle, 0.26 / 1.26 / 3.91 s | 128 B, 0.20 / 1.14 / 3.56 s |
+| (b) country=DE cold bytes, none / Fast 4G / Slow 4G | 15.3 MB, 3.5 / 17.7 / 91.7 s | 12.8 MB, 3.0 / 19.9 / 93.2 s |
+| (b) warm, none | 0.50 s | 0.56 s (0 B but the bundle diff) |
+| (c) today, browser, cold bytes, none / Slow 4G | 1.60 MB, 0.71 / 13.3 s | 1.06 MB, 0.63 / 11.6 s |
+| browser Wasm, 12 queries warm: (a) / (b) / (c) | 113 / 301 / 96 ms | 52 / 279 / 32 ms |
+| Worker-path view (agents), core / D1 rows | 103 ms / 1,431 | 44 ms / 33 (+38 R2 reads) |
+| realtime poll | Worker call, tail scan | bundle diff 128 B + recompute from memory, ~20 ms |
+| D1 rows written per day | ~76k | 82.6k (41.1k ingest + 41.5k trim and manifest) |
+| hbcore.wasm raw / gzip | 217,491 / 91,841 B | 298,356 / 119,790 B |
+
+## Free plan ceiling
+**N ≈ 1.2M pageviews/month; D1 rows written hit 100k/day first.** Each event costs two writes: the log
+insert and its trim. Next is Worker requests (100k/day, one per event) at ~2.4M. D1 reads, R2 operations,
+R2 storage and compaction CPU are far from their limits (napkin/V02.md section 5). The cron uses 190 of
+1,440 ticks a day, and step CPU is bounded by N and M rather than by traffic.
+
+## Open problems
+- **Step CPU against 10 ms:** p95 is under 8 ms, but seal, day-rollup and a few l0/merge steps reach
+  12-25 ms of core (Worker load max 23, day rollups up to 25). Cloudflare tolerates occasional overruns
+  in practice, but that is not guaranteed. A killed step commits nothing and the next tick redoes it
+  (CAS + trash), so data stays correct, but a step that always overruns would never finish. Levers:
+  a smaller M, and a day rollup built in two steps for days with many shards.
+- **Late data re-seals:** the generator delivers 9,963 events up to 6 h late. Every late event re-opens a
+  sealed shard and a day rollup (~28 seal/split and ~13 rollup steps per day instead of ~6 and 1). In
+  production ts is the arrival time, so this is the pessimistic case.
+- **The D1 write wall:** "drop" trim (per-day log tables) would halve writes. Whether D1 bills DROP TABLE
+  as rows written is unverified, and drop mode was not run on v0.2.
+- **Cold filtered views at 1M are still ~13 MB in 350-380 Range requests:** LZ4 only reaches 69% on
+  bit-packed columns. Coalescing across shards, or HTTP/2 in production, would cut the request count;
+  DEFLATE only saves 8 more points.
+- **Warm Slow 4G is round-trip bound (~3.5 s):** page → config → wasm → bundle. Caching config and the
+  wasm locally would remove two of them.
+- **R2 needs billing enabled:** a payment method on the account, even on the free tier. Without the
+  R2 binding the adapter stores segments in the D1 `obj` table (1 MB chunks). That costs D1 writes and
+  was not measured.
+- **The Cache API works only on custom-domain routes:** on workers.dev every `/api/o/` miss is an R2
+  Class B read (38 per cold 1M view). That is still far under 10M/month.
+- **The wasm grew 37%** (119.8 KB gz).
+- **Tail records travel as base64 JSON** (~190 B/event) and are not persisted in IndexedDB.

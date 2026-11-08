@@ -3,7 +3,6 @@ import type { Storage, LogRecord, State, DayRow, Versioned, LogPos, LegacyDayEnt
 
 export class MemoryStorage implements Storage {
   log: { id: number; rec: LogRecord }[] = [];
-  nextId = 1;
   objects = new Map<string, { bytes: Uint8Array; uploadedMs: number }>();
   state: Versioned<State> | null = null;
   days = new Map<string, DayRow>();
@@ -13,7 +12,8 @@ export class MemoryStorage implements Storage {
   meter = { objectPuts: 0, objectGets: 0, objectBytesRead: 0, commits: 0 };
 
   async appendEvents(recs: LogRecord[]) {
-    for (const rec of recs) this.log.push({ id: this.nextId++, rec });
+    // like a SQLite INTEGER PRIMARY KEY without AUTOINCREMENT: max(id) + 1, so an emptied log restarts at 1
+    for (const rec of recs) this.log.push({ id: (this.log.length ? this.log[this.log.length - 1].id : 0) + 1, rec });
   }
   async readLog(since: LogPos, limit: number) {
     const s = (since as number) ?? 0;
