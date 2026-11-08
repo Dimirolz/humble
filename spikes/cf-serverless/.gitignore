@@ -4,7 +4,7 @@ core/.zig-cache/
 .wrangler/
 dist/
 public/
-wrangler.jsonc
 .dev.vars
 selfhost/humble
 selfhost/data/
+selfhost/public/

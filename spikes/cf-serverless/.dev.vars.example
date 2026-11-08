@@ -1,0 +1,1 @@
+DASHBOARD_TOKEN=change-me # the dashboard password: any long random string (openssl rand -base64 24)

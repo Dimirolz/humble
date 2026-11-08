@@ -65,6 +65,22 @@ export async function handle(req: Request, p: Platform): Promise<Response | null
 
   if (!authed(req, cfg.ownerToken)) return json({ error: "unauthorized" }, 401);
 
+  if (path === "/api/config") {
+    const m = (await eng.manifest()).body;
+    return json({ sites: cfg.sites ?? Object.keys(m.sites), tz: cfg.tz, testMode: cfg.testMode }, 200, meterHeaders(p));
+  }
+  if (path === "/api/realtime") {
+    // the last 5 minutes: almost always only the uncompacted tail, plus today's blob right after a cron run
+    const site = url.searchParams.get("site") ?? "";
+    let now = eng.clock.nowUs();
+    if (cfg.testMode && url.searchParams.has("now")) now = +url.searchParams.get("now")!;
+    const base = { site, from: now - 300_000_000, to: now + 60_000_000, tz: "UTC" };
+    const r = await runQueries(eng.core, storageSource(eng.st), [
+      { ...base, id: "totals" },
+      { ...base, id: "pages", group_by: "path", limit: 5 },
+    ], { useRollups: true });
+    return json({ totals: r.results[0].rows[0], pages: r.results[1].rows, now }, 200, { "cache-control": "no-store", ...meterHeaders(p) });
+  }
   if (path === "/api/query" && req.method === "POST") {
     const { queries, use_rollups } = (await req.json()) as { queries: Query[]; use_rollups?: boolean };
     for (const q of queries) if (q.tz && !validTz(q.tz)) return json({ error: `bad tz ${q.tz}` }, 400);
@@ -80,6 +96,21 @@ export async function handle(req: Request, p: Platform): Promise<Response | null
       r.results.forEach((x, i) => (results[queries.indexOf(qs[i])] = x));
     }
     return json({ results, stats, wall_ms: Date.now() - t0 }, 200, meterHeaders(p));
+  }
+  if (path === "/api/bundle") {
+    // one round trip for the browser: the site's manifest and (unless eventual=1) the uncompacted tail
+    const site = url.searchParams.get("site") ?? "";
+    const m = (await eng.manifest()).body;
+    const one = { v: m.v, logPos: m.logPos, sites: m.sites[site] ? { [site]: m.sites[site] } : {} };
+    let tail: string[] = [];
+    let tailCapped = false;
+    if (url.searchParams.get("eventual") !== "1") {
+      const recs = await storageSource(eng.st).tail(site, m.logPos);
+      const cap = +(url.searchParams.get("tail_cap") ?? 0) || Infinity;
+      tailCapped = recs.length > cap;
+      tail = recs.slice(-Math.min(recs.length, cap)).map((r) => b64(enc(r.day, r.data)));
+    }
+    return json({ manifest: one, sites: Object.keys(m.sites), tz: cfg.tz, tail, tailCapped }, 200, { "cache-control": "no-store", ...meterHeaders(p) });
   }
   if (path === "/api/manifest") return json((await eng.manifest()).body, 200, meterHeaders(p));
   if (path === "/api/blob") {
@@ -99,13 +130,13 @@ export async function handle(req: Request, p: Platform): Promise<Response | null
       out.set(x, o);
       o += x.length;
     }
-    return new Response(out, { headers: { "content-type": "application/octet-stream", "cache-control": "private, max-age=31536000, immutable", ...cors, ...meterHeaders(p) } });
+    return new Response(out as BodyInit, { headers: { "content-type": "application/octet-stream", "cache-control": "private, max-age=31536000, immutable", ...cors, ...meterHeaders(p) } });
   }
   if (path === "/api/tail") {
     const site = url.searchParams.get("site") ?? "";
     const m = await eng.manifest();
     const recs = await storageSource(eng.st).tail(site, m.body.logPos);
-    return new Response(frame(recs.map((r) => enc(r.day, r.data))), { headers: { "content-type": "application/octet-stream", "cache-control": "no-store", ...cors, ...meterHeaders(p) } });
+    return new Response(frame(recs.map((r) => enc(r.day, r.data))) as BodyInit, { headers: { "content-type": "application/octet-stream", "cache-control": "no-store", ...cors, ...meterHeaders(p) } });
   }
   if (path === "/api/compact" && req.method === "POST") {
     const runs = await eng.compactAll(1);
@@ -127,4 +158,10 @@ function enc(day: number, data: Uint8Array): Uint8Array {
   new DataView(out.buffer).setInt32(0, day, true);
   out.set(data, 4);
   return out;
+}
+
+function b64(b: Uint8Array): string {
+  let s = "";
+  for (let i = 0; i < b.length; i++) s += String.fromCharCode(b[i]);
+  return btoa(s);
 }

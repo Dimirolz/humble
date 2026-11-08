@@ -1,0 +1,65 @@
+#!/bin/sh
+# Local end-to-end proof of v0.1 (no Cloudflare account): wrangler dev must be running on :8787 with the
+# production vars (no TEST_MODE) and DASHBOARD_TOKEN=$TOKEN in .dev.vars; the demo blog is served on :4321.
+# Drives headless Chrome (agent-browser) on desktop and phone viewports through the fake blog with
+# referrers, UTMs, SPA navigations, back button and a custom event; checks bot filtering and the site
+# allow-list; runs the cron; prints what the API reports and takes a phone-width dashboard screenshot.
+set -e
+TOKEN=${TOKEN:-test-token}
+W=http://127.0.0.1:8787
+cd "$(dirname "$0")/.."
+TMP=$(mktemp -d)
+RULES="--host-resolver-rules=MAP *.test 127.0.0.1"
+CHROME_UA="Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML like Gecko) Chrome/142.0.0.0 Safari/537.36"
+FIREFOX_UA="Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:144.0) Gecko/20100101 Firefox/144.0"
+printf '{"args":"--no-sandbox,%s,--user-agent=%s"}' "$RULES" "$CHROME_UA" > $TMP/chrome.json
+printf '{"args":"--no-sandbox,%s,--user-agent=%s"}' "$RULES" "$FIREFOX_UA" > $TMP/firefox.json
+printf '{"args":"--no-sandbox,%s"}' "$RULES" > $TMP/plain.json
+ab() { s=$1; shift; agent-browser --session "$s" --config "$TMP/$s.json" "$@" >/dev/null; }
+pause() { sleep 1.5; }
+
+echo "== desktop Chrome: newsletter link with UTMs, SPA navigation, custom event, back button"
+ab chrome open http://news.test:4321/news.html; ab chrome click "#utm"; pause
+ab chrome click "#p1"; pause; ab chrome click "#sub"; pause; ab chrome click "#p2"; pause
+ab chrome back; pause
+echo "== desktop Chrome again: plain link from news.test"
+ab chrome open http://news.test:4321/news.html; ab chrome click "#plain"; pause
+echo "== phone (iPhone 14 emulation): direct visit with utm_source=mastodon, two SPA navigations"
+cp $TMP/plain.json $TMP/phone.json
+agent-browser --session phone --config $TMP/phone.json set device "iPhone 14" >/dev/null
+ab phone open "http://blog.test:4321/?utm_source=mastodon"; pause; ab phone click "#p2"; pause; ab phone click "#home"; pause
+echo "== desktop Firefox: direct visit"
+ab firefox open http://blog.test:4321/; pause
+echo "== headless Chrome with its own UA (HeadlessChrome): must be dropped as a bot"
+ab plain open http://blog.test:4321/posts/second.html; pause
+
+echo "== direct POSTs: bot UA, unknown site, good event"
+post() { curl -s -X POST $W/api/event -H "user-agent: $1" --data "$2"; echo; }
+post "Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)" '{"d":"dimailin.com","u":"https://dimailin.com/"}'
+post "curl/8.5.0" '{"d":"dimailin.com","u":"https://dimailin.com/"}'
+post "$CHROME_UA" '{"d":"someone-else.com","u":"https://someone-else.com/"}'
+
+echo "== realtime before compaction (from the D1 log tail)"
+curl -s "$W/api/realtime?site=dimailin.com" -H "authorization: Bearer $TOKEN"; echo
+echo "== cron (compaction) via --test-scheduled"
+curl -s "$W/cdn-cgi/handler/scheduled?cron=7+*+*+*+*" >/dev/null; sleep 2
+echo "== realtime after compaction (today's blob)"
+curl -s "$W/api/realtime?site=dimailin.com" -H "authorization: Bearer $TOKEN"; echo
+echo "== totals and top lists, today in the site time zone"
+NOW=$(date +%s)000000
+curl -s -X POST $W/api/query -H "authorization: Bearer $TOKEN" --data "{\"queries\":[
+ {\"id\":\"totals\",\"site\":\"dimailin.com\",\"from\":$((NOW-86400000000)),\"to\":$((NOW+60000000))},
+ {\"id\":\"path\",\"site\":\"dimailin.com\",\"from\":$((NOW-86400000000)),\"to\":$((NOW+60000000)),\"group_by\":\"path\",\"order_by\":\"pageviews\"},
+ {\"id\":\"ref\",\"site\":\"dimailin.com\",\"from\":$((NOW-86400000000)),\"to\":$((NOW+60000000)),\"group_by\":\"ref_host\"},
+ {\"id\":\"utm\",\"site\":\"dimailin.com\",\"from\":$((NOW-86400000000)),\"to\":$((NOW+60000000)),\"group_by\":\"utm_source\"},
+ {\"id\":\"browser\",\"site\":\"dimailin.com\",\"from\":$((NOW-86400000000)),\"to\":$((NOW+60000000)),\"group_by\":\"browser\"},
+ {\"id\":\"device\",\"site\":\"dimailin.com\",\"from\":$((NOW-86400000000)),\"to\":$((NOW+60000000)),\"group_by\":\"device\"},
+ {\"id\":\"country\",\"site\":\"dimailin.com\",\"from\":$((NOW-86400000000)),\"to\":$((NOW+60000000)),\"group_by\":\"country\"},
+ {\"id\":\"events\",\"site\":\"dimailin.com\",\"from\":$((NOW-86400000000)),\"to\":$((NOW+60000000)),\"group_by\":\"event_name\",\"order_by\":\"events\"}]}" \
+ | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{for(const r of JSON.parse(s).results)console.log(r.id.padEnd(8),JSON.stringify(r.rows.map(x=>r.id==="totals"?{pv:x.pageviews,vis:x.visitors,ses:x.sessions,bounces:x.bounces,ev:x.events}:[x.key,x.pageviews,x.visitors,x.events])))})'
+
+echo "== phone-width dashboard screenshot -> docs/dashboard-phone.png"
+ab phone open "$W/#token=$TOKEN"; sleep 4
+agent-browser --session phone screenshot --full "$PWD/docs/dashboard-phone.png" >/dev/null
+for s in chrome phone firefox plain; do agent-browser --session $s close >/dev/null 2>&1 || true; done
+rm -rf $TMP

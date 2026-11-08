@@ -115,10 +115,13 @@ fn opCompact(a: Allocator, m: Msg) ![]u8 {
     const d = try dayz.build(a, r.site, r.day, evs.items);
     const e = try dayz.encode(a, &d);
     const ru = try roll.build(a, &d);
-    const rb = try roll.encode(a, &ru);
+    const re = try roll.encode(a, &ru);
+    const rb = re.blob;
     var j: enc.Buf = .empty;
     try j.print(a, "{{\"n\":{d},\"visitors\":{d},\"sessions\":{d},\"offs\":[", .{ d.n, d.nusers, d.nsess });
     for (e.offs, 0..) |o, i| try j.print(a, "{s}{d}", .{ if (i > 0) "," else "", o });
+    try j.appendSlice(a, "],\"roffs\":[");
+    for (re.offs, 0..) |o, i| try j.print(a, "{s}{d}", .{ if (i > 0) "," else "", o });
     try j.print(a, "],\"blob_len\":{d},\"rollup_len\":{d}}}", .{ e.blob.len, rb.len });
     return writeMsg(a, j.items, &.{ e.blob, rb });
 }
@@ -155,14 +158,16 @@ fn opPlan(a: Allocator, m: Msg) ![]u8 {
     try j.appendSlice(a, "{\"days\":[");
     var first = true;
     for (r.days) |av| {
-        var use_rollup = false;
+        var rsec: [roll.nsecs]bool = @splat(false);
         var need: [dayz.ncols]bool = @splat(false);
         var any = false;
         for (cs) |*c| {
             if (!inRange(c, av.day)) continue;
             any = true;
             switch (try query.modeFor(a, c, av, r.use_rollups)) {
-                .rollup => use_rollup = true,
+                .rollup => for (try query.rollupSections(a, c, av.day)) |sec| {
+                    rsec[sec] = true;
+                },
                 .scan => for (try query.scanCols(a, c, av.day)) |ci| {
                     need[ci] = true;
                 },
@@ -171,9 +176,15 @@ fn opPlan(a: Allocator, m: Msg) ![]u8 {
         }
         if (!any) continue;
         if (!av.blob) need = @splat(false);
-        try j.print(a, "{s}{{\"day\":{d},\"rollup\":{},\"tail\":{},\"cols\":[", .{ if (first) "" else ",", av.day, use_rollup, av.tail });
+        try j.print(a, "{s}{{\"day\":{d},\"tail\":{},\"rollup\":[", .{ if (first) "" else ",", av.day, av.tail });
         first = false;
         var k: usize = 0;
+        for (rsec, 0..) |x, si| if (x) {
+            try j.print(a, "{s}{d}", .{ if (k > 0) "," else "", si });
+            k += 1;
+        };
+        try j.appendSlice(a, "],\"cols\":[");
+        k = 0;
         for (need, 0..) |x, ci| if (x) {
             try j.print(a, "{s}{d}", .{ if (k > 0) "," else "", ci });
             k += 1;
@@ -184,7 +195,7 @@ fn opPlan(a: Allocator, m: Msg) ![]u8 {
     return writeMsg(a, j.items, &.{});
 }
 
-const ExecDay = struct { day: i64, rollup: bool = false, tail: bool = false, cols: []const u32 = &.{} };
+const ExecDay = struct { day: i64, rollup: []const u32 = &.{}, tail: bool = false, cols: []const u32 = &.{} };
 const ExecReq = struct { queries: []const query.QueryIn, days: []const ExecDay, use_rollups: bool = true };
 
 fn opExecute(a: Allocator, m: Msg) ![]u8 {
@@ -202,11 +213,15 @@ fn opExecute(a: Allocator, m: Msg) ![]u8 {
         defer _ = scratch.reset(.retain_capacity);
         const t = scratch.allocator();
         var rollup: ?roll.Rollup = null;
-        if (xd.rollup) {
-            if (bi >= m.bufs.len) return error.BadMessage;
-            rollup = try roll.decode(t, m.bufs[bi]);
+        if (xd.rollup.len > 0) {
+            var secs: [roll.nsecs]?[]const u8 = @splat(null);
+            for (xd.rollup) |si| {
+                if (si >= roll.nsecs or bi >= m.bufs.len) return error.BadMessage;
+                secs[si] = m.bufs[bi];
+                bi += 1;
+            }
+            rollup = try roll.decode(t, secs);
             if (rollup.?.day != xd.day) return error.BadMessage;
-            bi += 1;
         }
         var cols: [dayz.ncols]?[]const u8 = @splat(null);
         for (xd.cols) |ci| {

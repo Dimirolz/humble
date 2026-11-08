@@ -10,8 +10,11 @@ export interface Env {
   DB: D1Database;
   BLOBS?: R2Bucket;
   ASSETS: Fetcher;
-  OWNER_TOKEN: string;
+  DASHBOARD_TOKEN?: string; // secret
+  OWNER_TOKEN?: string; // older name, still accepted
   SITES?: string; // comma-separated site ids; empty accepts any
+  TZ?: string;
+  PREFIX?: string; // stripped from paths when the Worker sits on a zone route (dimailin.com/_a/*)
   BLOB_BACKEND?: string; // "d1" (default) or "r2"
   LOG_TRIM?: string; // "delete" (default) or "drop"
   TEST_MODE?: string; // "1": X-Test-* headers and /api/test/bulk (never in production)
@@ -25,7 +28,8 @@ function config(env: Env): Config {
   const sites = (env.SITES ?? "").split(",").map((s) => s.trim()).filter(Boolean);
   return {
     sites: sites.length ? sites : null,
-    ownerToken: env.OWNER_TOKEN ?? "",
+    ownerToken: env.DASHBOARD_TOKEN ?? env.OWNER_TOKEN ?? "",
+    tz: env.TZ || "UTC",
     compactBatch: 20_000,
     lazyCompactEvery: +(env.LAZY_COMPACT_EVERY ?? 0) || 0,
     compactOnQuery: env.COMPACT_ON_QUERY === "1",
@@ -50,12 +54,21 @@ async function engineFor(env: Env) {
 
 export default {
   async fetch(req: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+    const orig = req; // keeps request.cf
+    const pre = env.PREFIX ?? "";
+    if (pre) {
+      const u = new URL(req.url);
+      if (u.pathname === pre || u.pathname.startsWith(pre + "/")) {
+        u.pathname = u.pathname.slice(pre.length) || "/";
+        req = new Request(u, req);
+      }
+    }
     const { eng, st } = await engineFor(env);
     const p: Platform = {
       engine: eng,
       facts: (r) => {
-        const cf = (r as any).cf ?? {};
-        return { ip: r.headers.get("cf-connecting-ip") ?? "", country: cf.country ?? "", city: cf.city ?? "" };
+        const cf = (orig as any).cf ?? (r as any).cf ?? {};
+        return { ip: orig.headers.get("cf-connecting-ip") ?? "", country: cf.country ?? "", city: cf.city ?? "" };
       },
       defer: (x) => ctx.waitUntil(x),
       meter: () => st.meter,
@@ -67,7 +80,7 @@ export default {
       console.error(e?.stack ?? e);
       return new Response(JSON.stringify({ error: String(e?.message ?? e) }), { status: 500, headers: { "content-type": "application/json" } });
     }
-    return env.ASSETS.fetch(req);
+    return env.ASSETS.fetch(req.method === "GET" || req.method === "HEAD" ? new Request(req.url, { method: req.method, headers: req.headers }) : req);
   },
 
   async scheduled(_ev: ScheduledController, env: Env, ctx: ExecutionContext) {

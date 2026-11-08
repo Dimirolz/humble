@@ -1,0 +1,33 @@
+// humble on Cloudflare: one Worker (tracker, ingest, API, dashboard assets), one D1 database, one cron.
+// This file is the deploy config. Local runs override vars in .dev.vars (written by `npm run setup`).
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "humble",
+  "main": "src/adapters/cloudflare/worker.ts",
+  "compatibility_date": "2026-11-01",
+  // /api/* always reaches the Worker; everything else is a static asset (dashboard, script.js, hbcore.wasm)
+  "assets": { "directory": "./public", "binding": "ASSETS", "run_worker_first": ["/api/*"] },
+  // no database_id: `wrangler deploy` (and the Deploy button) provisions the database and writes the id
+  // back here; after `wrangler d1 create humble` you can paste the id instead.
+  "d1_databases": [{ "binding": "DB", "database_name": "humble", "migrations_dir": "migrations" }],
+  // optional R2 for column blobs (set BLOB_BACKEND to "r2" too):
+  // "r2_buckets": [{ "binding": "BLOBS", "bucket_name": "humble-blobs" }],
+  // compaction: the raw log tail becomes column blobs and rollups once an hour (minute 7)
+  "triggers": { "crons": ["7 * * * *"] },
+  // optional first-party route under the blog's own zone, so ad blockers that list *.workers.dev
+  // do not cut the tracker; the Worker strips the PREFIX. Uncomment and use
+  // <script defer src="https://blog.example.com/_a/script.js" data-site="blog.example.com"></script>
+  // "routes": [{ "pattern": "blog.example.com/_a/*", "zone_name": "blog.example.com" }],
+  "vars": {
+    "SITES": "blog.example.com",   // allow-list of data-site values, comma-separated; empty accepts any
+    "TZ": "Europe/Berlin",     // dashboard day boundaries (today / 7d / 30d), IANA name
+    "PREFIX": "/_a",           // path prefix stripped when served from a zone route
+    "BLOB_BACKEND": "d1",      // "d1" or "r2"
+    "LOG_TRIM": "delete",      // "delete" (one log table) or "drop" (per-day log tables)
+    "LAZY_COMPACT_EVERY": "",  // "N": also compact after ~1 in N ingests (no cron needed)
+    "COMPACT_ON_QUERY": ""     // "1": compact before answering the dashboard
+  },
+  // secret, not a var: `npx wrangler secret put DASHBOARD_TOKEN`
+  "rules": [{ "type": "CompiledWasm", "globs": ["**/*.wasm"], "fallthrough": true }],
+  "observability": { "enabled": true }
+}

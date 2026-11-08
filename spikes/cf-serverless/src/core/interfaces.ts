@@ -16,6 +16,7 @@ export interface DayEntry {
   offs: number[]; // column directory (ncols+1 offsets), so readers fetch columns without a round trip
   rollup: string; // key of the immutable rollup blob
   rsize: number;
+  roffs: number[]; // rollup section directory: slot tables, then one section per dimension table
   n: number; // events
   visitors: number;
   sessions: number;
@@ -58,7 +59,8 @@ export const systemClock: Clock = { nowUs: () => Date.now() * 1000 };
 
 export interface Config {
   sites: string[] | null; // allowlist of site ids; null accepts any
-  ownerToken: string; // dashboard/API auth
+  ownerToken: string; // dashboard/API auth (DASHBOARD_TOKEN)
+  tz: string; // site time zone for the dashboard's day boundaries
   compactBatch: number; // max raw events per compaction run
   lazyCompactEvery: number; // 0: off; N: an ingest triggers compaction with probability 1/N
   compactOnQuery: boolean; // compact pending events before answering the dashboard

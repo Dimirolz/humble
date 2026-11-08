@@ -1,6 +1,7 @@
 // Builds ./public: the dashboard SPA (bundled with esbuild), the tracker and the Wasm core.
 import { build } from "esbuild";
-import { mkdirSync, copyFileSync, readdirSync } from "node:fs";
+import { mkdirSync, copyFileSync, readdirSync, readFileSync } from "node:fs";
+import { gzipSync } from "node:zlib";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -17,6 +18,12 @@ await build({
   logLevel: "warning",
 });
 for (const f of readdirSync(join(root, "dashboard"))) if (/\.(html|css|svg)$/.test(f)) copyFileSync(join(root, "dashboard", f), join(pub, f));
-copyFileSync(join(root, "tracker/script.js"), join(pub, "script.js"));
+// the tracker, minified (target: under 1.5 KB gzipped)
+await build({ entryPoints: [join(root, "tracker/script.js")], minify: true, outfile: join(pub, "script.js"), logLevel: "warning" });
 copyFileSync(join(root, "core/hbcore.wasm"), join(pub, "hbcore.wasm"));
-console.log(JSON.stringify({ ok: true, out: pub }));
+// the self-host binary embeds the same files (go:embed cannot reach outside its module)
+const sh = join(root, "selfhost/public");
+mkdirSync(sh, { recursive: true });
+for (const f of readdirSync(pub)) if (f !== "q.json") copyFileSync(join(pub, f), join(sh, f));
+const tr = readFileSync(join(pub, "script.js"));
+console.log(JSON.stringify({ ok: true, out: pub, tracker_bytes: tr.length, tracker_gzip: gzipSync(tr, { level: 9 }).length }));

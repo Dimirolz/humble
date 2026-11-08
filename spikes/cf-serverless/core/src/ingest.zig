@@ -169,19 +169,20 @@ pub fn isBot(ua: []const u8) bool {
     return false;
 }
 
-/// humble's visitor id: a keyed hash of (IP, UA, site) under the day's salt. The salt rotates daily
-/// and is destroyed after its day (plus the late-arrival window), so ids cannot be linked across days.
+/// Visitor id: SHA-256(daily salt | site | IP | UA) truncated to 16 bytes. The salt lives in D1, rotates at
+/// UTC midnight and is deleted after its day (plus the late-arrival window), so ids cannot be linked
+/// across days and cannot be recomputed from a stored IP: neither the IP nor the full UA is ever stored.
 pub fn visitorId(salt: [16]u8, ip: []const u8, ua: []const u8, site: []const u8) [16]u8 {
-    const H = std.crypto.auth.siphash.SipHash128(2, 4);
-    var h = H.init(&salt);
+    var h = std.crypto.hash.sha2.Sha256.init(.{});
+    h.update(&salt);
+    h.update(site);
+    h.update(&[_]u8{0});
     h.update(ip);
     h.update(&[_]u8{0});
     h.update(ua);
-    h.update(&[_]u8{0});
-    h.update(site);
-    var out: [16]u8 = undefined;
-    h.final(&out);
-    return out;
+    var full: [32]u8 = undefined;
+    h.final(&full);
+    return full[0..16].*;
 }
 
 pub fn parseSalt(hex: []const u8) ?[16]u8 {

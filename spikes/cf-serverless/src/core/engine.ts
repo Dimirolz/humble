@@ -115,7 +115,7 @@ export class Engine {
       await this.st.putBlob(base + ".r", r.bufs[1]);
       written.push(base + ".d", base + ".r");
       if (old) replaced.push(old.blob, old.rollup);
-      const e: DayEntry = { blob: base + ".d", size: r.bufs[0].length, offs: r.json.offs, rollup: base + ".r", rsize: r.bufs[1].length, n: r.json.n, visitors: r.json.visitors, sessions: r.json.sessions };
+      const e: DayEntry = { blob: base + ".d", size: r.bufs[0].length, offs: r.json.offs, rollup: base + ".r", rsize: r.bufs[1].length, roffs: r.json.roffs, n: r.json.n, visitors: r.json.visitors, sessions: r.json.sessions };
       (next.sites[site] ??= { days: {} }).days[day] = e;
       stats.days++;
       stats.blobBytes += r.bufs[0].length + r.bufs[1].length;
@@ -242,23 +242,19 @@ export async function runQueries(core: Core, src: ReadSource, qs: Query[], opts:
   const all = new Set<number>([...Object.keys(days).map(Number), ...tailByDay.keys()]);
   const avail = [...all].sort((a, b) => a - b).map((d) => ({ day: d, blob: !!days[d], rollup: !!days[d], tail: tailByDay.has(d) }));
   const useRollups = opts.useRollups ?? true;
-  const plan = core.call(OP.plan, { queries, days: avail, use_rollups: useRollups }).json.days as { day: number; rollup: boolean; tail: boolean; cols: number[] }[];
+  const plan = core.call(OP.plan, { queries, days: avail, use_rollups: useRollups }).json.days as { day: number; rollup: number[]; tail: boolean; cols: number[] }[];
   const parts = await Promise.all(
     plan.map(async (p) => {
       const e = days[p.day];
       const bufs: Uint8Array[] = [];
-      if (p.rollup) {
-        bufs.push(await src.blob(e.rollup));
-        st.bytes += e.rsize;
-        st.fetches++;
-      }
-      if (p.cols.length) {
-        const ranges = p.cols.map((c) => [e.offs[c], e.offs[c + 1] - e.offs[c]] as [number, number]);
-        const got = await src.blobRanges(e.blob, ranges);
+      const ranged = async (key: string, offs: number[], idx: number[]) => {
+        const got = await src.blobRanges(key, idx.map((c) => [offs[c], offs[c + 1] - offs[c]] as [number, number]));
         for (const g of got) st.bytes += g.length;
         st.fetches++;
         bufs.push(...got);
-      }
+      };
+      if (p.rollup.length) await ranged(e.rollup, e.roffs, p.rollup);
+      if (p.cols.length) await ranged(e.blob, e.offs, p.cols);
       if (p.tail) bufs.push(frame(tailByDay.get(p.day) ?? []));
       return bufs;
     }),

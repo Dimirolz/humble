@@ -1,8 +1,11 @@
 #!/usr/bin/env node
 // Non-interactive, idempotent setup. Prints one JSON object; exit codes: 0 ok, 2 bad arguments,
 // 3 missing prerequisite, 4 a step failed.
-//   npm run setup -- --target cloudflare --yes [--sites my-blog,other] [--blob d1|r2] [--trim delete|drop]
-//                    [--name humble] [--cron "*/30 * * * *"] [--test-mode] [--lazy N] [--compact-on-query]
+//   npm run setup -- --target cloudflare --yes
+//       deploy config (edits wrangler.jsonc vars): [--sites dimailin.com,other] [--tz Europe/Berlin]
+//       [--d1-id <id from wrangler d1 create>] [--blob d1|r2] [--trim delete|drop] [--cron "7 * * * *"]
+//       local-only (written to .dev.vars, which overrides vars under wrangler dev): [--token T]
+//       [--test-mode] [--local-sites a,b (or "" for any)] [--lazy N] [--compact-on-query]
 //   npm run setup -- --target selfhost --yes      (builds the static Go binary; needs Go)
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
@@ -24,15 +27,22 @@ function opt(name, def) {
   const v = args[i + 1];
   return v === undefined || v.startsWith("--") ? true : v;
 }
-const known = ["target", "yes", "sites", "blob", "trim", "name", "cron", "test-mode", "lazy", "compact-on-query", "token"];
+const known = ["target", "yes", "sites", "tz", "d1-id", "blob", "trim", "cron", "test-mode", "local-sites", "lazy", "compact-on-query", "token"];
 for (const a of args) if (a.startsWith("--") && !known.includes(a.slice(2))) done(2, { error: `unknown option ${a}`, usage: known });
 const target = opt("target");
 out.target = target ?? null;
 if (!["cloudflare", "selfhost"].includes(target)) done(2, { error: "--target cloudflare|selfhost is required" });
-if (!opt("yes", false)) done(2, { error: "pass --yes to confirm (setup writes wrangler.jsonc, .dev.vars and the local D1 database)" });
-const blob = opt("blob", "d1"), trim = opt("trim", "delete");
-if (!["d1", "r2"].includes(blob) || !["delete", "drop"].includes(trim)) done(2, { error: "--blob d1|r2, --trim delete|drop" });
+if (!opt("yes", false)) done(2, { error: "pass --yes to confirm (setup edits wrangler.jsonc vars, writes .dev.vars and the local D1 database)" });
+const blob = opt("blob"), trim = opt("trim");
+if ((blob !== undefined && !["d1", "r2"].includes(blob)) || (trim !== undefined && !["delete", "drop"].includes(trim))) done(2, { error: "--blob d1|r2, --trim delete|drop" });
 
+function validTz(tz) {
+  try { new Intl.DateTimeFormat("en", { timeZone: tz }); return true; } catch { return false; }
+}
+function siteOne() {
+  const m = /"SITES":\s*"([^"]*)"/.exec(readFileSync(join(root, "wrangler.jsonc"), "utf8"));
+  return (m?.[1] || "my-blog").split(",")[0].trim();
+}
 function step(name, fn) {
   try {
     const r = fn();
@@ -66,37 +76,53 @@ step("dependencies", () => {
   return { installed: "npm ci" };
 });
 step("assets", () => JSON.parse(sh("node", ["scripts/build-dashboard.mjs"])));
-const name = opt("name", "humble");
+const str = (k) => (typeof opt(k) === "string" ? opt(k) : opt(k) === true ? "" : undefined);
 step("wrangler.jsonc", () => {
-  const t = readFileSync(join(root, "wrangler.template.jsonc"), "utf8");
-  const r2 = blob === "r2" ? `"r2_buckets": [{ "binding": "BLOBS", "bucket_name": "${name}-blobs" }],` : "";
-  const sites = opt("sites", "");
-  const cfg = t
-    .replaceAll("__NAME__", name)
-    .replaceAll("__DB_NAME__", name)
-    .replaceAll("__DB_ID__", "local-" + name) // `wrangler d1 create` gives the real id at deploy time
-    .replace("__R2__", r2)
-    .replace("__CRON__", opt("cron", "*/30 * * * *"))
-    .replace("__SITES__", sites === true ? "" : sites)
-    .replace("__BLOB_BACKEND__", blob)
-    .replace("__LOG_TRIM__", trim)
-    .replace("__TEST_MODE__", opt("test-mode", false) ? "1" : "")
-    .replace("__LAZY__", String(opt("lazy", "") === true ? "" : opt("lazy", "")))
-    .replace("__COMPACT_ON_QUERY__", opt("compact-on-query", false) ? "1" : "");
   const path = join(root, "wrangler.jsonc");
-  const changed = !existsSync(path) || readFileSync(path, "utf8") !== cfg;
-  if (changed) writeFileSync(path, cfg);
-  return { changed };
+  let c = readFileSync(path, "utf8");
+  const before = c;
+  const setVar = (k, v) => {
+    if (v === undefined) return;
+    const re = new RegExp(`("${k}":\\s*)"[^"]*"`);
+    if (!re.test(c)) throw new Error(`var ${k} not found in wrangler.jsonc`);
+    c = c.replace(re, `$1${JSON.stringify(v)}`);
+  };
+  if (str("tz") !== undefined && !validTz(str("tz"))) throw new Error(`unknown time zone ${str("tz")}`);
+  setVar("SITES", str("sites"));
+  setVar("TZ", str("tz"));
+  setVar("BLOB_BACKEND", blob);
+  setVar("LOG_TRIM", trim);
+  if (str("cron")) c = c.replace(/("crons":\s*\[)"[^"]*"/, `$1${JSON.stringify(str("cron"))}`);
+  if (blob === "r2") c = c.replace(/\/\/ ("r2_buckets":.*)/, "$1");
+  if (blob === "d1") c = c.replace(/^(\s*)("r2_buckets":.*)/m, "$1// $2");
+  if (str("d1-id")) {
+    c = c.replace(/, "database_id": "[^"]*"/, "");
+    c = c.replace(/("database_name": "[^"]*")/, `$1, "database_id": ${JSON.stringify(str("d1-id"))}`);
+  }
+  if (c !== before) writeFileSync(path, c);
+  const vars = {};
+  for (const m of c.matchAll(/^\s*"([A-Z_]+)":\s*"([^"]*)"/gm)) vars[m[1]] = m[2];
+  return { changed: c !== before, vars };
 });
 let token;
-step("owner token", () => {
+step(".dev.vars (local secrets and overrides)", () => {
   const path = join(root, ".dev.vars");
   const cur = existsSync(path) ? readFileSync(path, "utf8") : "";
-  const m = /^OWNER_TOKEN=(.*)$/m.exec(cur);
-  const want = opt("token", "");
-  token = typeof want === "string" && want ? want : m ? m[1] : randomBytes(18).toString("base64url");
-  if (!m || m[1] !== token) writeFileSync(path, cur.replace(/^OWNER_TOKEN=.*\n?/m, "") + `OWNER_TOKEN=${token}\n`);
-  return { file: ".dev.vars", created: !m };
+  const kv = Object.fromEntries(cur.split("\n").filter((l) => /^[A-Z_]+=/.test(l)).map((l) => [l.slice(0, l.indexOf("=")), l.slice(l.indexOf("=") + 1)]));
+  if (kv.OWNER_TOKEN && !kv.DASHBOARD_TOKEN) kv.DASHBOARD_TOKEN = kv.OWNER_TOKEN;
+  delete kv.OWNER_TOKEN;
+  const want = str("token");
+  token = want || kv.DASHBOARD_TOKEN || randomBytes(18).toString("base64url");
+  const created = !kv.DASHBOARD_TOKEN;
+  kv.DASHBOARD_TOKEN = token;
+  const flag = (k, v) => (v ? (kv[k] = v) : delete kv[k]);
+  flag("TEST_MODE", opt("test-mode", false) ? "1" : "");
+  if (str("local-sites") !== undefined) kv.SITES = str("local-sites"); else delete kv.SITES;
+  flag("LAZY_COMPACT_EVERY", str("lazy") ?? "");
+  flag("COMPACT_ON_QUERY", opt("compact-on-query", false) ? "1" : "");
+  const next = Object.entries(kv).map(([k, v]) => `${k}=${v}\n`).join("");
+  if (next !== cur) writeFileSync(path, next);
+  return { file: ".dev.vars", token_created: created, overrides: Object.keys(kv).filter((k) => k !== "DASHBOARD_TOKEN") };
 });
 step("d1 migrations (local)", () => {
   const o = sh("npx", ["wrangler", "d1", "migrations", "apply", "DB", "--local"]);
@@ -105,6 +131,7 @@ step("d1 migrations (local)", () => {
 done(0, {
   token,
   run: "npm run dev   # http://127.0.0.1:8787 (dashboard), cron via /cdn-cgi/handler/scheduled",
-  tracker: `<script defer data-site="${(opt("sites", "my-blog") === true ? "my-blog" : opt("sites", "my-blog")).split(",")[0]}" src="http://127.0.0.1:8787/script.js"></script>`,
-  deploy: "see AGENTS.md#deploy (not run by setup)",
+  dashboard: `http://127.0.0.1:8787/#token=${token}`,
+  tracker: `<script defer data-site="${siteOne()}" data-allow-local src="http://127.0.0.1:8787/script.js"></script>`,
+  deploy: "see DEPLOY.md (setup never deploys)",
 });

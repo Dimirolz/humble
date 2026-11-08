@@ -16,7 +16,9 @@ pub const slot_us: i64 = 900_000_000;
 pub const t_entry = ev.ndims - 1; // props (the last dim) has no table; its index is reused
 pub const t_exit = ev.ndims;
 pub const ntables = ev.ndims + 1;
-pub const magic = "HBR1";
+pub const magic = "HBR2";
+pub const nsecs = 1 + ntables; // section 0: day and slot tables; 1+t: table t
+pub const dir_len = 8 + 4 * (nsecs + 1);
 
 pub const Metrics = struct { pv: i64 = 0, ev: i64 = 0, vis: i64 = 0, ses: i64 = 0, bnc: i64 = 0, dur: i64 = 0 };
 
@@ -29,6 +31,7 @@ pub const Rollup = struct {
     pre: [nslots + 1]Metrics, // .vis/.ses/.bnc/.dur only
     suf: [nslots + 1]Metrics,
     tables: [ntables]Table,
+    has: [ntables]bool = @splat(false),
 };
 
 pub fn tableIndex(name: []const u8) ?usize {
@@ -160,45 +163,82 @@ fn getM(b: []const u8, p: *usize, all: bool) !Metrics {
     return x;
 }
 
-pub fn encode(a: Allocator, r: *const Rollup) ![]u8 {
-    var b: enc.Buf = .empty;
-    try b.appendSlice(a, magic);
-    try enc.putUvarint(&b, a, 1);
-    try enc.putVarint(&b, a, r.day);
-    for (r.pv_slot) |x| try enc.putUvarint(&b, a, @intCast(x));
-    for (r.ev_slot) |x| try enc.putUvarint(&b, a, @intCast(x));
-    for (r.pre) |x| try putM(&b, a, x, false);
-    for (r.suf) |x| try putM(&b, a, x, false);
-    for (r.tables) |t| {
-        try enc.putUvarint(&b, a, t.keys.len);
+pub const Encoded = struct { blob: []u8, offs: [nsecs + 1]u32 };
+
+/// Sections behind a directory, so a reader fetches the slot tables plus only the tables it needs.
+pub fn encode(a: Allocator, r: *const Rollup) !Encoded {
+    var secs: [nsecs]enc.Buf = @splat(.empty);
+    const b = &secs[0];
+    try enc.putUvarint(b, a, 2);
+    try enc.putVarint(b, a, r.day);
+    for (r.pv_slot) |x| try enc.putUvarint(b, a, @intCast(x));
+    for (r.ev_slot) |x| try enc.putUvarint(b, a, @intCast(x));
+    for (r.pre) |x| try putM(b, a, x, false);
+    for (r.suf) |x| try putM(b, a, x, false);
+    for (r.tables, 0..) |t, i| {
+        const tb = &secs[1 + i];
+        try enc.putUvarint(tb, a, t.keys.len);
         for (t.keys, t.m) |k, x| {
-            try enc.putStr(&b, a, k);
-            try putM(&b, a, x, true);
+            try enc.putStr(tb, a, k);
+            try putM(tb, a, x, true);
         }
     }
-    return b.items;
+    var total: usize = dir_len;
+    for (secs) |x| total += x.items.len;
+    const blob = try a.alloc(u8, total);
+    @memcpy(blob[0..4], magic);
+    std.mem.writeInt(u32, blob[4..8], nsecs, .little);
+    var out: Encoded = .{ .blob = blob, .offs = undefined };
+    var off: usize = dir_len;
+    for (secs, 0..) |x, i| {
+        out.offs[i] = @intCast(off);
+        @memcpy(blob[off .. off + x.items.len], x.items);
+        off += x.items.len;
+    }
+    out.offs[nsecs] = @intCast(off);
+    for (out.offs, 0..) |o, i| std.mem.writeInt(u32, blob[8 + 4 * i ..][0..4], o, .little);
+    return out;
 }
 
-pub fn decode(a: Allocator, b: []const u8) !Rollup {
-    if (b.len < 4 or !std.mem.eql(u8, b[0..4], magic)) return error.BadEncoding;
-    var p: usize = 4;
-    if (try enc.uvarint(b, &p) != 1) return error.BadEncoding;
-    var r: Rollup = .{ .day = try enc.varint(b, &p), .pv_slot = undefined, .ev_slot = undefined, .pre = undefined, .suf = undefined, .tables = undefined };
+pub fn split(blob: []const u8) enc.Error![nsecs]?[]const u8 {
+    if (blob.len < dir_len or !std.mem.eql(u8, blob[0..4], magic)) return error.BadEncoding;
+    if (std.mem.readInt(u32, blob[4..8], .little) != nsecs) return error.BadEncoding;
+    var out: [nsecs]?[]const u8 = undefined;
+    var prev: u32 = dir_len;
+    for (0..nsecs) |i| {
+        const o0 = std.mem.readInt(u32, blob[8 + 4 * i ..][0..4], .little);
+        const o1 = std.mem.readInt(u32, blob[8 + 4 * (i + 1) ..][0..4], .little);
+        if (o0 != prev or o1 < o0 or o1 > blob.len) return error.BadEncoding;
+        out[i] = blob[o0..o1];
+        prev = o1;
+    }
+    return out;
+}
+
+pub fn decode(a: Allocator, secs: [nsecs]?[]const u8) !Rollup {
+    const b = secs[0] orelse return error.BadEncoding;
+    var p: usize = 0;
+    if (try enc.uvarint(b, &p) != 2) return error.BadEncoding;
+    var r: Rollup = .{ .day = try enc.varint(b, &p), .pv_slot = undefined, .ev_slot = undefined, .pre = undefined, .suf = undefined, .tables = @splat(.{ .keys = &.{}, .m = &.{} }) };
     for (&r.pv_slot) |*x| x.* = @intCast(try enc.uvarint32(b, &p));
     for (&r.ev_slot) |*x| x.* = @intCast(try enc.uvarint32(b, &p));
     for (&r.pre) |*x| x.* = try getM(b, &p, false);
     for (&r.suf) |*x| x.* = try getM(b, &p, false);
-    for (&r.tables) |*t| {
-        const n = try enc.uvarint32(b, &p);
-        if (n > b.len) return error.BadEncoding;
+    if (p != b.len) return error.BadEncoding;
+    for (&r.tables, 0..) |*t, i| {
+        const tb = secs[1 + i] orelse continue;
+        var q: usize = 0;
+        const n = try enc.uvarint32(tb, &q);
+        if (n > tb.len) return error.BadEncoding;
         const keys = try a.alloc([]const u8, n);
         const m = try a.alloc(Metrics, n);
         for (keys, m) |*k, *x| {
-            k.* = try enc.str(b, &p);
-            x.* = try getM(b, &p, true);
+            k.* = try enc.str(tb, &q);
+            x.* = try getM(tb, &q, true);
         }
+        if (q != tb.len) return error.BadEncoding;
         t.* = .{ .keys = keys, .m = m };
+        r.has[i] = true;
     }
-    if (p != b.len) return error.BadEncoding;
     return r;
 }

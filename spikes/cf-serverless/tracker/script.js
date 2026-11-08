@@ -1,37 +1,42 @@
-// humble tracker (cookieless). <script defer data-site="my-blog" src="https://YOUR-WORKER/script.js"></script>
-// Sends {d: site, u: url, r: referrer, s: screen class} as text/plain (no CORS preflight), plus
-// window.humble("event_name", {props}) for custom events. Based on humble's script.js.
-(function () {
-  var s = document.currentScript;
+// humble tracker: cookieless, no storage, no fingerprinting beyond what the server hashes per day.
+//   <script defer src="https://dimailin.com/_a/script.js" data-site="dimailin.com"></script>
+// Options: data-api (endpoint; default: next to the script), data-dnt (respect Do Not Track and Global
+// Privacy Control), data-allow-local (count localhost). SPA and Astro view transitions: history.pushState,
+// replaceState with a new path, popstate and astro:page-load are all covered; each path counts once.
+// Custom events: humble("signup", {plan: "free"}).
+(function (w, d) {
+  var s = d.currentScript, n = w.navigator, last;
   if (!s) return;
-  var endpoint = s.getAttribute("data-api") || new URL(s.src).origin + "/api/event";
+  var api = s.getAttribute("data-api") || new URL("api/event", s.src).href;
   var site = s.getAttribute("data-site") || location.hostname;
-  function screen() {
-    var w = window.innerWidth;
-    return w <= 480 ? "mobile" : w <= 1024 ? "tablet" : "desktop";
+  function off() {
+    return (s.hasAttribute("data-dnt") && (n.doNotTrack == "1" || n.globalPrivacyControl)) ||
+      (/^(localhost|127\.|\[::1\])/.test(location.hostname) && !s.hasAttribute("data-allow-local")) ||
+      n.webdriver && !s.hasAttribute("data-allow-local");
   }
   function send(name, props) {
-    if (/^localhost$|^127\./.test(location.hostname) && !s.hasAttribute("data-allow-local")) return;
-    var d = { d: site, u: location.href, r: document.referrer || undefined, s: screen() };
-    if (name) { d.n = name; if (props) d.p = props; }
-    var body = JSON.stringify(d);
-    if (navigator.sendBeacon && navigator.sendBeacon(endpoint, new Blob([body], { type: "text/plain" }))) return;
-    var x = new XMLHttpRequest();
-    x.open("POST", endpoint, true);
-    x.setRequestHeader("Content-Type", "text/plain");
-    x.send(body);
+    if (off()) return;
+    var x = w.innerWidth;
+    var b = JSON.stringify({ d: site, u: location.href, r: d.referrer || null, s: x < 576 ? "mobile" : x < 992 ? "tablet" : "desktop", n: name, p: props });
+    try {
+      if (n.sendBeacon && n.sendBeacon(api, b)) return; // a string body is text/plain: no CORS preflight
+      fetch(api, { method: "POST", body: b, keepalive: true, credentials: "omit" });
+    } catch (e) {}
   }
-  var last;
-  function pageview() {
-    if (last === location.pathname + location.search) return;
-    last = location.pathname + location.search;
+  function pv() {
+    var p = location.pathname + location.search;
+    if (p === last) return;
+    last = p;
     send();
   }
-  var push = history.pushState;
-  if (push) {
-    history.pushState = function () { push.apply(this, arguments); pageview(); };
-    addEventListener("popstate", pageview);
+  function hook(k) {
+    var f = history[k];
+    history[k] = function () { var r = f.apply(this, arguments); pv(); return r; };
   }
-  window.humble = function (name, props) { send(name, props); };
-  pageview();
-})();
+  hook("pushState");
+  hook("replaceState");
+  w.addEventListener("popstate", pv);
+  d.addEventListener("astro:page-load", pv);
+  w.humble = send;
+  pv();
+})(window, document);

@@ -279,8 +279,19 @@ pub const Acc = struct {
     }
 };
 
+/// Rollup sections a rollup-mode day needs for this query.
+pub fn rollupSections(a: Allocator, c: *const Compiled, day: i64) ![]const u32 {
+    return switch (try rollupKind(a, c, day)) {
+        .none => &.{},
+        .slots => try a.dupe(u32, &.{0}),
+        .table_one => try a.dupe(u32, &.{ 0, @intCast(1 + tableOf(c.filters[0].dim)) }),
+        .table_all => try a.dupe(u32, &.{ 0, @intCast(1 + tableOf(c.group.dim)) }),
+    };
+}
+
 pub fn applyRollup(a: Allocator, c: *const Compiled, r: *const roll.Rollup, acc: *Acc) !void {
     acc.rollup_days += 1;
+    for ((try rollupSections(a, c, r.day))[1..]) |sec| if (!r.has[sec - 1]) return error.BadQuery;
     switch (try rollupKind(a, c, r.day)) {
         .none => return error.BadQuery,
         .slots => {

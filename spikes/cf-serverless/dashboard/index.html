@@ -1,1 +1,38 @@
-<!doctype html><title>humble</title><script type=module src=app.js></script>
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>humble analytics</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="viz-root" id="root">
+  <header>
+    <strong>humble</strong>
+    <select id="site" aria-label="site"></select>
+    <select id="range" aria-label="range">
+      <option value="1">Today</option>
+      <option value="7" selected>7 days</option>
+      <option value="30">30 days</option>
+    </select>
+    <span class="small muted" id="tz"></span>
+    <span class="grow"></span>
+    <label class="small"><input type="checkbox" id="browser"> compute in browser</label>
+    <button id="logout" class="small link">log out</button>
+  </header>
+  <form id="login" hidden onsubmit="return false">
+    <p>Dashboard token (the <code>DASHBOARD_TOKEN</code> secret):</p>
+    <input id="token" type="password" autocomplete="current-password" size="30"> <button id="go">Open</button>
+  </form>
+  <div id="rt" class="small"></div>
+  <div id="filters"></div>
+  <section id="tiles"></section>
+  <section id="chart"></section>
+  <section id="lists"></section>
+  <footer id="status"></footer>
+</div>
+<script type="module" src="app.js"></script>
+</body>
+</html>
