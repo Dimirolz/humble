@@ -1,0 +1,22 @@
+{
+  "name": "humble-serverless",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Free, cookieless blog analytics: a Zig->Wasm core with thin deploy adapters (Cloudflare Workers + D1 first)",
+  "type": "module",
+  "scripts": {
+    "setup": "node scripts/setup.mjs",
+    "build:core": "cd core && zig build",
+    "build:dashboard": "node scripts/build-dashboard.mjs",
+    "dev": "wrangler dev --local --test-scheduled --port 8787",
+    "deploy": "wrangler deploy",
+    "test:core": "node --test test/",
+    "typecheck": "tsc --noEmit -p ."
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "5.20261108.1",
+    "esbuild": "0.28.2",
+    "typescript": "7.0.2",
+    "wrangler": "4.158.0"
+  }
+}

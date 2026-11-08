@@ -1,0 +1,9 @@
+node_modules/
+core/zig-out/
+core/.zig-cache/
+.wrangler/
+dist/
+wrangler.jsonc
+.dev.vars
+selfhost/humble
+selfhost/data/
