@@ -1,0 +1,754 @@
+//! The query engine: one query shape (go-columnar-v3's store.Query), two paths.
+//!  - rollup path: whole days for a group by a dimension (filters only on that dimension), totals with
+//!    one eq filter, and totals/time buckets with no filter on any piece of a day that is a prefix or a
+//!    suffix on the 15-minute grid (local days of real zones are);
+//!  - scan path: arbitrary AND filters over the day's columns, for everything else;
+//!  - merge: a day with uncompacted (tail) events is rebuilt in memory, then scanned.
+//! Semantics as in v3: rows are events with from <= ts < to matching all filters; pageviews/events count
+//! matching rows; visitors = distinct visitors with a matching pageview; sessions = distinct sessions
+//! with a matching pageview, bounces/duration over those (whole-session values). Visitor ids rotate
+//! daily, so per-day partial results add up exactly.
+use crate::day::{self, Day, NCOLS};
+use crate::event::{self, DAY_US};
+use crate::json::{self, Doc};
+use crate::rollup::{self, Metrics, Rollup, NSLOTS, SLOT_US};
+use crate::{Error, Result};
+use alloc::vec::Vec;
+use hashbrown::HashMap;
+
+pub const M_PAGEVIEWS: i64 = 1;
+pub const M_VISITORS: i64 = 2;
+pub const M_SESSIONS: i64 = 4;
+pub const M_EVENTS: i64 = 8;
+pub const M_ALL: i64 = 15;
+
+const HOUR_US: i64 = 3_600_000_000;
+const WEEK_US: i64 = 7 * DAY_US;
+
+#[derive(Clone, Copy, Debug)]
+pub struct Span {
+    pub end: i64,
+    pub off: i64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DimRef {
+    Row(usize),
+    Entry,
+    Exit,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Group {
+    None,
+    Dim(DimRef),
+    Time(i64),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Op {
+    Eq,
+    Neq,
+    In,
+    Contains,
+    Prefix,
+}
+
+pub struct CFilter<'a> {
+    dim: DimRef,
+    op: Op,
+    values: Vec<&'a [u8]>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum OrderBy {
+    Pageviews,
+    Visitors,
+    Sessions,
+    Events,
+}
+
+pub struct Compiled<'a> {
+    pub site: &'a [u8],
+    pub from: i64,
+    pub to: i64,
+    spans: Vec<Span>,
+    filters: Vec<CFilter<'a>>,
+    pub group: Group,
+    metrics: i64,
+    order: OrderBy,
+    limit: usize,
+}
+
+impl Compiled<'_> {
+    pub fn off_at(&self, ts: i64) -> i64 {
+        for s in &self.spans {
+            if ts < s.end {
+                return s.off;
+            }
+        }
+        self.spans.last().map_or(0, |s| s.off)
+    }
+    pub fn bucket(&self, ts: i64) -> i64 {
+        let unit = if let Group::Time(u) = self.group { u } else { 0 };
+        floor_local(ts.wrapping_add(self.off_at(ts)), unit)
+    }
+    fn uses_ts(&self) -> bool {
+        matches!(self.group, Group::Time(_))
+    }
+}
+
+fn floor_local(local: i64, unit: i64) -> i64 {
+    if unit == WEEK_US {
+        let mon = -3 * DAY_US; // 1969-12-29 was a Monday
+        return (local - mon).div_euclid(WEEK_US) * WEEK_US + mon;
+    }
+    local.div_euclid(unit) * unit
+}
+
+fn parse_dim(name: &[u8]) -> Option<DimRef> {
+    match name {
+        b"entry_page" => Some(DimRef::Entry),
+        b"exit_page" => Some(DimRef::Exit),
+        b"props" => None, // stored, not queryable in this spike
+        _ => event::dim_index(name).map(DimRef::Row),
+    }
+}
+
+/// Parses one QueryIn object (token i of doc) and compiles it.
+pub fn compile<'a>(doc: &'a Doc, i: usize) -> Result<Compiled<'a>> {
+    let [site, from, to, tz, spans, filters, group_by, metrics, order_by, limit] =
+        doc.fields(i, ["site", "from", "to", "tz", "spans", "filters", "group_by", "metrics", "order_by", "limit"])?;
+    let site = doc.str_or(site, b"")?;
+    let from = doc.i64_or(from, 0)?;
+    let to = doc.i64_or(to, 0)?;
+    doc.str_or(tz, b"")?;
+    let mut sp = Vec::new();
+    if let Some(si) = spans.filter(|&k| !doc.is_null(k)) {
+        for e in doc.elems(si)? {
+            let [end, off] = doc.fields(e, ["end", "off"])?;
+            sp.push(Span { end: doc.req_i64(end)?, off: doc.req_i64(off)? });
+        }
+    }
+    let mut raw_filters = Vec::new();
+    if let Some(fi) = filters.filter(|&k| !doc.is_null(k)) {
+        for e in doc.elems(fi)? {
+            let [dim, op, values] = doc.fields(e, ["dim", "op", "values"])?;
+            let (dim, op) = (doc.req_str(dim)?, doc.req_str(op)?);
+            let mut vals = Vec::new();
+            if let Some(vi) = values {
+                for v in doc.elems(vi)? {
+                    vals.push(doc.string(v)?);
+                }
+            }
+            raw_filters.push((dim, op, vals));
+        }
+    }
+    let group_by = doc.str_or(group_by, b"")?;
+    let metrics = doc.i64_or(metrics, 0)?;
+    let order_by = doc.str_or(order_by, b"")?;
+    let limit = doc.i64_or(limit, 0)?;
+    // compile
+    if site.is_empty() || to < from {
+        return Err(Error::BadQuery);
+    }
+    let mut fs = Vec::with_capacity(raw_filters.len());
+    for (dim, op, values) in raw_filters {
+        let d = parse_dim(dim).ok_or(Error::BadQuery)?;
+        let op = match op {
+            b"eq" => Op::Eq,
+            b"neq" => Op::Neq,
+            b"in" => Op::In,
+            b"contains" => Op::Contains,
+            b"prefix" => Op::Prefix,
+            _ => return Err(Error::BadQuery),
+        };
+        if op != Op::In && values.len() != 1 {
+            return Err(Error::BadQuery);
+        }
+        fs.push(CFilter { dim: d, op, values });
+    }
+    let group = match group_by {
+        b"time:hour" => Group::Time(HOUR_US),
+        b"time:day" => Group::Time(DAY_US),
+        b"time:week" => Group::Time(WEEK_US),
+        b"" => Group::None,
+        g => Group::Dim(parse_dim(g).ok_or(Error::BadQuery)?),
+    };
+    let order = match order_by {
+        b"" | b"pageviews" => OrderBy::Pageviews,
+        b"visitors" => OrderBy::Visitors,
+        b"sessions" => OrderBy::Sessions,
+        b"events" => OrderBy::Events,
+        _ => return Err(Error::BadQuery),
+    };
+    Ok(Compiled {
+        site,
+        from,
+        to,
+        spans: sp,
+        filters: fs,
+        group,
+        metrics: if metrics == 0 { M_ALL } else { metrics },
+        order,
+        limit: if limit > 0 { limit as usize } else { 0 },
+    })
+}
+
+fn find(h: &[u8], n: &[u8]) -> bool {
+    n.is_empty() || h.windows(n.len()).any(|w| w == n)
+}
+
+fn matches(f: &CFilter, s: &[u8]) -> bool {
+    match f.op {
+        Op::Eq => s == f.values[0],
+        Op::Neq => s != f.values[0],
+        Op::In => f.values.iter().any(|v| *v == s),
+        Op::Contains => find(s, f.values[0]),
+        Op::Prefix => s.starts_with(f.values[0]),
+    }
+}
+
+// ---------------------------------------------------------------- planning
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mode {
+    Rollup,
+    Scan,
+    Merge,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct DayAvail {
+    pub day: i64,
+    pub blob: bool,
+    pub rollup: bool,
+    pub tail: bool,
+}
+
+pub fn parse_day_avail(doc: &Doc, i: usize) -> Result<DayAvail> {
+    let [day, blob, rollup, tail] = doc.fields(i, ["day", "blob", "rollup", "tail"])?;
+    Ok(DayAvail { day: doc.req_i64(day)?, blob: doc.bool_or(blob, false)?, rollup: doc.bool_or(rollup, false)?, tail: doc.bool_or(tail, false)? })
+}
+
+#[derive(Clone, Copy)]
+struct Piece {
+    lo: i64,
+    hi: i64,
+    full: bool,
+}
+
+fn piece_of(c: &Compiled, day: i64) -> Piece {
+    let d0 = day.wrapping_mul(DAY_US);
+    let lo = c.from.max(d0);
+    let hi = c.to.min(d0.wrapping_add(DAY_US));
+    Piece { lo, hi, full: lo == d0 && hi == d0.wrapping_add(DAY_US) }
+}
+
+/// A run of slots [s0, s1) that forms one output bucket (bucket ignored for totals).
+#[derive(Clone, Copy)]
+struct Run {
+    s0: usize,
+    s1: usize,
+    bucket: i64,
+}
+
+/// Splits a day piece into prefix/suffix slot runs, or None if the slot tables cannot answer it.
+fn slot_runs(c: &Compiled, day: i64, p: Piece) -> Option<Vec<Run>> {
+    let d0 = day.wrapping_mul(DAY_US);
+    if (p.lo - d0).rem_euclid(SLOT_US) != 0 || (p.hi - d0).rem_euclid(SLOT_US) != 0 {
+        return None;
+    }
+    let s0 = ((p.lo - d0) / SLOT_US) as usize;
+    let s1 = ((p.hi - d0) / SLOT_US) as usize;
+    let mut runs: Vec<Run> = Vec::new();
+    if !c.uses_ts() {
+        runs.push(Run { s0, s1, bucket: 0 });
+    } else {
+        for s in s0..s1 {
+            let t0 = d0 + s as i64 * SLOT_US;
+            let t1 = t0 + SLOT_US - 1;
+            if c.off_at(t0) != c.off_at(t1) {
+                return None;
+            }
+            let b = c.bucket(t0);
+            if c.bucket(t1) != b {
+                return None;
+            }
+            match runs.last_mut() {
+                Some(r) if r.bucket == b => r.s1 = s + 1,
+                _ => {
+                    if runs.iter().any(|r| r.bucket == b) {
+                        return None; // the bucket comes back (fall-back hour)
+                    }
+                    runs.push(Run { s0: s, s1: s + 1, bucket: b });
+                }
+            }
+        }
+    }
+    if runs.iter().any(|r| r.s0 != 0 && r.s1 != NSLOTS) {
+        return None;
+    }
+    Some(runs)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RollupKind {
+    None,
+    Slots,
+    TableAll,
+    TableOne,
+}
+
+fn rollup_kind(c: &Compiled, day: i64) -> RollupKind {
+    let p = piece_of(c, day);
+    match c.group {
+        Group::None => {
+            if c.filters.is_empty() {
+                return if slot_runs(c, day, p).is_some() { RollupKind::Slots } else { RollupKind::None };
+            }
+            if c.filters.len() == 1 && p.full {
+                let f = &c.filters[0];
+                if f.op == Op::Eq || (f.op == Op::In && f.values.len() == 1) {
+                    return RollupKind::TableOne;
+                }
+            }
+            RollupKind::None
+        }
+        Group::Time(_) => {
+            if c.filters.is_empty() && slot_runs(c, day, p).is_some() {
+                RollupKind::Slots
+            } else {
+                RollupKind::None
+            }
+        }
+        Group::Dim(g) => {
+            if !p.full || c.filters.iter().any(|f| f.dim != g) {
+                RollupKind::None
+            } else {
+                RollupKind::TableAll
+            }
+        }
+    }
+}
+
+fn table_of(d: DimRef) -> usize {
+    match d {
+        DimRef::Row(i) => i,
+        DimRef::Entry => rollup::T_ENTRY,
+        DimRef::Exit => rollup::T_EXIT,
+    }
+}
+
+pub fn mode_for(c: &Compiled, av: DayAvail, use_rollups: bool) -> Mode {
+    if av.tail {
+        return Mode::Merge;
+    }
+    if use_rollups && av.rollup && rollup_kind(c, av.day) != RollupKind::None {
+        return Mode::Rollup;
+    }
+    Mode::Scan
+}
+
+fn mark(n: &mut [bool; NCOLS], d: DimRef) {
+    match d {
+        DimRef::Row(i) => {
+            n[day::dict_col(i)] = true;
+            n[day::codes_col(i)] = true;
+        }
+        DimRef::Entry | DimRef::Exit => {
+            n[day::dict_col(0)] = true;
+            n[if d == DimRef::Entry { day::C_SESS_ENTRY } else { day::C_SESS_EXIT }] = true;
+        }
+    }
+}
+
+/// Marks the columns a scan of this day needs.
+pub fn scan_cols(c: &Compiled, day: i64, need: &mut [bool; NCOLS]) {
+    for i in [day::C_HEADER, day::C_USER_ROWS, day::C_TYP, day::C_USER_SESS, day::C_SESS_ROWS, day::C_SESS_PV, day::C_SESS_DUR] {
+        need[i] = true;
+    }
+    if !piece_of(c, day).full || c.uses_ts() {
+        need[day::C_TS] = true;
+    }
+    for f in &c.filters {
+        mark(need, f.dim);
+    }
+    if let Group::Dim(g) = c.group {
+        mark(need, g);
+    }
+}
+
+// ---------------------------------------------------------------- execution
+
+#[derive(Default)]
+pub struct Acc {
+    by_key: HashMap<Vec<u8>, Metrics>,
+    by_bucket: HashMap<i64, Metrics>,
+    pub rollup_days: u32,
+    pub scan_days: u32,
+    pub merge_days: u32,
+    pub scanned_rows: u64,
+}
+
+impl Acc {
+    fn add_key(&mut self, k: &[u8], m: Metrics) {
+        if let Some(x) = self.by_key.get_mut(k) {
+            *x += m;
+        } else {
+            self.by_key.insert(k.to_vec(), m);
+        }
+    }
+    fn add_bucket(&mut self, b: i64, m: Metrics) {
+        *self.by_bucket.entry(b).or_default() += m;
+    }
+}
+
+/// Rollup sections a rollup-mode day needs for this query.
+pub fn rollup_sections(c: &Compiled, day: i64) -> &'static [u32] {
+    // [0, 1+t] per table, as static slices
+    static PAIRS: [[u32; 2]; rollup::NTABLES] = {
+        let mut p = [[0u32; 2]; rollup::NTABLES];
+        let mut t = 0;
+        while t < rollup::NTABLES {
+            p[t] = [0, 1 + t as u32];
+            t += 1;
+        }
+        p
+    };
+    match rollup_kind(c, day) {
+        RollupKind::None => &[],
+        RollupKind::Slots => &[0],
+        RollupKind::TableOne => &PAIRS[table_of(c.filters[0].dim)],
+        RollupKind::TableAll => {
+            let Group::Dim(g) = c.group else { return &[] };
+            &PAIRS[table_of(g)]
+        }
+    }
+}
+
+pub fn apply_rollup(c: &Compiled, r: &Rollup, acc: &mut Acc) -> Result<()> {
+    acc.rollup_days += 1;
+    for &sec in rollup_sections(c, r.day).get(1..).unwrap_or(&[]) {
+        if !r.has[sec as usize - 1] {
+            return Err(Error::BadQuery);
+        }
+    }
+    match rollup_kind(c, r.day) {
+        RollupKind::None => return Err(Error::BadQuery),
+        RollupKind::Slots => {
+            let runs = slot_runs(c, r.day, piece_of(c, r.day)).ok_or(Error::BadQuery)?;
+            for run in runs {
+                let mut m = if run.s0 == 0 { r.pre[run.s1] } else { r.suf[run.s0] };
+                for s in run.s0..run.s1 {
+                    m.pv += r.pv_slot[s];
+                    m.ev += r.ev_slot[s];
+                }
+                if m.pv + m.ev == 0 {
+                    continue;
+                }
+                if c.uses_ts() {
+                    acc.add_bucket(run.bucket, m);
+                } else {
+                    acc.add_key(b"", m);
+                }
+            }
+        }
+        RollupKind::TableOne => {
+            let f = &c.filters[0];
+            let t = &r.tables[table_of(f.dim)];
+            for (k, m) in t.keys.iter().zip(&t.m) {
+                if *k == f.values[0] {
+                    acc.add_key(b"", *m);
+                }
+            }
+        }
+        RollupKind::TableAll => {
+            let Group::Dim(g) = c.group else { return Err(Error::BadQuery) };
+            let t = &r.tables[table_of(g)];
+            for (k, m) in t.keys.iter().zip(&t.m) {
+                if c.filters.iter().all(|f| matches(f, k)) {
+                    acc.add_key(k, *m);
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Per-day scratch of a scan, kept across days so a long range allocates once.
+#[derive(Default)]
+pub struct ScanBuf {
+    allowed: Vec<Vec<bool>>,
+    m: Vec<Metrics>,
+    last_u: Vec<u32>,
+    last_s: Vec<u32>,
+    bucket_vals: Vec<i64>,
+    bucket_idx: HashMap<i64, u32>,
+}
+
+pub fn scan_day(c: &Compiled, d: &Day, acc: &mut Acc, sb: &mut ScanBuf) -> Result<()> {
+    let p = piece_of(c, d.day);
+    let need_ts = !p.full || c.uses_ts();
+    if need_ts && !d.has[day::C_TS] {
+        return Err(Error::BadQuery);
+    }
+    let nf = c.filters.len();
+    if sb.allowed.len() < nf {
+        sb.allowed.resize_with(nf, Vec::new);
+    }
+    for (f, al) in c.filters.iter().zip(sb.allowed.iter_mut()) {
+        let ok = match f.dim {
+            DimRef::Row(x) => d.has[day::dict_col(x)] && d.has[day::codes_col(x)],
+            DimRef::Entry => d.has[day::dict_col(0)] && d.has[day::C_SESS_ENTRY],
+            DimRef::Exit => d.has[day::dict_col(0)] && d.has[day::C_SESS_EXIT],
+        };
+        if !ok {
+            return Err(Error::BadQuery);
+        }
+        let dict = match f.dim {
+            DimRef::Row(i) => &d.dims[i].dict,
+            _ => &d.dims[0].dict,
+        };
+        al.clear();
+        al.extend(dict.iter().map(|s| matches(f, s)));
+    }
+    // group slots: a dictionary code, a bucket index, or 0
+    let mut keys: &[&[u8]] = &[b""];
+    let ngroups = match c.group {
+        Group::None => 1,
+        Group::Time(_) => 0,
+        Group::Dim(g) => {
+            let di = if let DimRef::Row(i) = g { i } else { 0 };
+            if !d.has[day::dict_col(di)] {
+                return Err(Error::BadQuery);
+            }
+            keys = &d.dims[di].dict;
+            match g {
+                DimRef::Row(_) if !d.has[day::codes_col(di)] => return Err(Error::BadQuery),
+                DimRef::Entry if !d.has[day::C_SESS_ENTRY] => return Err(Error::BadQuery),
+                DimRef::Exit if !d.has[day::C_SESS_EXIT] => return Err(Error::BadQuery),
+                _ => {}
+            }
+            keys.len()
+        }
+    };
+    let ScanBuf { allowed, m, last_u, last_s, bucket_vals, bucket_idx } = sb;
+    m.clear();
+    m.resize(ngroups, Metrics::default());
+    last_u.clear();
+    last_u.resize(ngroups, u32::MAX);
+    last_s.clear();
+    last_s.resize(ngroups, u32::MAX);
+    bucket_vals.clear();
+    bucket_idx.clear();
+    let allowed = &allowed[..nf];
+    let mut scanned: u64 = 0;
+    for u in 0..d.nusers as usize {
+        'sess: for s in d.user_sess[u] as usize..d.user_sess[u + 1] as usize {
+            for (f, al) in c.filters.iter().zip(allowed) {
+                match f.dim {
+                    DimRef::Entry if !al[d.sess_entry[s] as usize] => continue 'sess,
+                    DimRef::Exit if !al[d.sess_exit[s] as usize] => continue 'sess,
+                    _ => {}
+                }
+            }
+            'row: for r in d.sess_start[s] as usize..d.sess_start[s + 1] as usize {
+                scanned += 1;
+                if need_ts && (d.ts[r] < p.lo || d.ts[r] >= p.hi) {
+                    continue;
+                }
+                for (f, al) in c.filters.iter().zip(allowed) {
+                    if let DimRef::Row(x) = f.dim {
+                        if !al[d.code(x, r, u) as usize] {
+                            continue 'row;
+                        }
+                    }
+                }
+                let g = match c.group {
+                    Group::None => 0,
+                    Group::Dim(DimRef::Row(x)) => d.code(x, r, u) as usize,
+                    Group::Dim(DimRef::Entry) => d.sess_entry[s] as usize,
+                    Group::Dim(DimRef::Exit) => d.sess_exit[s] as usize,
+                    Group::Time(_) => {
+                        let b = c.bucket(d.ts[r]);
+                        *bucket_idx.entry(b).or_insert_with(|| {
+                            bucket_vals.push(b);
+                            m.push(Metrics::default());
+                            last_u.push(u32::MAX);
+                            last_s.push(u32::MAX);
+                            (bucket_vals.len() - 1) as u32
+                        }) as usize
+                    }
+                };
+                let x = &mut m[g];
+                if d.typ[r] == event::TYPE_PAGEVIEW {
+                    x.pv += 1;
+                    if last_u[g] != u as u32 {
+                        last_u[g] = u as u32;
+                        x.vis += 1;
+                    }
+                    if last_s[g] != s as u32 {
+                        last_s[g] = s as u32;
+                        x.ses += 1;
+                        x.bnc += (d.sess_pv[s] == 1) as i64;
+                        x.dur += d.sess_dur[s];
+                    }
+                } else {
+                    x.ev += 1;
+                }
+            }
+        }
+    }
+    acc.scanned_rows += scanned;
+    if c.uses_ts() {
+        for (b, x) in bucket_vals.iter().zip(m.iter()) {
+            if x.pv + x.ev > 0 {
+                acc.add_bucket(*b, *x);
+            }
+        }
+    } else {
+        for (i, x) in m.iter().enumerate() {
+            if x.pv + x.ev > 0 {
+                acc.add_key(keys[i], *x);
+            }
+        }
+    }
+    Ok(())
+}
+
+// ---------------------------------------------------------------- results
+
+pub struct Row {
+    key: Vec<u8>,
+    bucket: i64,
+    m: Metrics,
+}
+
+fn metric_of(o: OrderBy, x: &Metrics) -> i64 {
+    match o {
+        OrderBy::Pageviews => x.pv,
+        OrderBy::Visitors => x.vis,
+        OrderBy::Sessions => x.ses,
+        OrderBy::Events => x.ev,
+    }
+}
+
+fn civil(days: i64) -> (i64, u32, u32) {
+    let z = days + 719468;
+    let era = z.div_euclid(146097);
+    let doe = z - era * 146097;
+    let yoe = (doe - doe.div_euclid(1460) + doe.div_euclid(36524) - doe.div_euclid(146096)).div_euclid(365);
+    let doy = doe - (365 * yoe + yoe.div_euclid(4) - yoe.div_euclid(100));
+    let mp = (5 * doy + 2).div_euclid(153);
+    let d = (doy - (153 * mp + 2).div_euclid(5) + 1) as u32;
+    let m = (if mp < 10 { mp + 3 } else { mp - 9 }) as u32;
+    (yoe + era * 400 + (m <= 2) as i64, m, d)
+}
+
+fn pad(out: &mut Vec<u8>, v: u64, w: usize) {
+    let mut t = Vec::new();
+    json::write_uint(&mut t, v);
+    for _ in t.len()..w {
+        out.push(b'0');
+    }
+    out.extend_from_slice(&t);
+}
+
+fn mask(metrics: i64, m: &mut Metrics) {
+    if metrics & M_PAGEVIEWS == 0 {
+        m.pv = 0;
+    }
+    if metrics & M_VISITORS == 0 {
+        m.vis = 0;
+    }
+    if metrics & M_SESSIONS == 0 {
+        m.ses = 0;
+        m.bnc = 0;
+        m.dur = 0;
+    }
+    if metrics & M_EVENTS == 0 {
+        m.ev = 0;
+    }
+}
+
+/// "YYYY-MM-DDTHH:MM" of a local bucket start.
+pub fn bucket_key(b: i64) -> Vec<u8> {
+    let days = b.div_euclid(DAY_US);
+    let rem = b - days * DAY_US;
+    let (y, m, d) = civil(days);
+    let mins = rem.div_euclid(60_000_000);
+    let mut o = Vec::with_capacity(16);
+    pad(&mut o, y as u64, 4);
+    o.push(b'-');
+    pad(&mut o, m as u64, 2);
+    o.push(b'-');
+    pad(&mut o, d as u64, 2);
+    o.push(b'T');
+    pad(&mut o, mins.div_euclid(60) as u64, 2);
+    o.push(b':');
+    pad(&mut o, mins.rem_euclid(60) as u64, 2);
+    o
+}
+
+pub fn finish(c: &Compiled, mut acc: Acc) -> Vec<Row> {
+    // Unselected metrics are zeroed before ordering, and a group with nothing left is dropped (v3 never
+    // computes them, so such a key has no row there).
+    for m in acc.by_bucket.values_mut().chain(acc.by_key.values_mut()) {
+        mask(c.metrics, m);
+    }
+    acc.by_bucket.retain(|_, m| *m != Metrics::default());
+    acc.by_key.retain(|_, m| *m != Metrics::default());
+    let mut rows: Vec<Row> = Vec::new();
+    if c.uses_ts() {
+        rows.extend(acc.by_bucket.into_iter().map(|(b, m)| Row { key: bucket_key(b), bucket: b, m }));
+        rows.sort_unstable_by_key(|r| r.bucket);
+    } else {
+        rows.extend(acc.by_key.into_iter().map(|(key, m)| Row { key, bucket: 0, m }));
+        let o = c.order;
+        rows.sort_unstable_by(|x, y| metric_of(o, &y.m).cmp(&metric_of(o, &x.m)).then_with(|| x.key.cmp(&y.key)));
+    }
+    if c.group == Group::None && rows.is_empty() {
+        rows.push(Row { key: Vec::new(), bucket: 0, m: Metrics::default() });
+    }
+    if c.limit > 0 && rows.len() > c.limit {
+        rows.truncate(c.limit);
+    }
+    rows
+}
+
+pub fn write_rows(b: &mut Vec<u8>, rows: &[Row]) {
+    b.push(b'[');
+    for (i, r) in rows.iter().enumerate() {
+        if i > 0 {
+            b.push(b',');
+        }
+        b.extend_from_slice(b"{\"key\":");
+        json::write_str(b, &r.key);
+        for (name, v) in [
+            (&b",\"bucket\":"[..], r.bucket),
+            (b",\"pageviews\":", r.m.pv),
+            (b",\"visitors\":", r.m.vis),
+            (b",\"sessions\":", r.m.ses),
+            (b",\"bounces\":", r.m.bnc),
+            (b",\"duration_us\":", r.m.dur),
+            (b",\"events\":", r.m.ev),
+        ] {
+            b.extend_from_slice(name);
+            json::write_int(b, v);
+        }
+        b.push(b'}');
+    }
+    b.push(b']');
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn keys() {
+        assert_eq!(bucket_key(0), b"1970-01-01T00:00");
+        assert_eq!(bucket_key(1741000000000000 / 3_600_000_000 * 3_600_000_000), b"2025-03-03T11:00");
+        assert_eq!(floor_local(0, WEEK_US), -3 * DAY_US);
+    }
+}

@@ -1,0 +1,34 @@
+# The humble serverless core in Rust: `hbcore` (no_std + alloc library, all the logic, no unsafe),
+# `wasm` (the hb_* Wasm ABI shim with a bump allocator) and `cli` (native frame CLI over stdin/stdout,
+# for tests and the Go wazero host's native baseline). Build: ./build.sh
+[workspace]
+members = ["hbcore", "wasm", "cli"]
+resolver = "2"
+
+[workspace.package]
+edition = "2021"
+version = "0.1.0"
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true
+debug = 0
+
+# Wasm size build (opt-level z); the speed build is `release`.
+[profile.wasm-z]
+inherits = "release"
+opt-level = "z"
+
+[profile.wasm-s]
+inherits = "release"
+opt-level = "s"
+
+[profile.dev]
+opt-level = 1
+panic = "abort"
+
+[profile.test]
+opt-level = 1
