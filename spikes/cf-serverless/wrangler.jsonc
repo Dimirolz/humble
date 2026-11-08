@@ -14,10 +14,10 @@
   // "r2_buckets": [{ "binding": "BLOBS", "bucket_name": "humble-blobs" }],
   // compaction: the raw log tail becomes column blobs and rollups once an hour (minute 7)
   "triggers": { "crons": ["7 * * * *"] },
-  // optional first-party route under the blog's own zone, so ad blockers that list *.workers.dev
-  // do not cut the tracker; the Worker strips the PREFIX. Uncomment and use
-  // <script defer src="https://blog.example.com/_a/script.js" data-site="blog.example.com"></script>
-  // "routes": [{ "pattern": "blog.example.com/_a/*", "zone_name": "blog.example.com" }],
+  // first-party route on the blog's apex (not on subdomains): the tracker and dashboard live under
+  // blog.example.com/_a/ and the Worker strips PREFIX. More specific than any apex catch-all route.
+  // <script is:inline defer src="/_a/script.js" data-site="blog.example.com"></script>
+  "routes": [{ "pattern": "blog.example.com/_a/*", "zone_name": "blog.example.com" }],
   "vars": {
     "SITES": "blog.example.com",   // allow-list of data-site values, comma-separated; empty accepts any
     "TZ": "Europe/Berlin",     // dashboard day boundaries (today / 7d / 30d), IANA name

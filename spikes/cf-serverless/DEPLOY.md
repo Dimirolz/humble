@@ -7,7 +7,7 @@ Needs Node 20+ and a Cloudflare account. Nothing here was run by the spike: it w
 2. Log in: `npx wrangler login`
 3. Create the database: `npx wrangler d1 create humble`. If it asks to add the binding to your config,
    answer **No**, then put the printed `database_id` (and your site and time zone) into wrangler.jsonc:
-   `npm run setup -- --target cloudflare --yes --d1-id <database_id> --sites dimailin.com --tz Europe/Berlin`
+   `npm run setup -- --target cloudflare --yes --d1-id <database_id> --sites dimailin.com --tz Asia/Tbilisi`
 4. Apply migrations, build and deploy: `npm run deploy`
    (= build `public/`, `wrangler d1 migrations apply DB --remote`, `wrangler deploy`). Note the printed
    URL, e.g. `https://humble.<your-subdomain>.workers.dev`.
@@ -27,8 +27,8 @@ workers.dev (works immediately):
 ```
 
 First-party (recommended: ad-block lists that match `*.workers.dev` or `/script.js` on third-party hosts
-do not apply). In wrangler.jsonc uncomment
-`"routes": [{ "pattern": "dimailin.com/_a/*", "zone_name": "dimailin.com" }]`, run `npm run deploy` again, then:
+do not apply). wrangler.jsonc has `"routes": [{ "pattern": "dimailin.com/_a/*", "zone_name": "dimailin.com" }]`
+enabled (apex only); to deploy for another domain, change or remove it. Then:
 
 ```html
 <script is:inline defer src="/_a/script.js" data-site="dimailin.com"></script>
@@ -58,7 +58,7 @@ and `DASHBOARD_TOKEN` is prompted from `.dev.vars.example` with the description 
 | var | default | meaning |
 |---|---|---|
 | SITES | dimailin.com | allow-list of `data-site` values (comma-separated); others get 202 `{ok:false}` and are dropped |
-| TZ | Europe/Berlin | time zone for Today / 7 days / 30 days |
+| TZ | Asia/Tbilisi | time zone for Today / 7 days / 30 days |
 | PREFIX | /_a | stripped when served from the zone route |
 | BLOB_BACKEND | d1 | `r2` stores column blobs in R2 (add the `r2_buckets` binding) |
 | LOG_TRIM | delete | `drop` uses per-day log tables |

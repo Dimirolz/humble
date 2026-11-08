@@ -58,7 +58,8 @@ export default {
     const pre = env.PREFIX ?? "";
     if (pre) {
       const u = new URL(req.url);
-      if (u.pathname === pre || u.pathname.startsWith(pre + "/")) {
+      if (u.pathname === pre) return Response.redirect(u.origin + pre + "/" + u.search + u.hash, 301); // relative API paths need the slash
+      if (u.pathname.startsWith(pre + "/")) {
         u.pathname = u.pathname.slice(pre.length) || "/";
         req = new Request(u, req);
       }
