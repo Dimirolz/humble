@@ -13,6 +13,8 @@ pub const Level = enum { base, v3 };
 pub var level: Level = .base;
 /// false: skip the vector unpack on the baseline path (SSE2 has no per-lane variable shift).
 pub var base_vector: bool = false;
+/// false: software CRC-32C even when SSE4.2 is there (KZ_CRC=base)
+pub var crc_hw: bool = true;
 
 fn cpuid(leaf: u32, sub: u32) [4]u32 {
     var a: u32 = undefined;
@@ -56,8 +58,9 @@ pub fn detect() Level {
     return if (avx2 and bmi2) .v3 else .base;
 }
 
-pub fn init(env_cpu: ?[]const u8, env_basevec: ?[]const u8) void {
+pub fn init(env_cpu: ?[]const u8, env_basevec: ?[]const u8, env_crc: ?[]const u8) void {
     level = detect();
+    if (env_crc) |v| crc_hw = !std.mem.eql(u8, v, "base");
     if (env_cpu) |v| {
         if (std.mem.eql(u8, v, "base")) level = .base;
     }
@@ -71,6 +74,6 @@ pub fn unpackVector(out: []u32, p: []const u8, w: u32, base: u32) usize {
 }
 
 pub fn crc32c(p: []const u8) u32 {
-    if (opts.v3_object and level == .v3) return kz_crc32c_v3(p.ptr, p.len);
+    if (opts.v3_object and level == .v3 and crc_hw) return kz_crc32c_v3(p.ptr, p.len);
     return std.hash.crc.@"CRC-32/ISCSI".hash(p);
 }

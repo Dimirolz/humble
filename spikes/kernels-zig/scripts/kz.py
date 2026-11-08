@@ -106,6 +106,7 @@ def mk(kind, site, frm, to, tz, rnd, paths):
 def gen(args):
     rnd = random.Random(args.seed)
     paths = json.load(open(args.paths))
+    tss = json.load(open(args.ts)) if args.ts else {}
     out = []
     for i in range(args.n):
         for kind in ("k1", "k2", "k3", "k4"):
@@ -113,7 +114,11 @@ def gen(args):
             if kind == "k4" and rnd.random() < 0.25:
                 tz = rnd.choice(ZONES)  # more zones than the sites': Apia, UTC, half-hour DST
             r = rnd.random()
-            if r < 0.5:  # local-midnight range in the zone, 1-35 days (30 for k4 half the time)
+            if tss and rnd.random() < 0.2:  # a bound exactly on an event (or 1 us after it)
+                t = rnd.choice(tss[site]) + rnd.choice([0, 1])
+                n = rnd.randrange(1, 10 * DAY)
+                frm, to = (t, t + n) if rnd.random() < 0.5 else (t - n, t)
+            elif r < 0.5:  # local-midnight range in the zone, 1-35 days (30 for k4 half the time)
                 d0 = datetime.date(2025, 3, 1) + datetime.timedelta(days=rnd.randrange(-1, DAYS))
                 n = 30 if (kind == "k4" and rnd.random() < 0.5) else rnd.randint(1, 35)
                 d1 = d0 + datetime.timedelta(days=n)
@@ -260,6 +265,7 @@ def main():
     g.add_argument("--n", type=int, default=300)
     g.add_argument("--seed", type=int, default=1)
     g.add_argument("--paths", required=True)
+    g.add_argument("--ts", help="event timestamps per site (goref sample_ts)")
     g.add_argument("--out", required=True)
     d = sp.add_parser("diff")
     d.add_argument("--data", required=True)

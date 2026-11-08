@@ -1,0 +1,14 @@
+src/counting.zig 33 29
+src/dispatch.zig 79 66
+src/enc.zig 303 270
+src/kernels.zig 514 460
+src/main.zig 272 249
+src/simd_v3.zig 13 8
+src/simd.zig 53 41
+src/store.zig 397 354
+src/tz.zig 301 264
+build.zig 60 48
+scripts/kz.py 291 251
+scripts/mutants.py 43 42
+goref/main.go 93 86
+zig src total 1965 1741

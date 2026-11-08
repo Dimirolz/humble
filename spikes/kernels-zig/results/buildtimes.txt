@@ -1,0 +1,12 @@
+zig: cold, empty global cache (build runner, compiler-rt, musl)   153.1 s rc=0
+zig: cold project, warm global cache                       22.1 s rc=0
+zig: one-line edit in kernels.zig, release                 20.0 s rc=0
+zig: revert edit, release                                  20.0 s rc=0
+zig: debug build (after release)                            7.1 s rc=0
+zig: one-line edit, debug                                   1.4 s rc=0
+zig: build + run unit tests (debug)                         1.2 s rc=0
+go: cold (go clean -cache; modules downloaded)              8.1 s rc=0
+go: one-line edit in store/scan.go                          1.0 s rc=0
+rust B: cold (dist-lto, musl, B features, no PGO)          60.0 s rc=0
+rust B: one-line edit in store/src/scan.rs (dist-lto)      29.9 s rc=0
+BTDONE

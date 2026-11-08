@@ -12,6 +12,8 @@ const store = @import("store.zig");
 const kernels = @import("kernels.zig");
 const enc = @import("enc.zig");
 const dispatch = @import("dispatch.zig");
+const Counting = @import("counting.zig").Counting;
+var counting: ?*Counting = null;
 
 const Filter = struct { dim: []const u8, op: []const u8, values: []const []const u8 };
 const GoQuery = struct {
@@ -75,7 +77,7 @@ fn writeStr(w: *Io.Writer, s: []const u8) !void {
     try w.writeByte('"');
 }
 
-fn writeResult(w: *Io.Writer, q: kernels.Query, r: kernels.Result, us: i64) !void {
+fn writeResult(w: *Io.Writer, q: kernels.Query, r: kernels.Result, us: i64, allocs: u64) !void {
     try w.writeAll("{\"ok\":true,\"rows\":[");
     switch (q.kind) {
         .k1, .k4 => for (r.rows, 0..) |row, i| {
@@ -86,7 +88,7 @@ fn writeResult(w: *Io.Writer, q: kernels.Query, r: kernels.Result, us: i64) !voi
         },
         .k2, .k3 => try w.print("{{\"Key\":\"\",\"Pageviews\":{d},\"Visitors\":{d}}}", .{ r.pageviews, r.visitors }),
     }
-    try w.print("],\"us\":{d}}}\n", .{us});
+    try w.print("],\"us\":{d},\"allocs\":{d}}}\n", .{ us, allocs });
 }
 
 fn writeErr(w: *Io.Writer, msg: []const u8) !void {
@@ -135,10 +137,12 @@ fn serve(gpa: std.mem.Allocator, io: Io, threads: usize) !void {
             if (st == null or req.q == null) {
                 try writeErr(out, "no store open or no query");
             } else if (classify(req.q.?)) |q| {
+                const a0 = if (counting) |c| c.allocs.load(.monotonic) else 0;
                 const t0 = nowNs(io);
                 if (eng.run(qa, q)) |r| {
                     const us: i64 = @intCast(@divTrunc(nowNs(io) - t0, 1000));
-                    try writeResult(out, q, r, us);
+                    const allocs = if (counting) |c| c.allocs.load(.monotonic) - a0 else 0;
+                    try writeResult(out, q, r, us, allocs);
                 } else |err| try writeErr(out, @errorName(err));
             } else |err| try writeErr(out, @errorName(err));
         } else try writeErr(out, "unknown op");
@@ -221,10 +225,15 @@ fn unpackBench(gpa: std.mem.Allocator, io: Io) !void {
 }
 
 pub fn main(init: std.process.Init) !void {
-    const gpa = init.gpa;
+    var gpa = init.gpa;
     const io = init.io;
     const env = init.environ_map;
-    dispatch.init(env.get("KZ_CPU"), env.get("KZ_BASEVEC"));
+    var cnt: Counting = .{ .backing = gpa };
+    if (env.get("KZ_COUNTALLOC") != null) {
+        counting = &cnt;
+        gpa = cnt.allocator();
+    }
+    dispatch.init(env.get("KZ_CPU"), env.get("KZ_BASEVEC"), env.get("KZ_CRC"));
     if (env.get("KZ_UNPACK")) |m| {
         if (std.mem.eql(u8, m, "generic")) enc.unpack_mode = .generic;
         if (std.mem.eql(u8, m, "scalar")) enc.unpack_mode = .comptime_scalar;
@@ -237,6 +246,19 @@ pub fn main(init: std.process.Init) !void {
     if (std.mem.eql(u8, cmd, "serve")) return serve(gpa, io, @max(threads, 1));
     if (std.mem.eql(u8, cmd, "check")) return check(gpa, io, args.next() orelse return error.MissingDir);
     if (std.mem.eql(u8, cmd, "unpackbench")) return unpackBench(gpa, io);
+    if (std.mem.eql(u8, cmd, "crcbench")) {
+        const buf = try gpa.alloc(u8, 64 << 20);
+        defer gpa.free(buf);
+        for (buf, 0..) |*b, i| b.* = @truncate(i *% 2654435761);
+        for ([_]bool{ true, false }) |hw| {
+            dispatch.crc_hw = hw;
+            const t0 = nowNs(io);
+            const c = dispatch.crc32c(buf);
+            const ns: f64 = @floatFromInt(nowNs(io) - t0);
+            std.debug.print("crc32c {s}: {d:.2} GB/s ({x})\n", .{ if (hw) "sse4.2 (v3 object)" else "std generic (baseline)", 64.0 * 1048576.0 / ns, c });
+        }
+        return;
+    }
     if (std.mem.eql(u8, cmd, "cpu")) {
         std.debug.print("dispatch level: {t}\n", .{dispatch.level});
         return;

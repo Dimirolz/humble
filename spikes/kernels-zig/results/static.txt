@@ -1,0 +1,24 @@
+$ file kz
+kz: ELF 64-bit LSB executable, x86-64, version 1 (SYSV), statically linked, stripped
+$ ldd kz
+	not a dynamic executable
+$ ls -l kz
+632080 bytes
+$ chroot (dir holds only /kz, /data = 1M dataset, /usr/share/zoneinfo/America/New_York, /q.jsonl)
+
+/data
+/data/MANIFEST
+/kz
+/q.jsonl
+/usr
+/usr/share
+/usr/share/zoneinfo
+/usr/share/zoneinfo/America
+/usr/share/zoneinfo/America/New_York
+$ sudo chroot DIR /kz serve < /q.jsonl  (us/allocs stripped; compared with the same queries outside the chroot)
+{"ok":true}
+{"ok":true,"rows":[{"Key":"/","Pageviews":16963,"Visitors":0},{"Key":"/section-1","Pageviews":7936,"Visitors":
+{"ok":true,"rows":[{"Key":"","Pageviews":0,"Visitors":23298}]
+{"ok":true,"rows":[{"Key":"","Pageviews":391,"Visitors":351}]
+{"ok":true,"rows":[{"Key":"2025-03-08T00:00","Pageviews":203,"Visitors":0},{"Key":"2025-03-08T01:00","Pageview
+identical to the same queries run outside the chroot on the original dataset path: yes (5 responses)

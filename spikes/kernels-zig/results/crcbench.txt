@@ -1,0 +1,2 @@
+crc32c sse4.2 (v3 object): 9.78 GB/s (300d55e)
+crc32c std generic (baseline): 0.38 GB/s (300d55e)

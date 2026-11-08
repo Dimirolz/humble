@@ -5,7 +5,10 @@ const std = @import("std");
 //   -Dv3=false     no v3 object (pure baseline binary)
 //   -Dcpu=...      CPU of the main binary (e.g. x86_64_v3 to measure a whole-program AVX2 build)
 pub fn build(b: *std.Build) void {
-    const optimize = b.standardOptimizeOption(.{ .preferred_optimize_mode = .fast });
+    const std_opt = b.standardOptimizeOption(.{ .preferred_optimize_mode = .fast });
+    // -Dsafety: the release build with Zig's runtime safety checks kept (ReleaseSafe), to measure them
+    const safety = b.option(bool, "safety", "keep runtime safety checks in the release build") orelse false;
+    const optimize: std.builtin.OptimizeMode = if (safety and std_opt == .fast) .safe else std_opt;
     const v3 = b.option(bool, "v3", "link the x86-64-v3 kernel object and dispatch to it") orelse true;
     const cpu = b.option([]const u8, "cpu", "CPU model of the main binary") orelse "baseline";
     const native = b.option(bool, "native", "build for the host (glibc-free native target)") orelse false;
