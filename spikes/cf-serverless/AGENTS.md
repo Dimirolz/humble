@@ -1,6 +1,7 @@
 # AGENTS.md: humble serverless analytics (spikes/cf-serverless)
 
-Cookieless blog analytics: a Zig->Wasm core (`core/`, prebuilt `core/hbcore.wasm`) with thin adapters.
+Cookieless blog analytics: a Rust->Wasm core (`core/`, prebuilt and committed as `core/hbcore.wasm`) with thin adapters.
+You only need Rust to change the core; the Worker, dashboard and setup use the committed wasm.
 Cloudflare (Workers + D1) is the main one: `src/adapters/cloudflare/`.
 
 ## Local run (no Cloudflare account; non-interactive)
@@ -19,7 +20,10 @@ Only on the owner's explicit request, with their credentials: DEPLOY.md. Never c
 store tokens.
 
 ## Layout
-- `core/src/*.zig`: ingest (UA parse, bots, visitor id), day column blobs (HBD1), rollups (HBR2), query engine; `cd core && zig build` (Zig 0.17.1)
+- `core/`: Rust workspace. `hbcore/` is the no_std library (ingest: UA parse, bots, visitor id; day column blobs HBD1;
+  rollups HBR2; query engine), `wasm/` has the `hb_*` exports, `cli/` is the native static frame CLI. Build with
+  `npm run build:core` (= `cd core && ./build.sh`: Rust 1.99.1 via rust-toolchain.toml, wasm32 + wasm-opt -O3;
+  it writes `core/hbcore.wasm` in place). Needs rustup and wasm-opt (falls back to `npx binaryen`).
 - `src/core/`: platform-neutral TS (Storage interface, engine, HTTP handlers on Request/Response)
 - `src/adapters/cloudflare/`: D1 (+R2) storage, worker entry; `migrations/`: D1 schema
 - `dashboard/`: SPA (default view from Worker rollups; filtered views run the same Wasm in the browser)
@@ -28,5 +32,5 @@ store tokens.
 - `selfhost/`: Go + wazero static binary (in progress)
 
 ## Checks before committing
-`npm run typecheck`, `cd core && zig build test`, and for core/engine changes the differential
-(README "Correctness"). Headless Chrome is ~160 threads; containers cap pids at 512, so run one browser at a time.
+`npm run typecheck`, `cd core && ./build.sh test` (Rust unit tests), and for core/engine changes the differential
+(README "Correctness") and `core/tests/mutants.py`. Headless Chrome is ~160 threads; one browser at a time.

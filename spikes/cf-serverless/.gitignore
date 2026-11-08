@@ -1,6 +1,5 @@
 node_modules/
-core/zig-out/
-core/.zig-cache/
+core/target/
 .wrangler/
 dist/
 public/

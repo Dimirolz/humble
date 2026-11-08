@@ -2,7 +2,7 @@
   "name": "humble-serverless",
   "version": "0.1.0",
   "private": true,
-  "description": "Free, cookieless blog analytics: a Zig->Wasm core with thin deploy adapters (Cloudflare Workers + D1 first)",
+  "description": "Free, cookieless blog analytics: a Rust->Wasm core with thin deploy adapters (Cloudflare Workers + D1 first)",
   "type": "module",
   "scripts": {
     "setup": "node scripts/setup.mjs",

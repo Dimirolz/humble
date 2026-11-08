@@ -4,6 +4,9 @@ Status: **v0.1 ready** (Cloudflare adapter, verified locally; not deployed). Ste
 wazero binary, the R2 and lazy-compaction measurements, and the capacity table.
 Deploy: [DEPLOY.md](DEPLOY.md). Agents: [AGENTS.md](AGENTS.md).
 
+Core: Rust (`core/`, `core/build.sh`, details in `core/README.md`). It replaced the first Zig core with the same
+`hb_*` ABI and byte-identical blob, rollup and log formats, so data written by either core reads with the other.
+
 ## Architecture
 
 ```
@@ -48,7 +51,7 @@ HttpSource as a read-only source), Go via wazero (`selfhost/`, in progress).
 - Tracker `GET /script.js`: 1017 B minified, **608 B gzipped**. Cookieless, sendBeacon with fetch-keepalive
   fallback, pushState/replaceState/popstate/`astro:page-load`, `data-site`, optional `data-dnt` (DNT/GPC),
   screen-width bucket (mobile <576, tablet <992, desktop), and it skips localhost/webdriver unless `data-allow-local`.
-- Ingest: site allow-list, bot UA list, `request.cf` country/city, small UA parser in Zig (browser,
+- Ingest: site allow-list, bot UA list, `request.cf` country/city, small UA parser in the core (browser,
   OS, versions), referrer host/path (internal navigation is not a referral), UTM params. Visitor id is
   SHA-256(salt, site, IP, UA)[:16] with a D1 salt rotated at UTC midnight; IP and full UA are never stored.
 - Dashboard: public (`PUBLIC_DASHBOARD=true`, what that exposes: DEPLOY.md) or a token form, Today / 7 days / 30 days in the configured TZ, visitors, pageviews, sessions,
@@ -57,7 +60,8 @@ HttpSource as a read-only source), Go via wazero (`selfhost/`, in progress).
   the last 5 min (refreshes every 30 s), click-to-filter (filtered views compute in the browser).
 - Config: `wrangler.jsonc` (D1, migrations, hourly cron, SITES, TZ, optional `dimailin.com/_a/*` route with
   PREFIX stripping). The local proof runs through `/_a/script.js` and `/_a/api/event`.
-- Sizes: hbcore.wasm 230,995 B raw / 92,683 B gz; Worker upload 254 KiB / 101 KiB gz (`wrangler deploy --dry-run`).
+- Sizes (Rust core): hbcore.wasm 217,491 B raw / 91,841 B gz; Worker upload 241.7 KiB / 100.0 KiB gz (`wrangler deploy --dry-run`).
+  The Zig core it replaced: 230,995 / 92,683 B, 254 / 101 KiB.
 
 ### Local proof (`scripts/local-proof.sh`, demo blog in `demo-blog/`)
 
@@ -102,6 +106,6 @@ then fetches all rollup sections and column ranges in parallel (2 sequential rou
 
 ## Step 2 (open)
 
-Self-host Go binary via wazero (static, chroot, overhead vs native Zig); R2 vs D1 blobs; DELETE vs DROP
+Self-host Go binary via wazero (static, chroot, overhead vs the native Rust CLI); R2 vs D1 blobs; DELETE vs DROP
 trim; lazy compaction; D1 rows read/written per ingest/compaction/view; CPU; browser bytes and latency at
 10k-10M pageviews/month; capacity table with current prices; Vercel/Netlify notes; verdict.
