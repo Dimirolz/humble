@@ -218,17 +218,22 @@ pub enum Mode {
     Merge,
 }
 
+/// What a host has for one day: its segments (all sealed, i.e. disjoint visitor shards with rollups,
+/// or not) and whether uncompacted log events of the day exist.
 #[derive(Clone, Copy, Debug, Default)]
-pub struct DayAvail {
+pub struct DayShape {
     pub day: i64,
-    pub blob: bool,
-    pub rollup: bool,
     pub tail: bool,
+    pub nseg: usize,
+    pub sealed: bool,
 }
 
-pub fn parse_day_avail(doc: &Doc, i: usize) -> Result<DayAvail> {
-    let [day, blob, rollup, tail] = doc.fields(i, ["day", "blob", "rollup", "tail"])?;
-    Ok(DayAvail { day: doc.req_i64(day)?, blob: doc.bool_or(blob, false)?, rollup: doc.bool_or(rollup, false)?, tail: doc.bool_or(tail, false)? })
+impl DayShape {
+    /// Segments that can be read one by one and added up: sealed shards, or a single segment, and no
+    /// tail. Anything else (several time-sliced parts, or a tail) needs a merge first.
+    pub fn additive(&self) -> bool {
+        !self.tail && self.nseg > 0 && (self.sealed || self.nseg == 1)
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -340,14 +345,33 @@ fn table_of(d: DimRef) -> usize {
     }
 }
 
-pub fn mode_for(c: &Compiled, av: DayAvail, use_rollups: bool) -> Mode {
-    if av.tail {
+pub fn mode_for(c: &Compiled, s: DayShape, use_rollups: bool) -> Mode {
+    if !s.additive() {
         return Mode::Merge;
     }
-    if use_rollups && av.rollup && rollup_kind(c, av.day) != RollupKind::None {
+    if use_rollups && s.sealed && rollup_kind(c, s.day) != RollupKind::None {
         return Mode::Rollup;
     }
     Mode::Scan
+}
+
+/// Columns a merge needs from every segment of the day: the merge keys, ts and type (sessions are
+/// derived again), and the dimensions the query filters or groups by (entry/exit pages: the path).
+pub fn merge_cols(c: &Compiled, need: &mut [bool; NCOLS]) {
+    for i in crate::merge::REQUIRED {
+        need[i] = true;
+    }
+    let mut dims = |d: DimRef| {
+        let i = if let DimRef::Row(i) = d { i } else { event::dim::PATH };
+        need[day::dict_col(i)] = true;
+        need[day::codes_col(i)] = true;
+    };
+    for f in &c.filters {
+        dims(f.dim);
+    }
+    if let Group::Dim(g) = c.group {
+        dims(g);
+    }
 }
 
 fn mark(n: &mut [bool; NCOLS], d: DimRef) {
@@ -428,7 +452,6 @@ pub fn rollup_sections(c: &Compiled, day: i64) -> &'static [u32] {
 }
 
 pub fn apply_rollup(c: &Compiled, r: &Rollup, acc: &mut Acc) -> Result<()> {
-    acc.rollup_days += 1;
     for &sec in rollup_sections(c, r.day).get(1..).unwrap_or(&[]) {
         if !r.has[sec as usize - 1] {
             return Err(Error::BadQuery);

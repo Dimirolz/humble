@@ -10,13 +10,16 @@
 extern crate alloc;
 
 pub mod api;
+pub mod codec;
 pub mod day;
 pub mod enc;
 pub mod event;
 pub mod ingest;
 pub mod json;
+pub mod merge;
 pub mod query;
 pub mod rollup;
+pub mod seg;
 pub mod sha256;
 
 /// Every error the core reports; `name()` is the string the host sees (the Zig error names).

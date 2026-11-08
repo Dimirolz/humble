@@ -130,42 +130,106 @@ pub fn build<'a>(d: &Day<'a>) -> Rollup<'a> {
     for k in (1..=NSLOTS).rev() {
         r.suf[k - 1] = r.suf[k] + umax[k - 1];
     }
+    let a = aggregate(d);
     for t in 0..NTABLES {
-        r.tables[t] = build_table(d, t);
+        r.tables[t] = build_table(d, t, &a);
     }
     r
 }
 
-fn build_table<'a>(d: &Day<'a>, t: usize) -> Table<'a> {
+/// Per-visitor and per-session sums, so tables of per-visitor dimensions and of entry/exit pages
+/// are built from visitors or sessions instead of rows (same numbers as the row loop).
+struct Agg {
+    /// per visitor: pageviews, events, sessions with a pageview, their bounces and duration
+    u_pv: Vec<i64>,
+    u_ev: Vec<i64>,
+    u_ses: Vec<i64>,
+    u_bnc: Vec<i64>,
+    u_dur: Vec<i64>,
+    /// per session: events (custom)
+    s_ev: Vec<i64>,
+}
+
+fn aggregate(d: &Day) -> Agg {
+    let (nu, ns) = (d.nusers as usize, d.nsess as usize);
+    let mut a = Agg { u_pv: alloc::vec![0; nu], u_ev: alloc::vec![0; nu], u_ses: alloc::vec![0; nu], u_bnc: alloc::vec![0; nu], u_dur: alloc::vec![0; nu], s_ev: alloc::vec![0; ns] };
+    for u in 0..nu {
+        for s in d.user_sess[u] as usize..d.user_sess[u + 1] as usize {
+            let rows = (d.sess_start[s + 1] - d.sess_start[s]) as i64;
+            let pv = d.sess_pv[s] as i64;
+            a.s_ev[s] = rows - pv;
+            a.u_pv[u] += pv;
+            a.u_ev[u] += rows - pv;
+            if pv > 0 {
+                a.u_ses[u] += 1;
+                a.u_bnc[u] += (pv == 1) as i64;
+                a.u_dur[u] += d.sess_dur[s];
+            }
+        }
+    }
+    a
+}
+
+fn build_table<'a>(d: &Day<'a>, t: usize, a: &Agg) -> Table<'a> {
     let dict = if t == T_ENTRY || t == T_EXIT { &d.dims[event::dim::PATH].dict } else { &d.dims[t].dict };
     let mut m = alloc::vec![Metrics::default(); dict.len()];
-    let mut last_u = alloc::vec![u32::MAX; dict.len()];
-    let mut last_s = alloc::vec![u32::MAX; dict.len()];
-    for u in 0..d.nusers as usize {
-        for s in d.user_sess[u] as usize..d.user_sess[u + 1] as usize {
-            for row in d.sess_start[s] as usize..d.sess_start[s + 1] as usize {
-                let c = if t == T_ENTRY {
-                    d.sess_entry[s]
-                } else if t == T_EXIT {
-                    d.sess_exit[s]
-                } else {
-                    d.code(t, row, u)
-                } as usize;
-                let x = &mut m[c];
-                if d.typ[row] == event::TYPE_PAGEVIEW {
-                    x.pv += 1;
-                    if last_u[c] != u as u32 {
-                        last_u[c] = u as u32;
+    if t == T_ENTRY || t == T_EXIT {
+        // a session has one entry (exit) page: add whole sessions
+        let codes = if t == T_ENTRY { &d.sess_entry } else { &d.sess_exit };
+        let mut last_u = alloc::vec![u32::MAX; dict.len()];
+        for u in 0..d.nusers as usize {
+            for s in d.user_sess[u] as usize..d.user_sess[u + 1] as usize {
+                let x = &mut m[codes[s] as usize];
+                let pv = d.sess_pv[s] as i64;
+                x.ev += a.s_ev[s];
+                if pv > 0 {
+                    x.pv += pv;
+                    if last_u[codes[s] as usize] != u as u32 {
+                        last_u[codes[s] as usize] = u as u32;
                         x.vis += 1;
                     }
-                    if last_s[c] != s as u32 {
-                        last_s[c] = s as u32;
-                        x.ses += 1;
-                        x.bnc += (d.sess_pv[s] == 1) as i64;
-                        x.dur += d.sess_dur[s];
+                    x.ses += 1;
+                    x.bnc += (pv == 1) as i64;
+                    x.dur += d.sess_dur[s];
+                }
+            }
+        }
+    } else if d.dims[t].per_user {
+        for u in 0..d.nusers as usize {
+            let x = &mut m[d.dims[t].codes[u] as usize];
+            x.ev += a.u_ev[u];
+            if a.u_pv[u] > 0 {
+                x.pv += a.u_pv[u];
+                x.vis += 1;
+                x.ses += a.u_ses[u];
+                x.bnc += a.u_bnc[u];
+                x.dur += a.u_dur[u];
+            }
+        }
+    } else {
+        let mut last_u = alloc::vec![u32::MAX; dict.len()];
+        let mut last_s = alloc::vec![u32::MAX; dict.len()];
+        let codes = &d.dims[t].codes;
+        for u in 0..d.nusers as usize {
+            for s in d.user_sess[u] as usize..d.user_sess[u + 1] as usize {
+                for row in d.sess_start[s] as usize..d.sess_start[s + 1] as usize {
+                    let c = codes[row] as usize;
+                    let x = &mut m[c];
+                    if d.typ[row] == event::TYPE_PAGEVIEW {
+                        x.pv += 1;
+                        if last_u[c] != u as u32 {
+                            last_u[c] = u as u32;
+                            x.vis += 1;
+                        }
+                        if last_s[c] != s as u32 {
+                            last_s[c] = s as u32;
+                            x.ses += 1;
+                            x.bnc += (d.sess_pv[s] == 1) as i64;
+                            x.dur += d.sess_dur[s];
+                        }
+                    } else {
+                        x.ev += 1;
                     }
-                } else {
-                    x.ev += 1;
                 }
             }
         }

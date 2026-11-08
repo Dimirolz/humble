@@ -31,10 +31,21 @@ struct Bump {
     end: Cell<usize>,
     /// start of the newest block, so realloc/dealloc of it work in place
     last: Cell<usize>,
+    /// v0.2: freed blocks by power-of-two size class (the next pointer lives in the block), so a call
+    /// that decodes day after day reuses memory instead of growing; hb_reset drops the lists.
+    free: [Cell<usize>; 33],
 }
 
 // SAFETY: wasm32-unknown-unknown without the atomics feature has one thread.
 unsafe impl Sync for Bump {}
+
+const MAX_ALIGN: usize = 16;
+
+/// Size class of a block: blocks of align <= 16 are rounded up to a power of two (at least 16 bytes).
+fn class(size: usize) -> Option<usize> {
+    let s = size.max(16).checked_next_power_of_two()?;
+    Some(s.trailing_zeros() as usize)
+}
 
 impl Bump {
     fn grow_to(&self, need: usize) -> bool {
@@ -69,22 +80,19 @@ impl Bump {
     fn reset(&self) {
         self.next.set(self.base.get());
         self.last.set(0);
+        for f in &self.free {
+            f.set(0);
+        }
     }
 
     fn high_water(&self) -> usize {
         self.end.get()
     }
-}
 
-// SAFETY: every block is fresh memory in [base, end), aligned as requested and disjoint from all
-// live blocks (the bump pointer only moves past handed-out blocks, except when the newest block
-// itself is freed or resized); `reset` is only called by hb_reset when no Rust object of the call is
-// alive (STATE is cleared first).
-unsafe impl GlobalAlloc for Bump {
-    unsafe fn alloc(&self, l: Layout) -> *mut u8 {
+    fn bump(&self, size: usize, align: usize) -> *mut u8 {
         self.init();
-        let start = (self.next.get() + l.align() - 1) & !(l.align() - 1);
-        let Some(end) = start.checked_add(l.size()) else { return core::ptr::null_mut() };
+        let start = (self.next.get() + align - 1) & !(align - 1);
+        let Some(end) = start.checked_add(size) else { return core::ptr::null_mut() };
         if !self.grow_to(end) {
             return core::ptr::null_mut();
         }
@@ -92,16 +100,60 @@ unsafe impl GlobalAlloc for Bump {
         self.last.set(start);
         start as *mut u8
     }
+}
 
-    unsafe fn dealloc(&self, p: *mut u8, _: Layout) {
+// SAFETY: every block is fresh memory in [base, end), aligned as requested and disjoint from all
+// live blocks (the bump pointer only moves past handed-out blocks, except when the newest block
+// itself is freed or resized). A freed block of class c (align <= 16) is exactly 1 << c bytes long and
+// 16-aligned, so reusing it for another class-c request is in bounds. `reset` is only called by
+// hb_reset when no Rust object of the call is alive (STATE is cleared first).
+unsafe impl GlobalAlloc for Bump {
+    unsafe fn alloc(&self, l: Layout) -> *mut u8 {
+        if l.align() > MAX_ALIGN {
+            return self.bump(l.size(), l.align());
+        }
+        let Some(c) = class(l.size()) else { return core::ptr::null_mut() };
+        let head = self.free[c].get();
+        if head != 0 {
+            // SAFETY: head is a freed class-c block; its first word holds the next free block
+            self.free[c].set(unsafe { *(head as *const usize) });
+            return head as *mut u8;
+        }
+        self.bump(1 << c, MAX_ALIGN)
+    }
+
+    unsafe fn dealloc(&self, p: *mut u8, l: Layout) {
         if p as usize == self.last.get() {
             self.next.set(self.last.get());
             self.last.set(0);
+            return;
+        }
+        if l.align() > MAX_ALIGN {
+            return; // left behind until hb_reset
+        }
+        if let Some(c) = class(l.size()) {
+            // SAFETY: the block is ours, at least 16 bytes and 16-aligned
+            unsafe { *(p as *mut usize) = self.free[c].get() };
+            self.free[c].set(p as usize);
         }
     }
 
     unsafe fn realloc(&self, p: *mut u8, l: Layout, new_size: usize) -> *mut u8 {
-        if p as usize == self.last.get() {
+        if l.align() <= MAX_ALIGN {
+            if let (Some(c0), Some(c1)) = (class(l.size()), class(new_size)) {
+                if c0 == c1 {
+                    return p;
+                }
+                if p as usize == self.last.get() {
+                    let Some(end) = (p as usize).checked_add(1 << c1) else { return core::ptr::null_mut() };
+                    if !self.grow_to(end) {
+                        return core::ptr::null_mut();
+                    }
+                    self.next.set(end);
+                    return p;
+                }
+            }
+        } else if p as usize == self.last.get() {
             let Some(end) = (p as usize).checked_add(new_size) else { return core::ptr::null_mut() };
             if !self.grow_to(end) {
                 return core::ptr::null_mut();
@@ -109,11 +161,12 @@ unsafe impl GlobalAlloc for Bump {
             self.next.set(end);
             return p;
         }
-        // SAFETY: as GlobalAlloc's default realloc: a new block, copy, the old one is left behind
+        // SAFETY: as GlobalAlloc's default realloc: a new block, copy, free the old one
         unsafe {
             let n = self.alloc(Layout::from_size_align_unchecked(new_size, l.align()));
             if !n.is_null() {
                 core::ptr::copy_nonoverlapping(p, n, l.size().min(new_size));
+                self.dealloc(p, l);
             }
             n
         }
@@ -121,7 +174,7 @@ unsafe impl GlobalAlloc for Bump {
 }
 
 #[global_allocator]
-static ALLOC: Bump = Bump { base: Cell::new(0), next: Cell::new(0), end: Cell::new(0), last: Cell::new(0) };
+static ALLOC: Bump = Bump { base: Cell::new(0), next: Cell::new(0), end: Cell::new(0), last: Cell::new(0), free: [const { Cell::new(0) }; 33] };
 
 #[panic_handler]
 fn panic(_: &core::panic::PanicInfo) -> ! {
