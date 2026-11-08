@@ -47,7 +47,7 @@ const fromWork = (w: string) => {
 const saltCache = new Map<number, string>();
 
 export interface StepStats {
-  action: "idle" | "l0" | "merge" | "split" | "seal" | "migrate" | "conflict";
+  action: "idle" | "l0" | "merge" | "split" | "seal" | "rollup" | "migrate" | "conflict";
   site?: string;
   day?: number;
   inputs: number;
@@ -138,18 +138,28 @@ export class Engine {
     return (await this.st.getState()) ?? { version: 0, body: { v: 2, logPos: null, seq: 1, lastPartUs: 0, drainedUs: 0, work: [] } };
   }
 
+  private prefix = 0;
+  /** Physical chunks that lead every object: META and the rollup sections (from the core's layout). */
+  rollupPrefix(): number {
+    if (!this.prefix) {
+      const info = this.core.call(OP.info, {}).json as { ncols: number; phys: number[] };
+      while (this.prefix < info.phys.length && info.phys[this.prefix] >= info.ncols) this.prefix++;
+    }
+    return this.prefix;
+  }
+
   private hit(point: string) {
     if (this.hook) this.hook(point);
   }
 
-  private async putSegs(site: string, day: number, r: { json: any; bufs: Uint8Array[] }, segsJson: SegReply[], seq: number): Promise<Seg[]> {
+  private async putSegs(site: string, day: number, r: { json: any; bufs: Uint8Array[] }, segsJson: SegReply[], seq: number, rollupOnly = false): Promise<Seg[]> {
     const out: Seg[] = [];
     for (let i = 0; i < segsJson.length; i++) {
       const j = segsJson[i];
       const k = await objectKey(site, day, r.bufs[i]);
       await this.st.putObject(k, r.bufs[i]);
       this.hit("put");
-      out.push({ k, len: j.len, offs: j.offs, level: j.level, lo: j.lo, hi: j.hi, tmin: j.tmin, tmax: j.tmax, n: j.n, visitors: j.visitors, sessions: j.sessions, sealed: j.sealed, seq });
+      out.push({ k, len: j.len, offs: j.offs, level: j.level, lo: j.lo, hi: j.hi, tmin: j.tmin, tmax: j.tmax, n: j.n, visitors: j.visitors, sessions: j.sessions, sealed: j.sealed, seq, ...(rollupOnly ? { rollupOnly: true } : {}) });
     }
     return out;
   }
@@ -269,29 +279,35 @@ export class Engine {
     st.day = day;
     const ins = act.inputs;
     const objs: Uint8Array[] = [];
+    const k = act.kind === "rollup" ? this.rollupPrefix() : 0;
     for (const g of ins) {
-      const o = await this.st.getObject(g.k);
+      // a day rollup reads only each shard's meta + rollup chunks (one Range read: they lead the object)
+      const o = await this.st.getObject(g.k, k ? [[g.offs[0], g.offs[k] - g.offs[0]]] : undefined);
       if (!o) throw new Error(`object ${g.k} missing`);
-      objs.push(o[0]);
+      if (k) for (let p = 0; p < k; p++) objs.push(o[0].subarray(g.offs[p] - g.offs[0], g.offs[p + 1] - g.offs[0]));
+      else objs.push(o[0]);
       st.bytesIn += o[0].length;
       st.events += g.n;
     }
     st.inputs = ins.length;
     const level = Math.max(...ins.map((g) => g.level)) + (act.kind === "split" ? 0 : 1);
-    const r = this.core.call(OP.merge, { site, day, level, seal: act.kind === "seal", ranges: act.ranges, codec: this.cfg.codec }, objs);
+    const r = k
+      ? this.core.call(OP.dayRollup, { site, day, codec: this.cfg.codec }, objs)
+      : this.core.call(OP.merge, { site, day, level, seal: act.kind === "seal", ranges: act.ranges, codec: this.cfg.codec }, objs);
     const seq = Math.min(...ins.map((g) => g.seq));
-    const outs = await this.putSegs(site, day, r, r.json.segs, seq);
+    const outs = await this.putSegs(site, day, r, r.json.segs, seq, act.kind === "rollup");
     for (const o of outs) {
       st.outputs++;
       st.outEvents += o.n;
       st.bytesOut += o.len;
     }
-    if (st.outEvents !== st.events) throw new Error(`merge lost events: ${st.events} in, ${st.outEvents} out`);
-    const gone = new Set(ins.map((g) => g.k));
+    if (st.outEvents !== st.events) throw new Error(`${act.kind} lost events: ${st.events} in, ${st.outEvents} out`);
+    // a new day rollup replaces the old one; the shards it summed stay
+    const gone = new Set(act.kind === "rollup" ? row.segs.filter((g) => g.rollupOnly).map((g) => g.k) : ins.map((g) => g.k));
     const keep = row.segs.filter((g) => !gone.has(g.k));
     const segs = [...keep, ...outs].sort((a, b) => a.seq - b.seq || a.lo - b.lo);
     const live = new Set(segs.map((g) => g.k));
-    const trash = [...(s.body.trash ?? []), ...ins.filter((g) => !live.has(g.k)).map((g) => [g.k, now] as [string, number])];
+    const trash = [...(s.body.trash ?? []), ...[...gone].filter((k) => !live.has(k)).map((k) => [k, now] as [string, number])];
     const next: State = { ...s.body, drainedUs, work: s.body.work.filter((w) => !done.includes(w)), trash };
     this.hit("before-commit");
     if (!(await this.st.commit(s.version, next, [{ site, day, segs }]))) return { ...st, action: "conflict", more: true };
@@ -377,18 +393,25 @@ export class Engine {
     return dead.length;
   }
 
-  /** Cron housekeeping: salts past their grace, and once a day a GC of unreferenced objects. */
-  async maintenance(): Promise<{ gc?: number }> {
+  /**
+   * Cron housekeeping: salts past their grace, and once a day a sweep over all day rows that re-queues
+   * days with pending work the work list lost (e.g. day rollups for days sealed by an older version)
+   * and a GC of unreferenced objects.
+   */
+  async maintenance(force = false): Promise<{ gc?: number; requeued?: number }> {
     const now = this.clock.nowUs();
     const s = await this.state();
-    let out: { gc?: number } = {};
-    if (s.version > 0 && now - (s.body.lastGcUs ?? 0) >= GC_EVERY_US) {
-      const next: State = { ...s.body, lastGcUs: now };
+    let out: { gc?: number; requeued?: number } = {};
+    if (s.version > 0 && (force || now - (s.body.lastGcUs ?? 0) >= GC_EVERY_US)) {
+      const rows = await this.st.getDays(null, -1e9, 1e9);
+      const add = rows
+        .filter((r) => !s.body.work.includes(workKey(r.site, r.day)) && planDay(r, s.body.drainedUs >= (r.day + 1) * DAY_US, this.cfg))
+        .map((r) => workKey(r.site, r.day));
+      const next: State = { ...s.body, lastGcUs: now, work: [...s.body.work, ...add] };
       if (await this.st.commit(s.version, next, [])) {
-        const sites = new Set((await this.st.getDays(null, -1e9, 1e9)).map((r) => r.site));
         let n = 0;
-        for (const site of sites) n += await this.gc(site, Math.floor(now / 1000));
-        out = { gc: n };
+        for (const site of new Set(rows.map((r) => r.site))) n += await this.gc(site, Math.floor(now / 1000));
+        out = { gc: n, requeued: add.length };
       }
     }
     if (this.cfg.testMode) return out; // test data lives in the past; its salts must survive
@@ -398,7 +421,7 @@ export class Engine {
 }
 
 export interface Action {
-  kind: "merge" | "split" | "seal";
+  kind: "merge" | "split" | "seal" | "rollup";
   inputs: Seg[];
   ranges: [number, number][];
 }
@@ -410,11 +433,16 @@ export function shardRanges(S: number): [number, number][] {
 /** The next step for one day, or null. Pure: the scheduler's whole policy (tests drive it directly). */
 export function planDay(row: DayRow, closed: boolean, cfg: Pick<Config, "mergeEvents" | "mergeFanout">): Action | null {
   if (row.legacy) return null;
-  const segs = [...row.segs].sort((a, b) => a.seq - b.seq);
+  const segs = row.segs.filter((g) => !g.rollupOnly).sort((a, b) => a.seq - b.seq);
   if (!segs.length) return null;
   const M = cfg.mergeEvents;
   if (closed) {
-    if (segs.every((g) => g.sealed)) return null; // one seal generation: disjoint shards
+    if (segs.every((g) => g.sealed)) {
+      // disjoint sealed shards: sum their rollups into one day rollup (the dashboard then reads one
+      // rollup per day instead of one per shard); rebuilt when late events re-sealed the shards
+      if (segs.length > 1 && !currentDayRollup(row)) return { kind: "rollup", inputs: segs, ranges: [] };
+      return null;
+    }
     const total = segs.reduce((a, g) => a + g.n, 0);
     const S = Math.max(1, Math.ceil(total / M));
     // many small parts: merge them before splitting (one split per part would cost a run each)
@@ -435,6 +463,15 @@ export function planDay(row: DayRow, closed: boolean, cfg: Pick<Config, "mergeEv
     return null;
   }
   return smallRun(segs, M, cfg.mergeFanout);
+}
+
+/** The day rollup of a row, if it still sums exactly the row's shards (all sealed, same event count). */
+export function currentDayRollup(row: DayRow): Seg | null {
+  const r = row.segs.find((g) => g.rollupOnly);
+  if (!r) return null;
+  const shards = row.segs.filter((g) => !g.rollupOnly);
+  if (shards.length < 2 || !shards.every((g) => g.sealed)) return null;
+  return shards.reduce((a, g) => a + g.n, 0) === r.n ? r : null;
 }
 
 /** The oldest run (contiguous in log order) of at least `fanout` small full-range parts, up to M events. */
@@ -562,8 +599,9 @@ export async function runQueries(core: Core, src: ReadSource, qs: Query[], opts:
   const byDay = new Map<number, Seg[]>();
   for (const r of m.rows) {
     if (r.site !== site || r.day < d0 || r.day > d1) continue;
-    let segs = [...r.segs].sort((a, b) => a.seq - b.seq || a.lo - b.lo);
-    if (opts.window) segs = segs.filter((g) => g.tmax >= from && g.tmin < to);
+    const dr = currentDayRollup(r);
+    let segs = r.segs.filter((g) => !g.rollupOnly || g === dr).sort((a, b) => a.seq - b.seq || a.lo - b.lo);
+    if (opts.window) segs = segs.filter((g) => !g.rollupOnly && g.tmax >= from && g.tmin < to); // the day rollup stands for all shards
     if (segs.length) byDay.set(r.day, segs);
   }
   const tail = opts.tail ?? (await src.tail(site, m.logPos));
@@ -576,9 +614,9 @@ export async function runQueries(core: Core, src: ReadSource, qs: Query[], opts:
   }
   const queries = qs.map((q) => ({ ...q, spans: tzSpans(q.tz, q.from, q.to) }));
   const all = [...new Set<number>([...byDay.keys(), ...tailByDay.keys()])].sort((a, b) => a - b);
-  const days = all.map((d) => ({ day: d, tail: tailByDay.has(d), segs: (byDay.get(d) ?? []).map((g) => ({ sealed: g.sealed })) }));
+  const days = all.map((d) => ({ day: d, tail: tailByDay.has(d), segs: (byDay.get(d) ?? []).map((g) => (g.rollupOnly ? { sealed: true, rollup_only: true } : { sealed: g.sealed })) }));
   const useRollups = opts.useRollups ?? true;
-  const plan = core.call(OP.plan, { queries, days, use_rollups: useRollups }).json.days as { day: number; tail: boolean; segs: { sealed: boolean; chunks: number[] }[] }[];
+  const plan = core.call(OP.plan, { queries, days, use_rollups: useRollups }).json.days as { day: number; tail: boolean; segs: { sealed: boolean; rollup_only?: boolean; chunks: number[] }[] }[];
   const parts = await Promise.all(
     plan.map(async (p) => {
       const segs = byDay.get(p.day) ?? [];

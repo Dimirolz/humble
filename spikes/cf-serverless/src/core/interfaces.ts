@@ -31,6 +31,7 @@ export interface Seg {
   sessions: number;
   sealed: boolean; // a visitor shard of a closed day, with rollups
   seq: number; // log order of the segment's first event (merges keep log order on ties)
+  rollupOnly?: boolean; // the day rollup: summed rollups of a closed day's sealed shards, no columns
 }
 
 /** v0.1 day entry (HBD1 blob + HBR2 rollup in D1 `blobs`), only during the one-shot migration. */

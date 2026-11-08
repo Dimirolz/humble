@@ -76,6 +76,60 @@ impl Default for Rollup<'_> {
     }
 }
 
+/// Sum of rollups of visitor-disjoint slices of one day (visitor shards): every count is additive, since
+/// no visitor or session is in two inputs. Table keys come out sorted.
+pub fn sum<'a>(rs: &[Rollup<'a>]) -> Result<Rollup<'a>> {
+    let mut out = Rollup { day: rs.first().ok_or(Error::BadMessage)?.day, ..Default::default() };
+    for r in rs {
+        if r.day != out.day {
+            return Err(Error::WrongSiteOrDay);
+        }
+        for k in 0..NSLOTS {
+            out.pv_slot[k] += r.pv_slot[k];
+            out.ev_slot[k] += r.ev_slot[k];
+        }
+        for k in 0..=NSLOTS {
+            out.pre[k] += r.pre[k];
+            out.suf[k] += r.suf[k];
+        }
+    }
+    // tables: k-way merge of byte-sorted key lists (every table is built from a sorted dictionary)
+    let mut at: Vec<usize> = alloc::vec![0; rs.len()];
+    for t in 0..NTABLES {
+        if !rs.iter().any(|r| r.has[t]) {
+            continue;
+        }
+        out.has[t] = true;
+        at.iter_mut().for_each(|x| *x = 0);
+        let ins: Vec<&Table> = rs.iter().filter(|r| r.has[t]).map(|r| &r.tables[t]).collect();
+        let o = &mut out.tables[t];
+        loop {
+            let mut min: Option<&'a [u8]> = None;
+            for (i, tb) in ins.iter().enumerate() {
+                if let Some(&k) = tb.keys.get(at[i]) {
+                    if min.is_none_or(|m| k < m) {
+                        min = Some(k);
+                    }
+                }
+            }
+            let Some(k) = min else { break };
+            let mut m = Metrics::default();
+            for (i, tb) in ins.iter().enumerate() {
+                if tb.keys.get(at[i]) == Some(&k) {
+                    m += tb.m[at[i]];
+                    at[i] += 1;
+                    if tb.keys.get(at[i]).is_some_and(|&n| n <= k) {
+                        return Err(Error::BadEncoding); // keys must be strictly increasing
+                    }
+                }
+            }
+            o.keys.push(k);
+            o.m.push(m);
+        }
+    }
+    Ok(out)
+}
+
 pub fn table_index(name: &[u8]) -> Option<usize> {
     match name {
         b"entry_page" => Some(T_ENTRY),
@@ -134,6 +188,7 @@ pub fn build<'a>(d: &Day<'a>) -> Rollup<'a> {
     for t in 0..NTABLES {
         r.tables[t] = build_table(d, t, &a);
     }
+    r.has = [true; NTABLES];
     r
 }
 

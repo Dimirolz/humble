@@ -32,7 +32,8 @@ export class MemoryStorage implements Storage {
     return this.log.length ? Math.max(0, this.log[this.log.length - 1].id - s) : 0;
   }
   async trimLog(upTo: LogPos) {
-    this.log = this.log.filter((x) => x.id > (upTo as number));
+    // like D1: keep the newest compacted record (ids never restart), so readers must honour logPos
+    this.log = this.log.filter((x) => x.id >= (upTo as number));
   }
   async putObject(key: string, bytes: Uint8Array) {
     this.meter.objectPuts++;

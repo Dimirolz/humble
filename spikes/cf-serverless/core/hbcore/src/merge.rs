@@ -268,6 +268,31 @@ mod tests {
     }
 
     #[test]
+    fn shard_bounds_are_half_open() {
+        // visitors whose id prefix sits exactly on a shard boundary belong to the upper shard only
+        let day = 20_000;
+        let mut evs = gen(7, 400, 40, day);
+        let cut = (FULL_HI / 3) as u32;
+        for (i, e) in evs.iter_mut().enumerate() {
+            let mut id = e.user;
+            let p = match i % 4 { 0 => cut - 1, 1 => cut, 2 => cut + 1, _ => prefix(&id) };
+            id[..4].copy_from_slice(&p.to_be_bytes());
+            e.user = id;
+        }
+        let whole = day::build(b"s", day, &evs).unwrap();
+        let a = merge(b"s", day, &[&whole], 0, cut as u64).unwrap();
+        let b = merge(b"s", day, &[&whole], cut, FULL_HI).unwrap();
+        assert_eq!(a.n + b.n, whole.n);
+        assert_eq!(a.nusers + b.nusers, whole.nusers);
+        for u in 0..b.nusers as usize {
+            assert!(prefix(&b.user_id(u)) >= cut);
+        }
+        for u in 0..a.nusers as usize {
+            assert!(prefix(&a.user_id(u)) < cut);
+        }
+    }
+
+    #[test]
     fn merge_of_parts_equals_build() {
         for seed in 1..40u64 {
             let day = 20_000;
@@ -294,6 +319,7 @@ mod tests {
             // shards: the events of the shard's visitors, built alone, give the same bytes; sums add up
             let s = 1 + seed % 5;
             let mut nsum = (0u32, 0u32, 0u32);
+            let mut shard_rollups = Vec::new();
             for j in 0..s {
                 let lo = (j * FULL_HI / s) as u32;
                 let hi = (j + 1) * FULL_HI / s;
@@ -305,9 +331,12 @@ mod tests {
                 }
                 assert_eq!(enc(&sh), enc(&day::build(b"s", day, &mine).unwrap()), "seed {seed} shard {j}");
                 nsum = (nsum.0 + sh.n, nsum.1 + sh.nusers, nsum.2 + sh.nsess);
-                let _ = rollup::build(&sh);
+                shard_rollups.push(rollup::build(&sh));
             }
             assert_eq!(nsum, (whole.n, whole.nusers, whole.nsess));
+            // the day rollup: summed shard rollups == the rollup of the whole day, byte for byte
+            let sum = rollup::sum(&shard_rollups).unwrap();
+            assert_eq!(rollup::encode(&sum).blob, rollup::encode(&rollup::build(&whole)).blob, "seed {seed} day rollup");
         }
     }
 

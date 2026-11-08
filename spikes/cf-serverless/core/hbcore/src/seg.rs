@@ -176,18 +176,31 @@ pub fn encode(d: &Day, r: Option<&Rollup>, level: u32, lo: u32, hi: u64, codec: 
         nsess: d.nsess,
         rollup: r.is_some(),
     };
+    assemble(Some(&de), re.as_ref(), &meta, codec)
+}
+
+/// A rollup-only segment ("day rollup"): the summed rollup of a closed day's visitor shards, no columns.
+pub fn encode_rollup_only(r: &Rollup, meta: Meta, codec: u8) -> Encoded {
+    let re = rollup::encode(r);
+    assemble(None, Some(&re), &Meta { rollup: true, ..meta }, codec)
+}
+
+fn assemble(de: Option<&day::Encoded>, re: Option<&rollup::Encoded>, meta: &Meta, codec: u8) -> Encoded {
+    let meta = *meta;
     let mut mb = Vec::new();
     put_meta(&mut mb, &meta);
-    let mut obj: Vec<u8> = Vec::with_capacity(DIR_LEN + de.blob.len() / 2);
+    let mut obj: Vec<u8> = Vec::with_capacity(DIR_LEN + de.map_or(0, |x| x.blob.len()) / 2);
     obj.resize(DIR_LEN, 0);
     let mut offs = [0u32; NCH + 1];
     for (p, &l) in PHYS.iter().enumerate() {
         offs[p] = obj.len() as u32;
         let l = l as usize;
         if l < NCOLS {
-            codec::put(&mut obj, &de.blob[de.offs[l] as usize..de.offs[l + 1] as usize], codec);
+            if let Some(de) = de {
+                codec::put(&mut obj, &de.blob[de.offs[l] as usize..de.offs[l + 1] as usize], codec);
+            }
         } else if l < META {
-            if let Some(re) = &re {
+            if let Some(re) = re {
                 let s = l - NCOLS;
                 codec::put(&mut obj, &re.blob[re.offs[s] as usize..re.offs[s + 1] as usize], codec);
             }

@@ -1,9 +1,11 @@
 #!/bin/sh
-# Local end-to-end proof of v0.1 (no Cloudflare account): wrangler dev must be running on :8787 with the
+# Local end-to-end proof of v0.2 (no Cloudflare account): wrangler dev must be running on :8787 with the
 # production vars (no TEST_MODE) and DASHBOARD_TOKEN=$TOKEN in .dev.vars; the demo blog is served on :4321.
 # Drives headless Chrome (agent-browser) on desktop and phone viewports through the fake blog with
 # referrers, UTMs, SPA navigations, back button and a custom event; checks bot filtering and the site
-# allow-list; runs the cron; prints what the API reports and takes a phone-width dashboard screenshot.
+# allow-list; runs the cron and the compaction steps (part, seal, R2 object); prints what the API reports,
+# computes the dashboard's default view in headless Chrome (Store + Wasm over /api/bundle and /api/o/) and
+# takes a phone-width dashboard screenshot.
 set -e
 TOKEN=${TOKEN:-test-token}
 W=http://127.0.0.1:8787
@@ -53,9 +55,13 @@ post "$CHROME_UA" '{"d":"someone-else.com","u":"https://someone-else.com/"}'
 
 echo "== realtime before compaction (from the D1 log tail)"
 curl -s "$W/api/realtime?site=dimailin.com" -H "authorization: Bearer $TOKEN"; echo
-echo "== cron (compaction) via --test-scheduled"
-curl -s "$W/cdn-cgi/handler/scheduled?cron=7+*+*+*+*" >/dev/null; sleep 2
-echo "== realtime after compaction (today's blob)"
+echo "== cron (one step per minute) via --test-scheduled: nothing to cut yet (N=2000 events or T=15 min)"
+curl -s "$W/cdn-cgi/handler/scheduled?cron=*+*+*+*+*" >/dev/null; sleep 1
+curl -s "$W/api/manifest" -H "authorization: Bearer $TOKEN" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const m=JSON.parse(s);console.log("segments:",(m.rows??[]).reduce((a,r)=>a+r.segs.length,0))})'
+echo "== owner-forced steps (POST /api/compact?force=1): cut the part now, then the cron's steps"
+curl -s -X POST "$W/api/compact?force=1&steps=20" -H "authorization: Bearer $TOKEN"; echo
+curl -s "$W/api/manifest" -H "authorization: Bearer $TOKEN" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const m=JSON.parse(s);for(const r of m.rows??[])console.log(r.site,r.day,r.segs.map(g=>`${g.k} n=${g.n} sealed=${!!g.sealed} chunks=${g.offs.length-1}`).join("; "))})'
+echo "== realtime after compaction (today's part from R2)"
 curl -s "$W/api/realtime?site=dimailin.com" -H "authorization: Bearer $TOKEN"; echo
 echo "== totals and top lists, today in the site time zone"
 NOW=$(date +%s)000000
@@ -69,6 +75,12 @@ curl -s -X POST $W/api/query -H "authorization: Bearer $TOKEN" --data "{\"querie
  {\"id\":\"country\",\"site\":\"dimailin.com\",\"from\":$((NOW-86400000000)),\"to\":$((NOW+60000000)),\"group_by\":\"country\"},
  {\"id\":\"events\",\"site\":\"dimailin.com\",\"from\":$((NOW-86400000000)),\"to\":$((NOW+60000000)),\"group_by\":\"event_name\",\"order_by\":\"events\"}]}" \
  | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{for(const r of JSON.parse(s).results)console.log(r.id.padEnd(8),JSON.stringify(r.rows.map(x=>r.id==="totals"?{pv:x.pageviews,vis:x.visitors,ses:x.sessions,bounces:x.bounces,ev:x.events}:[x.key,x.pageviews,x.visitors,x.events])))})'
+
+echo "== the dashboard's default view, computed in the browser (Store over /api/bundle + /api/o/ Ranges)"
+budget
+node napkin/build.mjs >/dev/null
+node napkin/run.mjs "$CHROME" "$W" '[{"q":"path=browser&days=1&end='"$(TZ=${SITE_TZ:-UTC} date +%F)"'&site=dimailin.com","net":"none","cpu":1,"warm":1}]' 1 \
+ | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{for(const l of s.trim().split("\n")){const x=JSON.parse(l);console.log(x.phase,x.error??"",JSON.stringify({pv:x.totals?.pageviews,vis:x.totals?.visitors,ses:x.totals?.sessions,ev:x.totals?.events,bytes:x.meter?.bytes,ranges:x.meter?.rangeRequests,idb:x.meter?.idbBytes}))}})'
 
 echo "== phone-width dashboard screenshot -> docs/dashboard-phone.png"
 budget

@@ -11,7 +11,7 @@
 // object exists, and GC leaves exactly the live objects.
 import { readFileSync, writeFileSync } from "node:fs";
 import { Core } from "../src/core/wasm.ts";
-import { Engine, runQueries, storageSource } from "../src/core/engine.ts";
+import { Engine, runQueries, storageSource, currentDayRollup } from "../src/core/engine.ts";
 import { MemoryStorage } from "../src/adapters/memory/storage.ts";
 import { defaultConfig } from "../src/core/interfaces.ts";
 
@@ -63,17 +63,6 @@ await flush();
 now = Math.max(now, lines[cut - 1]?.ts ?? 0) + 1;
 eng.hook = null;
 for (const s of await eng.compactAll(100_000, now, true)) acts[s.action] = (acts[s.action] ?? 0) + 1;
-{
-  const rows = await st.getDays(null, -1e9, 1e9);
-  const live = new Set(rows.flatMap((r) => r.segs.map((g) => g.k)));
-  const counted = rows.reduce((a, r) => a + r.segs.reduce((b, g) => b + g.n, 0), 0) + (await st.logPending((await st.getState())?.body.logPos ?? null));
-  for (const k of live) if (!st.objects.has(k)) throw new Error("live object missing: " + k);
-  const before = st.objects.size;
-  for (const site of new Set(rows.map((r) => r.site))) await eng.gc(site, Date.now() + 7_200_000);
-  if (st.objects.size !== live.size) throw new Error(`gc left ${st.objects.size} objects, ${live.size} live`);
-  acts.orphans_gc = before - live.size;
-  acts.counted = counted;
-}
 for (let i = cut; i < lines.length; i += 1000) n += await eng.ingestMany(lines.slice(i, i + 1000));
 const t1 = performance.now();
 const qs = JSON.parse(readFileSync(qf, "utf8"));
@@ -94,6 +83,36 @@ for (const q of qs) {
 }
 writeFileSync(outf, JSON.stringify(out));
 const days = await st.getDays(null, -1e9, 1e9);
-const shape = { days: days.length, sealed_days: days.filter((d) => d.segs.length && d.segs.every((g) => g.sealed)).length, multi_shard_days: days.filter((d) => d.segs.filter((g) => g.sealed).length > 1).length, open_days: days.filter((d) => d.segs.some((g) => !g.sealed)).length, segs: days.reduce((a, d) => a + d.segs.length, 0) };
+const shape = { day_rollups: days.filter((d) => currentDayRollup(d)).length, days: days.length, sealed_days: days.filter((d) => d.segs.length && d.segs.every((g) => g.sealed)).length, multi_shard_days: days.filter((d) => d.segs.filter((g) => g.sealed).length > 1).length, open_days: days.filter((d) => d.segs.some((g) => !g.sealed)).length, segs: days.reduce((a, d) => a + d.segs.length, 0) };
 if (rest.includes("--states")) writeFileSync(rest[rest.indexOf("--states") + 1], JSON.stringify(days.map((d) => ({ day: d.day, segs: d.segs.map((g) => ({ n: g.n, level: g.level, lo: g.lo, hi: g.hi, sealed: g.sealed })) }))));
+// invariants (after the queries: the extra ticks below close the open days)
+{
+  const rows = await st.getDays(null, -1e9, 1e9);
+  const live = new Set(rows.flatMap((r) => r.segs.map((g) => g.k)));
+  const counted = rows.reduce((a, r) => a + r.segs.reduce((b, g) => b + g.n, 0), 0) + (await st.logPending((await st.getState())?.body.logPos ?? null));
+  for (const k of live) if (!st.objects.has(k)) throw new Error("live object missing: " + k);
+  const before = st.objects.size;
+  const trash = new Set((await eng.state()).body.trash?.map(([k]) => k) ?? []);
+  for (const site of new Set(rows.map((r) => r.site))) await eng.gc(site, Date.now() + 7_200_000);
+  for (const k of st.objects.keys()) if (!live.has(k) && !trash.has(k)) throw new Error("gc left an orphan: " + k);
+  for (const k of trash) if (!st.objects.has(k)) throw new Error("gc deleted a trashed object in its grace period: " + k);
+  // later ticks may close the open day (more work, more trash); once idle, a tick after the grace empties the trash
+  await eng.compactAll(100_000, now + 16 * 60_000_000);
+  await eng.compactAll(100_000, now + 32 * 60_000_000);
+  {
+    // closed days end sealed, and multi-shard days carry a current day rollup
+    const closedBefore = Math.floor((now + 32 * 60_000_000 - 60_000_000) / 86_400_000_000);
+    for (const r of await st.getDays(null, -1e9, closedBefore - 1)) {
+      const shards = r.segs.filter((g) => !g.rollupOnly);
+      if (!shards.every((g) => g.sealed)) throw new Error(`closed day ${r.day} not sealed`);
+      if (shards.length > 1 && !currentDayRollup(r)) throw new Error(`closed day ${r.day} has no current day rollup`);
+    }
+    const live2 = new Set((await st.getDays(null, -1e9, 1e9)).flatMap((r) => r.segs.map((g) => g.k)));
+    const extra = [...st.objects.keys()].filter((k) => !live2.has(k));
+    if (extra.length) throw new Error(`after the grace: ${extra.length} unreferenced objects ${extra.slice(0, 3)}; trash ${JSON.stringify((await eng.state()).body.trash)}`);
+  }
+  acts.orphans_gc = before - live.size - trash.size;
+  acts.trashed_at_end = trash.size;
+  acts.counted = counted;
+}
 console.error(JSON.stringify({ crashes, ingested: n, log_left: st.log.length, steps: acts, ...shape, objects: st.objects.size, ingest_compact_ms: Math.round(t1 - t0), query_ms: Math.round(performance.now() - t1), ...paths, wasm_mib: core.memoryBytes / 1048576 }));

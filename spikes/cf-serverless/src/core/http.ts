@@ -170,6 +170,7 @@ export async function handle(req: Request, p: Platform): Promise<Response | null
     if (cfg.testMode && url.searchParams.has("now")) now = +url.searchParams.get("now")!;
     const n = Math.min(10_000, Math.max(1, +(url.searchParams.get("steps") ?? 1) || 1));
     const force = url.searchParams.get("force") === "1";
+    if (url.searchParams.get("maintenance") === "1") return json(await eng.maintenance(true), 200, meterHeaders(p));
     const runs = await eng.compactAll(n, now, force);
     return json({ ...runs[runs.length - 1], runs: runs.length > 1 ? runs.length : undefined }, 200, meterHeaders(p));
   }

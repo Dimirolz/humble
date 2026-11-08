@@ -774,4 +774,15 @@ mod tests {
         assert_eq!(bucket_key(1741000000000000 / 3_600_000_000 * 3_600_000_000), b"2025-03-03T11:00");
         assert_eq!(floor_local(0, WEEK_US), -3 * DAY_US);
     }
+
+    /// A span's end is exclusive: the instant of a DST change already has the new offset.
+    #[test]
+    fn span_end_exclusive() {
+        let src = br#"{"site":"s","from":0,"to":100,"group_by":"time:hour","spans":[{"end":50,"off":3600000000},{"end":100,"off":7200000000}]}"#;
+        let doc = crate::json::parse(src).unwrap();
+        let c = compile(&doc, 0).unwrap();
+        assert_eq!(c.off_at(49), 3_600_000_000);
+        assert_eq!(c.off_at(50), 7_200_000_000);
+        assert_eq!(c.off_at(100), 7_200_000_000);
+    }
 }
