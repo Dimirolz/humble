@@ -26,6 +26,7 @@ await fetch(`${url}/api/test/stats?site=${site}&reset=1`, { headers: H });
 const t0 = Date.now() + 500;
 const sent: number[] = [];
 const lat: number[] = [];
+const iv: [number, number][] = [];
 let fails = 0;
 await Promise.all(items.map(async (e) => {
   const at = t0 + (e.ts - start) / 1000 / speed;
@@ -36,8 +37,17 @@ await Promise.all(items.map(async (e) => {
   const j = (await r.json()) as any;
   if (!j.ok) fails++;
   lat.push(Date.now() - s);
+  iv.push([s, Date.now()]);
 }));
 await new Promise((r) => setTimeout(r, 1500));
+// the object's in-memory counters do not survive hibernation (a new instance after 10 s idle), so the
+// real billed time is taken from the client side: the union of request lifetimes as the client saw them
+// (an upper bound: it adds the Worker and the local network, a few ms per request)
+iv.sort((a, b) => a[0] - b[0]);
+let clientUnion = 0, ce = -Infinity;
+for (const [a, b] of iv) {
+  if (a > ce) { clientUnion += b - a; ce = b; } else if (b > ce) { clientUnion += b - ce; ce = b; }
+}
 const real = await (await fetch(`${url}/api/test/stats?site=${site}&gates=0`, { headers: H })).json() as any;
 // the same send instants through the virtual-time policy
 const core = await Core.load(new WebAssembly.Module(readFileSync(new URL("../core/hbcore.wasm", import.meta.url))));
@@ -51,7 +61,8 @@ lat.sort((a, b) => a - b);
 const q = (p: number) => lat[Math.min(lat.length - 1, Math.floor(p * lat.length))];
 console.log(JSON.stringify({
   events: items.length, fails, per_s: +(items.length / minutes / 60).toFixed(3),
-  real: { active_ms: real.active_ms["0"], flushes: real.flushes, immediate: real.immediate_flushes, max_batch: real.max_batch, rows_written: real.sql.rows_written, set_alarms: real.set_alarms, alarms: real.alarms, requests: real.requests },
+  client_union_ms: clientUnion,
+  real_object_counters_since_last_wake: { born: real.born, active_ms: real.active_ms["0"], flushes: real.flushes, immediate: real.immediate_flushes, max_batch: real.max_batch, rows_written: real.sql.rows_written, set_alarms: real.set_alarms, alarms: real.alarms, requests: real.requests },
   virtual: { active_ms: virt.active_ms, flushes: virt.flushes, immediate: virt.immediate_flushes, max_batch: virt.max_batch },
   client_latency_ms: { p50: q(0.5), p90: q(0.9), p99: q(0.99), max: lat[lat.length - 1] },
 }));

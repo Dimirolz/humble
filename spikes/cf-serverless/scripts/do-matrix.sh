@@ -7,16 +7,16 @@ OUT=${TMPDIR:-/tmp}/do-matrix.$$.json
 fail=0
 run() {
   q=$1; e=$2; shift 2
-  if ! timeout 900 node scripts/do-diff.ts $D/ev20k.jsonl $D/$q.json $OUT "$@" 2>$OUT.err; then echo "CRASH $q $*: $(tail -1 $OUT.err | cut -c1-300)"; fail=1; return; fi
+  if ! timeout 300 node scripts/do-diff.ts $D/ev20k.jsonl $D/$q.json $OUT "$@" 2>$OUT.err; then echo "CRASH $q $*: $(tail -1 $OUT.err | cut -c1-300)"; fail=1; [ -n "$FAILFAST" ] && exit 1; return; fi
   r=$($O compare $D/$e.json $OUT | tail -1)
   echo "$q $* -> $r $(tail -1 $OUT.err | python3 -c 'import json,sys; j=json.load(sys.stdin); print({k: j[k] for k in ("acked","lost","counted","restarts","crashes","flushes","alarms")})')"
-  case "$*" in *--restart\ *|*--flush-crash*) ;; *) echo "$r" | grep -q '"diffs":0' || fail=1;; esac
+  case "$*" in *--restart\ *|*--flush-crash*) ;; *) echo "$r" | grep -q '"diffs":0' || { fail=1; [ -n "$FAILFAST" ] && exit 1; };; esac
 }
 for v in A B; do
   run q320 exp --variant $v "$@"
   run q320 exp --variant $v --no-rollups --part 20 --merge 50 --fanout 2 "$@"
-  run qb400 expb --variant $v --tail 2500 --part 20 --merge 50 --fanout 2 "$@"
-  run qc expc --variant $v --tail 2500 --part 7 --merge 30 --fanout 3 "$@"
+  run qb400 expb --variant $v --tail 2500 --tail-steps 3 --part 20 --merge 50 --fanout 2 "$@"
+  run qc expc --variant $v --tail 2500 --tail-steps 5 --part 7 --merge 30 --fanout 3 "$@"
   run q320 exp --variant $v --crash 0.05 --restart-idle 0.05 --seed 3 --part 20 --merge 50 --fanout 2 --tail 300 "$@"
   run q320 exp --variant $v --flush-ms 5000 --crash 0.1 --restart-idle 0.1 --seed 9 --part 20 --merge 50 --fanout 2 --tail 300 "$@"
   # lossy faults: only the counting invariant (acked = counted) must hold; the diff vs the oracle is expected

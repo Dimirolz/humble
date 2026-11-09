@@ -1,7 +1,11 @@
 # humble serverless: free blog analytics on Cloudflare, with a core/adapter split
 
-Status: **v0.2 storage on this branch (spikes/cf-serverless-v02), verified locally, not deployed.** v0.1 is
-live on dimailin.com/_a/ from spikes/cf-serverless. Deploy: [DEPLOY.md](DEPLOY.md). Agents: [AGENTS.md](AGENTS.md).
+Status: **DO log on this branch (spikes/cf-serverless-do-log, from v0.2), verified locally, not deployed.**
+The log, manifest and salts move from D1 to one SQLite Durable Object per site; compaction runs from its
+alarm. **Free up to ~2.4M pageviews/month, limited by requests** (v0.2 on D1: ~1.2M, limited by D1 rows written).
+Cost proof, table and durability: [napkin/DO-LOG.md](napkin/DO-LOG.md). Real-account test (designed, not run):
+[docs/do-real-account-test.md](docs/do-real-account-test.md). v0.1 is live on dimailin.com/_a/ from
+spikes/cf-serverless. Deploy: [DEPLOY.md](DEPLOY.md). Agents: [AGENTS.md](AGENTS.md).
 
 Core: Rust (`core/`, `core/build.sh`, details in `core/README.md`), one Wasm module for the Worker, the browser
 and Node.
@@ -173,7 +177,34 @@ v0.1 numbers are from [napkin/README.md](napkin/README.md).
 | D1 rows written per day | ~76k | 82.6k (41.1k ingest + 41.5k trim and manifest) |
 | hbcore.wasm raw / gzip | 217,491 / 91,841 B | 298,356 / 119,790 B |
 
-## Free plan ceiling
+## DO log mode (`wrangler.do.jsonc`, `STORAGE=do`)
+- **Ingest:** the Worker drops bots and unknown sites with its own core call, then makes one RPC to the
+  site's object (`SITELOG.idFromName(site)`), with no retry. The object group-commits with W =
+  `FLUSH_MS` (1 s): the first event after a quiet second is written at once, later ones join a batch
+  committed at lastCommit + W. Each commit is one WAL row written, and the ack is sent only after it.
+  Rows written from ingest are therefore ≤ 86,400/day by construction.
+- **Compaction:** the v0.2 engine, one step per alarm. The alarm is set only when its due time changes.
+  Manifest tables `m_state`/`m_days`, salts, and the WAL live in the object's SQLite.
+- **Objects:** `OBJECTS=r2` (variant A, R2, needs billing enabled) or `OBJECTS=do` (variant B, 1 MB
+  chunk rows in the object's SQLite, no card; 1 GB per object on Free ≈ 3 years at 1M pv/month).
+- **Reads:** through the Worker; one RPC session per HTTP read (1 DO request), plus one per `/api/o`
+  Range on B. Browser Store, bundle and Range protocol are unchanged.
+- **Migration from v0.2:** `POST /api/migrate?site=` in bounded steps (salts, manifest, B objects, D1 log
+  tail). D1 is only read.
+- **Checks:**
+  - differential 0 diffs: Node (both variants, crash fuzz), Worker, Chrome, after migration;
+  - local e2e 9 / 3 / 3 / 1;
+  - DO mutants: `scripts/do-mutants.py`.
+- Busiest day vs the Free limits (A ≈ B):
+
+| pv/month | Worker req | DO req | DO rows written | DO GB-s | first limit |
+|---|---|---|---|---|---|
+| 100k | 4% | 4% | 5% | 0.3% | none |
+| 1M | 41% | 42% | 36% | 10% | none |
+| 1M + spike day (+28.7k) | 70% | 70% | 40% | 14% | none |
+| 3M | 124% | 124% | 66% | 31% | requests |
+
+## Free plan ceiling (v0.2, D1)
 **N ≈ 1.2M pageviews/month; D1 rows written hit 100k/day first.** Each event costs two writes: the log
 insert and its trim. Next is Worker requests (100k/day, one per event) at ~2.4M. D1 reads, R2 operations,
 R2 storage and compaction CPU are far from their limits (napkin/V02.md section 5). The cron uses 190 of

@@ -25,6 +25,12 @@ store tokens.
   `npm run build:core` (= `cd core && ./build.sh`: Rust 1.99.1 via rust-toolchain.toml, wasm32 + wasm-opt -O3;
   it writes `core/hbcore.wasm` in place). Needs rustup and wasm-opt (falls back to `npx binaryen`).
 - `src/core/`: platform-neutral TS (Storage interface, engine, HTTP handlers on Request/Response)
+- `src/adapters/do/` + `src/adapters/cloudflare/do.ts` + `wrangler.do.jsonc`: the DO log mode (one SQLite
+  Durable Object per site: group-commit WAL, manifest, salts, alarm compaction; objects in R2 (A) or in the
+  object (B); `/api/migrate` from v0.2). Cost proof and durability: napkin/DO-LOG.md. Checks:
+  `D=… O=cforacle sh scripts/do-matrix.sh` (Node differential + crash fuzz, both variants),
+  `scripts/do-http.ts` (Worker ingest over HTTP), `scripts/do-load.ts` (virtual-time cost replay, needs
+  `VIRTUAL_TIME=1`), `scripts/do-mutants.py`, `scripts/do-cost-table.py`
 - `src/adapters/cloudflare/`: D1 (log, manifest m_state/m_days, salts) + R2 (segments) storage, worker entry
   (per-minute cron = one compaction step; `/api/o/` Range reads via the Cache API); `migrations/`: D1 schema
 - `dashboard/`: SPA; `store.ts` is the normalized client cache (IndexedDB chunks, decoded-chunk LRU, result cache,
@@ -38,4 +44,6 @@ store tokens.
 ## Checks before committing
 `npm run typecheck`, `cd core && ./build.sh test` (Rust unit tests), and for core/engine changes the differential
 (README "Correctness": `scripts/core-diff.ts` incl. `--crash 0.05 --race`, then the Worker and Chrome) and
-`core/tests/mutants.py`. After a core rebuild, restart `wrangler dev` (it can load a half-written wasm and crash). Headless Chrome is ~160 threads; one browser at a time.
+`core/tests/mutants.py`. After a core rebuild, restart `wrangler dev` (it can load a half-written wasm and crash).
+wrangler dev hot-reloads on any source edit and that resets Durable Objects: run long DO jobs from a frozen copy
+of the spike, and kill servers by pid, never `pkill -f` with a pattern your own shell command contains. Headless Chrome is ~160 threads; one browser at a time.

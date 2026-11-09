@@ -4,7 +4,7 @@
 // file answered from each site's DO storage. Usage:
 //   node scripts/do-diff.ts EVENTS.jsonl QUERIES.json OUT.json [--no-rollups] [--tail N] [--part 300]
 //        [--age-min 15] [--merge 2000] [--fanout 4] [--flush-ms 1000] [--variant A|B] [--seed S]
-//        [--crash P] [--restart-idle P] [--restart P] [--flush-crash P]
+//        [--crash P] [--restart-idle P] [--restart P] [--flush-crash P] [--tail-steps K]
 // Faults: --crash throws at the compaction crash points (object put, before/after the manifest commit,
 // in the DO commit) with probability P (the alarm fails and is retried); --restart-idle replaces the
 // object by a fresh instance over the same SQLite when nothing is pending (hibernation/eviction/deploy);
@@ -124,6 +124,10 @@ for (const sl of logs.values()) {
 for (let i = cut; i < lines.length; i += 1000) await feed(lines.slice(i, i + 1000));
 end = Math.max(end, Math.floor((lines[lines.length - 1]?.ts ?? 0) / 1000)) + flushMs + 1;
 for (const sl of logs.values()) await sl.advanceTo(end);
+// --tail-steps K: K compaction steps into the tail, so a WAL row is partly consumed when the queries run
+// (records <= logPos still in the open row: every reader must skip them)
+const tailSteps = arg("--tail-steps", 0);
+if (tailSteps) for (const sl of logs.values()) await sl.compact(end * 1000, tailSteps, false, false);
 const t1 = performance.now();
 
 // invariants: every acknowledged event is counted exactly once (segments + WAL tail), nothing else

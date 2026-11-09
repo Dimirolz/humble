@@ -47,7 +47,7 @@ for name, f, a, b in [("baseline", None, None, None)] + M:
         assert s.count(a) == 1, (name, s.count(a))
         open(p, "w").write(s.replace(a, b))
     t0 = time.time()
-    r = sh(f"cd {sp} && TMPDIR={W} timeout 1800 sh scripts/do-matrix.sh")
+    r = sh(f"cd {sp} && TMPDIR={W} FAILFAST={1 if f else ''} timeout 1800 sh scripts/do-matrix.sh")
     fails = [l for l in r.stdout.splitlines() if l.startswith("CRASH") or ('"diffs":0' not in l and "->" in l and "--restart " not in l and "--flush-crash" not in l)]
     caught = r.returncode != 0
     res.append((name, "CAUGHT" if caught else "escaped", (fails[0] if fails else r.stdout.strip().splitlines()[-1] if r.stdout.strip() else r.stderr[-200:])[:240], round(time.time() - t0)))
