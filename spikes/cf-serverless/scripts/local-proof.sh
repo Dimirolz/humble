@@ -1,7 +1,10 @@
 #!/bin/sh
 # Local end-to-end proof of v0.2 (no Cloudflare account): wrangler dev must be running on :8787 with the
 # production vars (no TEST_MODE) and DASHBOARD_TOKEN=$TOKEN in .dev.vars; the demo blog is served on :4321.
-# Build the assets BEFORE starting wrangler dev (it does not pick up new files in public/):
+# Build the assets BEFORE starting wrangler dev (it does not pick up new files in public/). v0.3 production
+# layout (wrangler.jsonc, DO log; assets under /_a/):
+#   npm run build:prod && node napkin/build.mjs --prefix /_a
+# v0.2 D1 mode (wrangler.d1.jsonc; assets at the root): PREFIX= sh scripts/local-proof.sh after
 #   npm run build:dashboard && node napkin/build.mjs
 # Drives headless Chrome (agent-browser) on desktop and phone viewports through the fake blog with
 # referrers, UTMs, SPA navigations, back button and a custom event; checks bot filtering and the site
@@ -11,6 +14,7 @@
 set -e
 TOKEN=${TOKEN:-test-token}
 W=http://127.0.0.1:8787
+P=${PREFIX-/_a}  # where the dashboard and the napkin page are served
 cd "$(dirname "$0")/.."
 TMP=$(mktemp -d)
 RULES="--host-resolver-rules=MAP *.test 127.0.0.1"
@@ -80,7 +84,7 @@ curl -s -X POST $W/api/query -H "authorization: Bearer $TOKEN" --data "{\"querie
 
 echo "== the dashboard's default view, computed in the browser (Store over /api/bundle + /api/o/ Ranges)"
 budget
-node napkin/run.mjs "$CHROME" "$W" '[{"q":"path=browser&days=1&end='"$(TZ=$(curl -s "$W/api/config" -H "authorization: Bearer $TOKEN" | node -pe 'JSON.parse(require("fs").readFileSync(0)).tz') date +%F)"'&site=dimailin.com","net":"none","cpu":1,"warm":1}]' 1 \
+node napkin/run.mjs "$CHROME" "$W$P" '[{"q":"path=browser&days=1&end='"$(TZ=$(curl -s "$W/api/config" -H "authorization: Bearer $TOKEN" | node -pe 'JSON.parse(require("fs").readFileSync(0)).tz') date +%F)"'&site=dimailin.com","net":"none","cpu":1,"warm":1}]' 1 \
  | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{for(const l of s.trim().split("\n")){const x=JSON.parse(l);console.log(x.phase,x.error??"",JSON.stringify({pv:x.totals?.pageviews,vis:x.totals?.visitors,ses:x.totals?.sessions,ev:x.totals?.events,bytes:x.meter?.bytes,ranges:x.meter?.rangeRequests,idb:x.meter?.idbBytes}))}})'
 
 echo "== phone-width dashboard screenshot -> docs/dashboard-phone.png"
