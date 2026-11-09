@@ -1,9 +1,20 @@
 // The serverless core's orchestration: pure logic over Storage, Clock and the Wasm core. Every
 // JS-hosted target (Cloudflare, Vercel, Netlify, Deno, the browser) runs this file unchanged.
+//
+// v0.2 compaction is an LSM with one bounded step per run (`tick`), so CPU per Worker invocation stays
+// flat at any traffic:
+//   L0     the log becomes one small part per (site, day) when N events wait or the oldest is T old;
+//   merge  an open day's run of small parts (contiguous in log order) becomes one bigger segment (<= M);
+//   seal   a closed day becomes S = ceil(n / M) visitor-range shards with rollups: segments spanning
+//          several shard ranges are split first (one per run), then each range is merged (one per run).
+// Shards of a sealed day are additive (visitor ids rotate daily, sessions stay inside a visitor), so
+// rollups stay exact. Each step writes its objects (content-hash keys) before the atomic manifest commit
+// that swaps them in; the log is trimmed only after the commit, so a crash anywhere neither loses nor
+// double-counts an event, and a retried step rewrites the very same keys.
 import { Core, OP, CoreError, frame } from "./wasm.ts";
 import { tzSpans } from "./tz.ts";
-import type { Storage, Clock, Config, Manifest, DayEntry, LogRecord, Versioned } from "./interfaces.ts";
-import { DAY_US } from "./interfaces.ts";
+import type { Storage, Clock, Config, State, DayRow, Seg, LogRecord, LogPos, Versioned } from "./interfaces.ts";
+import { DAY_US, FULL_HI } from "./interfaces.ts";
 
 export interface Facts {
   body: string;
@@ -15,8 +26,54 @@ export interface Facts {
 
 const hex = (b: Uint8Array) => Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
 
+/** content-hash key of an object: site/day/sha256[:16 bytes] */
+export async function objectKey(site: string, day: number, bytes: Uint8Array): Promise<string> {
+  const h = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes as BufferSource));
+  return `${encodeURIComponent(site)}/${day}/${hex(h.subarray(0, 16))}`;
+}
+
+/** events ingested within this margin of a run may still be in flight to the log */
+/** Replaced objects stay readable this long: a browser that loaded the manifest just before a merge still finishes its sync. */
+export const TRASH_GRACE_US = 15 * 60_000_000;
+const GC_EVERY_US = DAY_US;
+const DRAIN_MARGIN_US = 60_000_000;
+const workKey = (site: string, day: number) => site + "\u0000" + day;
+const fromWork = (w: string) => {
+  const i = w.lastIndexOf("\u0000");
+  return { site: w.slice(0, i), day: +w.slice(i + 1) };
+};
+
 // per isolate/process: the day's salt is read once, not per request
 const saltCache = new Map<number, string>();
+
+export interface StepStats {
+  action: "idle" | "l0" | "merge" | "split" | "seal" | "rollup" | "migrate" | "conflict";
+  site?: string;
+  day?: number;
+  inputs: number;
+  outputs: number;
+  events: number; // events read from the log (l0) or in the inputs
+  outEvents: number;
+  bytesIn: number;
+  bytesOut: number;
+  coreMs: number;
+  wallMs: number;
+  more: boolean; // another step has work right now
+}
+
+export interface SegReply {
+  level: number;
+  lo: number;
+  hi: number;
+  tmin: number;
+  tmax: number;
+  n: number;
+  visitors: number;
+  sessions: number;
+  len: number;
+  sealed: boolean;
+  offs: number[];
+}
 
 export class Engine {
   private salts = saltCache;
@@ -24,6 +81,8 @@ export class Engine {
   readonly st: Storage;
   readonly clock: Clock;
   readonly cfg: Config;
+  /** crash injection for tests: called at named points of a step; throwing there simulates a crash */
+  hook: ((point: string) => void) | null = null;
   constructor(core: Core, st: Storage, clock: Clock, cfg: Config) {
     this.core = core;
     this.st = st;
@@ -31,7 +90,7 @@ export class Engine {
     this.cfg = cfg;
   }
 
-  private async salt(day: number): Promise<string> {
+  private salt = async (day: number): Promise<string> => {
     let s = this.salts.get(day);
     if (!s) {
       const b = await this.st.getSalt(day, true);
@@ -41,9 +100,9 @@ export class Engine {
       this.salts.set(day, s);
     }
     return s;
-  }
+  };
 
-  /** One tracker request -> one raw log row. Returns null for bots and unknown sites (still 202 to the client). */
+  /** One tracker request -> one raw log row. Returns rejected for bots and unknown sites (still 202 to the client). */
   async ingest(f: Facts, tsUs = this.clock.nowUs()): Promise<{ site: string; day: number } | { rejected: string }> {
     const day = Math.floor(tsUs / DAY_US);
     const salt = await this.salt(day);
@@ -75,90 +134,366 @@ export class Engine {
     return recs.length;
   }
 
-  async manifest(): Promise<Versioned<Manifest>> {
-    return (await this.st.getManifest()) ?? { version: 0, body: { v: 1, logPos: null, sites: {} } };
+  async state(): Promise<Versioned<State>> {
+    return (await this.st.getState()) ?? { version: 0, body: { v: 2, logPos: null, seq: 1, lastPartUs: 0, drainedUs: 0, work: [] } };
   }
 
-  /**
-   * Folds up to cfg.compactBatch raw events into their (site, day) blobs and rollups, then swaps the
-   * manifest atomically and trims the log. Crash-safe: blobs are immutable and new keys are written
-   * before the manifest points at them; the log is trimmed only after the swap.
-   */
-  async compact(): Promise<CompactStats> {
-    const t0 = Date.now();
-    const cm0 = this.core.coreMs;
-    const m = await this.manifest();
-    const { recs, pos } = await this.st.readLog(m.body.logPos, this.cfg.compactBatch);
-    const stats: CompactStats = { events: recs.length, days: 0, more: false, conflict: false, coreMs: 0, wallMs: 0, blobBytes: 0 };
-    if (recs.length === 0) return stats;
-    const groups = new Map<string, LogRecord[]>();
-    for (const r of recs) {
-      const k = r.site + "\u0000" + r.day;
-      let g = groups.get(k);
-      if (!g) groups.set(k, (g = []));
-      g.push(r);
+  private prefix = 0;
+  /** Physical chunks that lead every object: META and the rollup sections (from the core's layout). */
+  rollupPrefix(): number {
+    if (!this.prefix) {
+      const info = this.core.call(OP.info, {}).json as { ncols: number; phys: number[] };
+      while (this.prefix < info.phys.length && info.phys[this.prefix] >= info.ncols) this.prefix++;
     }
-    const next: Manifest = structuredClone(m.body);
-    next.logPos = pos;
-    const written: string[] = [];
-    const replaced: string[] = [];
-    const tag = Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
-    for (const [k, g] of groups) {
-      const [site, dayS] = k.split("\u0000");
-      const day = +dayS;
-      const old = m.body.sites[site]?.days[day];
-      const oldBlob = old ? ((await this.st.getBlob(old.blob))?.[0] ?? null) : null;
-      if (old && !oldBlob) throw new Error(`blob ${old.blob} missing`);
-      const r = this.core.call(OP.compact, { site, day }, [oldBlob ?? new Uint8Array(0), frame(g.map((x) => x.data))]);
-      const base = `${encodeURIComponent(site)}/${day}/${tag}`;
-      await this.st.putBlob(base + ".d", r.bufs[0]);
-      await this.st.putBlob(base + ".r", r.bufs[1]);
-      written.push(base + ".d", base + ".r");
-      if (old) replaced.push(old.blob, old.rollup);
-      const e: DayEntry = { blob: base + ".d", size: r.bufs[0].length, offs: r.json.offs, rollup: base + ".r", rsize: r.bufs[1].length, roffs: r.json.roffs, n: r.json.n, visitors: r.json.visitors, sessions: r.json.sessions };
-      (next.sites[site] ??= { days: {} }).days[day] = e;
-      stats.days++;
-      stats.blobBytes += r.bufs[0].length + r.bufs[1].length;
-    }
-    if (!(await this.st.casManifest(m.version, next))) {
-      await this.st.deleteBlobs(written);
-      return { ...stats, conflict: true, more: true };
-    }
-    await this.st.trimLog(pos, this.clock.nowUs());
-    if (replaced.length) await this.st.deleteBlobs(replaced);
-    stats.more = recs.length >= this.cfg.compactBatch;
-    stats.coreMs = this.core.coreMs - cm0;
-    stats.wallMs = Date.now() - t0;
-    return stats;
+    return this.prefix;
   }
 
-  /** Runs compaction until the log is drained (cron; lazy triggers call compact() once). */
-  async compactAll(maxRuns = 50): Promise<CompactStats[]> {
-    const out: CompactStats[] = [];
-    for (let i = 0; i < maxRuns; i++) {
-      const s = await this.compact();
-      out.push(s);
-      if (!s.more) break;
+  private hit(point: string) {
+    if (this.hook) this.hook(point);
+  }
+
+  private async putSegs(site: string, day: number, r: { json: any; bufs: Uint8Array[] }, segsJson: SegReply[], seq: number, rollupOnly = false): Promise<Seg[]> {
+    const out: Seg[] = [];
+    for (let i = 0; i < segsJson.length; i++) {
+      const j = segsJson[i];
+      const k = await objectKey(site, day, r.bufs[i]);
+      await this.st.putObject(k, r.bufs[i]);
+      this.hit("put");
+      out.push({ k, len: j.len, offs: j.offs, level: j.level, lo: j.lo, hi: j.hi, tmin: j.tmin, tmax: j.tmax, n: j.n, visitors: j.visitors, sessions: j.sessions, sealed: j.sealed, seq, ...(rollupOnly ? { rollupOnly: true } : {}) });
     }
     return out;
   }
 
-  async maintenance(): Promise<void> {
-    if (this.cfg.testMode) return; // test data lives in the past; its salts must survive
-    const today = Math.floor(this.clock.nowUs() / DAY_US);
-    await this.st.dropSaltsBefore(today - this.cfg.saltGraceDays);
+  /**
+   * One bounded unit of compaction work: a one-shot v0.1 migration step, an L0 part (if N events or T
+   * time are due), or one merge/split/seal step of a day. `now` overrides the clock (test replays).
+   */
+  async tick(nowUs = this.clock.nowUs()): Promise<StepStats> {
+    const t0 = Date.now();
+    const cm0 = this.core.coreMs;
+    let s = await this.state();
+    if (s.body.trash?.some(([, t]) => nowUs - t >= TRASH_GRACE_US)) s = await this.emptyTrash(s, nowUs);
+    let r: StepStats;
+    if (s.version === 0 && this.st.legacyManifest && (await this.st.legacyManifest())) r = await this.migrateStart(s);
+    else if (s.body.work.some((w) => w.startsWith("legacy\u0000"))) r = await this.migrateDay(s);
+    else {
+      const pending = await this.st.logPending(s.body.logPos);
+      if (pending >= this.cfg.partEvents || (pending > 0 && nowUs - s.body.lastPartUs >= this.cfg.partAgeUs)) r = await this.l0(s, nowUs);
+      // an empty log means everything ingested before now (minus in-flight margin) is in segments
+      else r = await this.dayStep(s, pending === 0 ? Math.max(s.body.drainedUs, nowUs - DRAIN_MARGIN_US) : s.body.drainedUs, nowUs);
+    }
+    r.coreMs = this.core.coreMs - cm0;
+    r.wallMs = Date.now() - t0;
+    return r;
+  }
+
+  /** Runs steps until there is nothing due (tests, `npm run` tools); the cron and lazy triggers call tick() once. */
+  async compactAll(maxRuns = 10_000, nowUs?: number, force = false): Promise<StepStats[]> {
+    const out: StepStats[] = [];
+    for (let i = 0; i < maxRuns; i++) {
+      const now = nowUs ?? this.clock.nowUs();
+      let s = await this.tick(now);
+      if (s.action === "idle" && force) {
+        // drain the log regardless of N/T
+        const st = await this.state();
+        if ((await this.st.logPending(st.body.logPos)) > 0) s = await this.l0(st, now);
+      }
+      out.push(s);
+      if (s.action === "idle") break;
+    }
+    return out;
+  }
+
+  private empty(action: StepStats["action"]): StepStats {
+    return { action, inputs: 0, outputs: 0, events: 0, outEvents: 0, bytesIn: 0, bytesOut: 0, coreMs: 0, wallMs: 0, more: false };
+  }
+
+  /** L0: up to N log events -> one unsealed part per (site, day), appended to the day rows. */
+  async l0(s: Versioned<State>, nowUs: number): Promise<StepStats> {
+    const st = this.empty("l0");
+    const { recs, pos } = await this.st.readLog(s.body.logPos, this.cfg.partEvents);
+    st.events = recs.length;
+    if (!recs.length) return { ...st, action: "idle" };
+    const groups = new Map<string, LogRecord[]>();
+    for (const r of recs) {
+      const k = workKey(r.site, r.day);
+      let g = groups.get(k);
+      if (!g) groups.set(k, (g = []));
+      g.push(r);
+    }
+    const next: State = structuredClone(s.body);
+    next.logPos = pos;
+    next.lastPartUs = nowUs;
+    let tmax = 0;
+    const rows: DayRow[] = [];
+    for (const [k, g] of groups) {
+      const { site, day } = fromWork(k);
+      const r = this.core.call(OP.part, { site, day, codec: this.cfg.codec }, [frame(g.map((x) => x.data))]);
+      const seg = (await this.putSegs(site, day, r, [r.json], next.seq++))[0];
+      st.outputs++;
+      st.outEvents += seg.n;
+      st.bytesOut += seg.len;
+      tmax = Math.max(tmax, seg.tmax);
+      const row = (await this.st.getDay(site, day)) ?? { site, day, segs: [] };
+      row.segs.push(seg);
+      rows.push(row);
+      if (!next.work.includes(k)) next.work.push(k);
+    }
+    const drained = recs.length < this.cfg.partEvents;
+    next.drainedUs = Math.max(s.body.drainedUs, (drained ? nowUs : tmax) - DRAIN_MARGIN_US);
+    this.hit("before-commit");
+    if (!(await this.st.commit(s.version, next, rows))) return { ...st, action: "conflict", more: true };
+    this.hit("after-commit");
+    await this.st.trimLog(pos, nowUs);
+    st.more = !drained;
+    return st;
+  }
+
+  /** One merge/split/seal step on the first day in the work list that has one. */
+  async dayStep(s: Versioned<State>, drainedUs: number, nowUs = this.clock.nowUs()): Promise<StepStats> {
+    const work = [...s.body.work].sort((a, b) => fromWork(a).day - fromWork(b).day);
+    const done: string[] = [];
+    for (let i = 0; i < Math.min(work.length, 4); i++) {
+      const { site, day } = fromWork(work[i]);
+      const row = await this.st.getDay(site, day);
+      const closed = drainedUs >= (day + 1) * DAY_US;
+      const act = row ? planDay(row, closed, this.cfg) : null;
+      if (!act) {
+        if (closed || !row) done.push(work[i]);
+        continue;
+      }
+      return await this.runAction(s, row!, act, done, drainedUs, nowUs);
+    }
+    if (done.length) {
+      const next: State = { ...s.body, drainedUs, work: s.body.work.filter((w) => !done.includes(w)) };
+      await this.st.commit(s.version, next, []);
+      return { ...this.empty("idle"), more: work.length > done.length };
+    }
+    return this.empty("idle");
+  }
+
+  private async runAction(s: Versioned<State>, row: DayRow, act: Action, done: string[], drainedUs: number, now: number): Promise<StepStats> {
+    const { site, day } = row;
+    const st = this.empty(act.kind);
+    st.site = site;
+    st.day = day;
+    const ins = act.inputs;
+    const objs: Uint8Array[] = [];
+    const k = act.kind === "rollup" ? this.rollupPrefix() : 0;
+    for (const g of ins) {
+      // a day rollup reads only each shard's meta + rollup chunks (one Range read: they lead the object)
+      const o = await this.st.getObject(g.k, k ? [[g.offs[0], g.offs[k] - g.offs[0]]] : undefined);
+      if (!o) throw new Error(`object ${g.k} missing`);
+      if (k) for (let p = 0; p < k; p++) objs.push(o[0].subarray(g.offs[p] - g.offs[0], g.offs[p + 1] - g.offs[0]));
+      else objs.push(o[0]);
+      st.bytesIn += o[0].length;
+      st.events += g.n;
+    }
+    st.inputs = ins.length;
+    const level = Math.max(...ins.map((g) => g.level)) + (act.kind === "split" ? 0 : 1);
+    const r = k
+      ? this.core.call(OP.dayRollup, { site, day, codec: this.cfg.codec }, objs)
+      : this.core.call(OP.merge, { site, day, level, seal: act.kind === "seal", ranges: act.ranges, codec: this.cfg.codec }, objs);
+    const seq = Math.min(...ins.map((g) => g.seq));
+    const outs = await this.putSegs(site, day, r, r.json.segs, seq, act.kind === "rollup");
+    for (const o of outs) {
+      st.outputs++;
+      st.outEvents += o.n;
+      st.bytesOut += o.len;
+    }
+    if (st.outEvents !== st.events) throw new Error(`${act.kind} lost events: ${st.events} in, ${st.outEvents} out`);
+    // a new day rollup replaces the old one; the shards it summed stay
+    const gone = new Set(act.kind === "rollup" ? row.segs.filter((g) => g.rollupOnly).map((g) => g.k) : ins.map((g) => g.k));
+    const keep = row.segs.filter((g) => !gone.has(g.k));
+    const segs = [...keep, ...outs].sort((a, b) => a.seq - b.seq || a.lo - b.lo);
+    const live = new Set(segs.map((g) => g.k));
+    const trash = [...(s.body.trash ?? []), ...[...gone].filter((k) => !live.has(k)).map((k) => [k, now] as [string, number])];
+    const next: State = { ...s.body, drainedUs, work: s.body.work.filter((w) => !done.includes(w)), trash };
+    this.hit("before-commit");
+    if (!(await this.st.commit(s.version, next, [{ site, day, segs }]))) return { ...st, action: "conflict", more: true };
+    this.hit("after-commit");
+    st.more = true;
+    return st;
+  }
+
+  // ---------------------------------------------------------------- v0.1 migration (one shot)
+
+  /** Creates the v0.2 state from the v0.1 manifest: same log position, one legacy row per day. */
+  private async migrateStart(s: Versioned<State>): Promise<StepStats> {
+    const lm = (await this.st.legacyManifest!())!;
+    const rows: DayRow[] = [];
+    const work: string[] = [];
+    for (const [site, { days }] of Object.entries(lm.sites)) {
+      for (const [d, e] of Object.entries(days)) {
+        rows.push({ site, day: +d, segs: [], legacy: e });
+        work.push("legacy\u0000" + workKey(site, +d));
+      }
+    }
+    const next: State = { ...s.body, logPos: lm.logPos, work };
+    if (!(await this.st.commit(0, next, rows))) return { ...this.empty("conflict"), more: true };
+    return { ...this.empty("migrate"), outputs: rows.length, more: true };
+  }
+
+  /** Converts one v0.1 day (HBD1 blob in D1) into sealed HBD2 shards in R2. */
+  private async migrateDay(s: Versioned<State>): Promise<StepStats> {
+    const w = s.body.work.find((x) => x.startsWith("legacy\u0000"))!;
+    const { site, day } = fromWork(w.slice(7));
+    const st = { ...this.empty("migrate"), site, day };
+    const row = await this.st.getDay(site, day);
+    const next: State = { ...s.body, work: s.body.work.filter((x) => x !== w) };
+    if (!row?.legacy) {
+      await this.st.commit(s.version, next, []);
+      return { ...st, more: true };
+    }
+    const blob = await this.st.getLegacyBlob!(row.legacy.blob);
+    if (!blob) throw new Error(`legacy blob ${row.legacy.blob} missing`);
+    const S = Math.max(1, Math.ceil(row.legacy.n / this.cfg.mergeEvents));
+    const r = this.core.call(OP.merge, { site, day, level: 2, seal: true, ranges: shardRanges(S), codec: this.cfg.codec }, [blob]);
+    const outs = await this.putSegs(site, day, r, r.json.segs, 0);
+    st.inputs = 1;
+    st.events = row.legacy.n;
+    st.outputs = outs.length;
+    st.outEvents = outs.reduce((a, g) => a + g.n, 0);
+    st.bytesIn = blob.length;
+    st.bytesOut = outs.reduce((a, g) => a + g.len, 0);
+    if (st.outEvents !== st.events) throw new Error("migration lost events");
+    const segs = [...outs, ...row.segs].sort((a, b) => a.seq - b.seq || a.lo - b.lo);
+    if (!next.work.includes(workKey(site, day))) next.work.push(workKey(site, day));
+    if (!(await this.st.commit(s.version, next, [{ site, day, segs }]))) return { ...st, action: "conflict", more: true };
+    await this.st.deleteLegacyBlobs?.([row.legacy.blob, row.legacy.rollup]);
+    return { ...st, more: true };
+  }
+
+  // ---------------------------------------------------------------- maintenance
+
+  /** Deletes trashed objects past the grace period (unless a later commit made the same key live again). */
+  private async emptyTrash(s: Versioned<State>, nowUs: number): Promise<Versioned<State>> {
+    const due = s.body.trash!.filter(([, t]) => nowUs - t >= TRASH_GRACE_US).map(([k]) => k);
+    const live = new Set<string>();
+    for (const w of new Set(due.map((k) => k.slice(0, k.lastIndexOf("/"))))) {
+      const i = w.lastIndexOf("/");
+      const row = await this.st.getDay(decodeURIComponent(w.slice(0, i)), +w.slice(i + 1));
+      for (const g of row?.segs ?? []) live.add(g.k);
+    }
+    await this.st.deleteObjects(due.filter((k) => !live.has(k)));
+    const gone = new Set(due);
+    const next: State = { ...s.body, trash: s.body.trash!.filter(([k]) => !gone.has(k)) };
+    // a lost race only means the keys are deleted again later (a no-op)
+    return (await this.st.commit(s.version, next, [])) ? { version: s.version + 1, body: next } : await this.state();
+  }
+
+  /** Deletes objects of a site that no day row references and that are older than an hour (left by crashes or lost CAS races). */
+  async gc(site: string, nowMs = Date.now()): Promise<number> {
+    const rows = await this.st.getDays(site, -1e9, 1e9);
+    const live = new Set(rows.flatMap((r) => r.segs.map((g) => g.k)));
+    for (const [k] of (await this.state()).body.trash ?? []) live.add(k); // trashed: still readable until the grace ends
+    const objs = await this.st.listObjects(encodeURIComponent(site) + "/");
+    const dead = objs.filter((o) => !live.has(o.key) && nowMs - o.uploadedMs > 3_600_000).map((o) => o.key);
+    await this.st.deleteObjects(dead);
+    return dead.length;
+  }
+
+  /**
+   * Cron housekeeping: salts past their grace, and once a day a sweep over all day rows that re-queues
+   * days with pending work the work list lost (e.g. day rollups for days sealed by an older version)
+   * and a GC of unreferenced objects.
+   */
+  async maintenance(force = false): Promise<{ gc?: number; requeued?: number }> {
+    const now = this.clock.nowUs();
+    const s = await this.state();
+    let out: { gc?: number; requeued?: number } = {};
+    if (s.version > 0 && (force || now - (s.body.lastGcUs ?? 0) >= GC_EVERY_US)) {
+      const rows = await this.st.getDays(null, -1e9, 1e9);
+      const add = rows
+        .filter((r) => !s.body.work.includes(workKey(r.site, r.day)) && planDay(r, s.body.drainedUs >= (r.day + 1) * DAY_US, this.cfg))
+        .map((r) => workKey(r.site, r.day));
+      const next: State = { ...s.body, lastGcUs: now, work: [...s.body.work, ...add] };
+      if (await this.st.commit(s.version, next, [])) {
+        let n = 0;
+        for (const site of new Set(rows.map((r) => r.site))) n += await this.gc(site, Math.floor(now / 1000));
+        out = { gc: n, requeued: add.length };
+      }
+    }
+    if (this.cfg.testMode) return out; // test data lives in the past; its salts must survive
+    await this.st.dropSaltsBefore(Math.floor(now / DAY_US) - this.cfg.saltGraceDays);
+    return out;
   }
 }
 
-export interface CompactStats {
-  events: number;
-  days: number;
-  more: boolean;
-  conflict: boolean;
-  coreMs: number;
-  wallMs: number;
-  blobBytes: number;
+export interface Action {
+  kind: "merge" | "split" | "seal" | "rollup";
+  inputs: Seg[];
+  ranges: [number, number][];
 }
+
+export function shardRanges(S: number): [number, number][] {
+  return Array.from({ length: S }, (_, j) => [Math.floor((j * FULL_HI) / S), Math.floor(((j + 1) * FULL_HI) / S)] as [number, number]);
+}
+
+/** The next step for one day, or null. Pure: the scheduler's whole policy (tests drive it directly). */
+export function planDay(row: DayRow, closed: boolean, cfg: Pick<Config, "mergeEvents" | "mergeFanout">): Action | null {
+  if (row.legacy) return null;
+  const segs = row.segs.filter((g) => !g.rollupOnly).sort((a, b) => a.seq - b.seq);
+  if (!segs.length) return null;
+  const M = cfg.mergeEvents;
+  if (closed) {
+    if (segs.every((g) => g.sealed)) {
+      // disjoint sealed shards: sum their rollups into one day rollup (the dashboard then reads one
+      // rollup per day instead of one per shard); rebuilt when late events re-sealed the shards
+      if (segs.length > 1 && !currentDayRollup(row)) return { kind: "rollup", inputs: segs, ranges: [] };
+      return null;
+    }
+    const total = segs.reduce((a, g) => a + g.n, 0);
+    const S = Math.max(1, Math.ceil(total / M));
+    // many small parts: merge them before splitting (one split per part would cost a run each)
+    if (S > 1) {
+      const m = smallRun(segs, M, 2);
+      if (m) return m;
+    }
+    const ranges = shardRanges(S);
+    const over = (g: Seg) => ranges.filter(([lo, hi]) => lo < g.hi && g.lo < hi);
+    // 1. split a segment that spans several shard ranges (largest first: it unblocks the most)
+    const wide = segs.filter((g) => over(g).length > 1).sort((a, b) => b.n - a.n)[0];
+    if (wide) return { kind: "split", inputs: [wide], ranges: over(wide).map(([lo, hi]) => [Math.max(lo, wide.lo), Math.min(hi, wide.hi)]) };
+    // 2. merge each range into one sealed shard
+    for (const [lo, hi] of ranges) {
+      const mine = segs.filter((g) => g.lo >= lo && g.hi <= hi);
+      if (mine.length > 1 || (mine.length === 1 && !mine[0].sealed)) return { kind: "seal", inputs: mine, ranges: [[lo, hi]] };
+    }
+    return null;
+  }
+  return smallRun(segs, M, cfg.mergeFanout);
+}
+
+/** The day rollup of a row, if it still sums exactly the row's shards (all sealed, same event count). */
+export function currentDayRollup(row: DayRow): Seg | null {
+  const r = row.segs.find((g) => g.rollupOnly);
+  if (!r) return null;
+  const shards = row.segs.filter((g) => !g.rollupOnly);
+  if (shards.length < 2 || !shards.every((g) => g.sealed)) return null;
+  return shards.reduce((a, g) => a + g.n, 0) === r.n ? r : null;
+}
+
+/** The oldest run (contiguous in log order) of at least `fanout` small full-range parts, up to M events. */
+function smallRun(segs: Seg[], M: number, fanout: number): Action | null {
+  let run: Seg[] = [];
+  let sum = 0;
+  for (const g of segs) {
+    const small = !g.sealed && g.lo === 0 && g.hi === FULL_HI && g.n < M / 2;
+    if (small && sum + g.n <= M) {
+      run.push(g);
+      sum += g.n;
+      continue;
+    }
+    if (run.length >= fanout) break;
+    run = small ? [g] : [];
+    sum = small ? g.n : 0;
+  }
+  if (run.length >= fanout) return { kind: "merge", inputs: run, ranges: [[0, FULL_HI]] };
+  return null;
+}
+
+// ---------------------------------------------------------------- queries
 
 export interface Query {
   id?: string;
@@ -175,92 +510,131 @@ export interface Query {
 
 export interface QueryStats {
   coreMs: number;
-  bytes: number; // blob bytes read
-  fetches: number;
+  bytes: number; // stored chunk bytes read
+  fetches: number; // range reads
+  chunks: number;
   rollupDays: number;
   scanDays: number;
   mergeDays: number;
 }
 
 /**
- * Read side of the core, usable by any host that can read the manifest, blobs and the log tail: the
- * Worker (from D1/R2) and the browser (over HTTP, with immutable blobs cached).
+ * Read side of the core, usable by any host that can read the manifest, chunks and the log tail: the
+ * Worker (from D1/R2) and the browser (over HTTP, with immutable chunks cached).
  */
 export interface ReadSource {
-  manifest(): Promise<Manifest>;
-  tail(site: string, since: unknown): Promise<LogRecord[]>;
-  blobRanges(key: string, ranges: [number, number][]): Promise<Uint8Array[]>;
-  blob(key: string): Promise<Uint8Array>;
+  days(site: string, from: number, to: number): Promise<{ rows: DayRow[]; logPos: LogPos }>;
+  tail(site: string, since: LogPos): Promise<LogRecord[]>;
+  /** stored bytes of these physical chunks of a segment, in the order given */
+  chunks(seg: Seg, phys: number[]): Promise<Uint8Array[]>;
+  /** range reads made so far (stats) */
+  reads?: number;
+}
+
+/** Physical chunks -> byte runs to read: neighbours (gap <= maxGap bytes) share one Range read. */
+export function coalesce(offs: number[], phys: number[], maxGap = 2048): { start: number; end: number; ids: number[] }[] {
+  const ids = [...phys].sort((a, b) => a - b);
+  const runs: { start: number; end: number; ids: number[] }[] = [];
+  for (const p of ids) {
+    const [s, e] = [offs[p], offs[p + 1]];
+    const last = runs[runs.length - 1];
+    if (last && s - last.end <= maxGap) {
+      last.end = Math.max(last.end, e);
+      last.ids.push(p);
+    } else runs.push({ start: s, end: e, ids: [p] });
+  }
+  return runs;
+}
+
+/** Slices the chunks of `phys` (any order) out of coalesced run bytes. */
+export function sliceRuns(offs: number[], phys: number[], runs: { start: number; ids: number[] }[], bytes: Uint8Array[]): Uint8Array[] {
+  const at = new Map<number, Uint8Array>();
+  runs.forEach((r, i) => {
+    for (const p of r.ids) at.set(p, bytes[i].subarray(offs[p] - r.start, offs[p + 1] - r.start));
+  });
+  return phys.map((p) => at.get(p)!);
 }
 
 export function storageSource(st: Storage): ReadSource {
-  return {
-    async manifest() {
-      return (await st.getManifest())?.body ?? { v: 1, logPos: null, sites: {} };
+  let last: { logPos: LogPos; tail: LogRecord[] } | null = null;
+  const src: ReadSource = {
+    reads: 0,
+    async days(site, from, to) {
+      const s = await st.snapshot(site, from, to);
+      last = { logPos: s.state?.body.logPos ?? null, tail: s.tail };
+      return { rows: s.rows, logPos: last.logPos };
     },
     async tail(site, since) {
-      const out: LogRecord[] = [];
-      let pos = since;
-      for (;;) {
-        const r = await st.readLog(pos, 10_000);
-        for (const x of r.recs) if (x.site === site) out.push(x);
-        if (r.recs.length < 10_000) break;
-        pos = r.pos;
-      }
-      return out;
+      if (last && last.logPos === since) return last.tail.filter((r) => r.site === site);
+      return (await st.snapshot(site, 0, -1)).tail; // only after days() of another snapshot
     },
-    async blobRanges(key, ranges) {
-      const r = await st.getBlob(key, ranges);
-      if (!r) throw new Error(`blob ${key} missing`);
-      return r;
-    },
-    async blob(key) {
-      const r = await st.getBlob(key);
-      if (!r) throw new Error(`blob ${key} missing`);
-      return r[0];
+    async chunks(seg, phys) {
+      const runs = coalesce(seg.offs, phys);
+      const got = await st.getObject(seg.k, runs.map((r) => [r.start, r.end - r.start] as [number, number]));
+      if (!got) throw new Error(`object ${seg.k} missing`);
+      src.reads! += runs.length;
+      return sliceRuns(seg.offs, phys, runs, got);
     },
   };
+  return src;
 }
 
-/** Runs queries for one site: plan in the core, fetch exactly what the plan asks, execute in the core. */
-export async function runQueries(core: Core, src: ReadSource, qs: Query[], opts: { useRollups?: boolean; manifest?: Manifest } = {}) {
-  const st: QueryStats = { coreMs: 0, bytes: 0, fetches: 0, rollupDays: 0, scanDays: 0, mergeDays: 0 };
+/**
+ * Runs queries for one site: plan in the core, fetch exactly the chunks the plan asks for, execute in
+ * the core. `window`: drop segments outside the queries' time range (exact for visitors, pageviews and
+ * events; not for session metrics, whose sessions may reach outside it). Realtime uses it.
+ */
+export async function runQueries(core: Core, src: ReadSource, qs: Query[], opts: { useRollups?: boolean; window?: boolean; rows?: { rows: DayRow[]; logPos: LogPos }; tail?: LogRecord[] } = {}) {
+  const st: QueryStats = { coreMs: 0, bytes: 0, fetches: 0, chunks: 0, rollupDays: 0, scanDays: 0, mergeDays: 0 };
   if (qs.length === 0) return { results: [], stats: st };
   const site = qs[0].site;
   if (qs.some((q) => q.site !== site)) throw new Error("one site per call");
   const cm0 = core.coreMs;
-  const m = opts.manifest ?? (await src.manifest());
-  const days = m.sites[site]?.days ?? {};
-  const tail = await src.tail(site, m.logPos);
+  const r0 = src.reads ?? 0;
+  const from = Math.min(...qs.map((q) => q.from));
+  const to = Math.max(...qs.map((q) => q.to));
+  const d0 = Math.floor(from / DAY_US);
+  const d1 = Math.floor((Math.max(to, from + 1) - 1) / DAY_US);
+  const m = opts.rows ?? (await src.days(site, d0, d1));
+  const byDay = new Map<number, Seg[]>();
+  for (const r of m.rows) {
+    if (r.site !== site || r.day < d0 || r.day > d1) continue;
+    const dr = currentDayRollup(r);
+    let segs = r.segs.filter((g) => !g.rollupOnly || g === dr).sort((a, b) => a.seq - b.seq || a.lo - b.lo);
+    if (opts.window) segs = segs.filter((g) => !g.rollupOnly && g.tmax >= from && g.tmin < to); // the day rollup stands for all shards
+    if (segs.length) byDay.set(r.day, segs);
+  }
+  const tail = opts.tail ?? (await src.tail(site, m.logPos));
   const tailByDay = new Map<number, Uint8Array[]>();
   for (const r of tail) {
+    if (r.site !== site) continue;
     let g = tailByDay.get(r.day);
     if (!g) tailByDay.set(r.day, (g = []));
     g.push(r.data);
   }
   const queries = qs.map((q) => ({ ...q, spans: tzSpans(q.tz, q.from, q.to) }));
-  const all = new Set<number>([...Object.keys(days).map(Number), ...tailByDay.keys()]);
-  const avail = [...all].sort((a, b) => a - b).map((d) => ({ day: d, blob: !!days[d], rollup: !!days[d], tail: tailByDay.has(d) }));
+  const all = [...new Set<number>([...byDay.keys(), ...tailByDay.keys()])].sort((a, b) => a - b);
+  const days = all.map((d) => ({ day: d, tail: tailByDay.has(d), segs: (byDay.get(d) ?? []).map((g) => (g.rollupOnly ? { sealed: true, rollup_only: true } : { sealed: g.sealed })) }));
   const useRollups = opts.useRollups ?? true;
-  const plan = core.call(OP.plan, { queries, days: avail, use_rollups: useRollups }).json.days as { day: number; rollup: number[]; tail: boolean; cols: number[] }[];
+  const plan = core.call(OP.plan, { queries, days, use_rollups: useRollups }).json.days as { day: number; tail: boolean; segs: { sealed: boolean; rollup_only?: boolean; chunks: number[] }[] }[];
   const parts = await Promise.all(
     plan.map(async (p) => {
-      const e = days[p.day];
-      const bufs: Uint8Array[] = [];
-      const ranged = async (key: string, offs: number[], idx: number[]) => {
-        const got = await src.blobRanges(key, idx.map((c) => [offs[c], offs[c + 1] - offs[c]] as [number, number]));
+      const segs = byDay.get(p.day) ?? [];
+      const bufs = await Promise.all(p.segs.map(async (ps, i) => {
+        if (!ps.chunks.length) return [];
+        const got = await src.chunks(segs[i], ps.chunks);
         for (const g of got) st.bytes += g.length;
-        st.fetches++;
-        bufs.push(...got);
-      };
-      if (p.rollup.length) await ranged(e.rollup, e.roffs, p.rollup);
-      if (p.cols.length) await ranged(e.blob, e.offs, p.cols);
-      if (p.tail) bufs.push(frame(tailByDay.get(p.day) ?? []));
-      return bufs;
+        st.chunks += got.length;
+        return got;
+      }));
+      const out = bufs.flat();
+      if (p.tail) out.push(frame(tailByDay.get(p.day) ?? []));
+      return out;
     }),
   );
   const r = core.call(OP.execute, { queries, days: plan, use_rollups: useRollups }, parts.flat());
   st.coreMs = core.coreMs - cm0;
+  st.fetches = (src.reads ?? 0) - r0;
   const results = (r.json.results as any[]).map((x, i) => ({ id: qs[i].id, rows: x.rows, stats: x.stats }));
   for (const x of results) {
     st.rollupDays += x.stats.rollup_days;

@@ -1,8 +1,9 @@
 // HTTP handlers over web-standard Request/Response: shared by every JS target (Workers, Vercel/Netlify
 // edge functions, Deno, Bun). The adapter supplies Storage, the request facts (IP, geo) and the clock.
 import { Engine, runQueries, storageSource, type Query, type Facts } from "./engine.ts";
-import { frame, OP } from "./wasm.ts";
+import { OP } from "./wasm.ts";
 import { validTz } from "./tz.ts";
+import { DAY_US } from "./interfaces.ts";
 
 export interface Platform {
   engine: Engine;
@@ -12,15 +13,20 @@ export interface Platform {
   defer(p: Promise<unknown>): void;
   /** per-request storage counters, if the platform meters them (D1 rows read/written) */
   meter?(): Record<string, number>;
+  /**
+   * Streams a segment object or a byte range of it without buffering (R2 + edge cache on Workers).
+   * Absent: the handler reads the range through Storage.
+   */
+  serveObject?(req: Request, key: string, headers: Record<string, string>): Promise<Response>;
 }
 
 /** read-only stats endpoints: open without a token when the dashboard is public. Everything else that
  *  needs auth (compaction, test bulk ingest) still requires DASHBOARD_TOKEN. Salts are never served. */
-const READ_ONLY = new Set(["/api/config", "/api/realtime", "/api/query", "/api/bundle", "/api/manifest", "/api/blob", "/api/tail"]);
-const MAX_RANGES = 512;
-const MAX_RANGE_BYTES = 64 << 20;
+const READ_ONLY = new Set(["/api/config", "/api/realtime", "/api/query", "/api/bundle", "/api/manifest"]);
+export const OBJECT_KEY = /^[^/]{1,300}\/-?\d{1,9}\/[0-9a-f]{32}$/;
 
-const cors = { "access-control-allow-origin": "*", "access-control-allow-headers": "authorization, content-type" };
+const cors = { "access-control-allow-origin": "*", "access-control-allow-headers": "authorization, content-type, range", "access-control-expose-headers": "content-range, x-meter" };
+export const OBJECT_HEADERS = { "content-type": "application/octet-stream", "cache-control": "public, max-age=31536000, immutable", "accept-ranges": "bytes", ...cors };
 
 function json(v: unknown, status = 200, extra: Record<string, string> = {}): Response {
   return new Response(JSON.stringify(v), { status, headers: { "content-type": "application/json", ...cors, ...extra } });
@@ -39,6 +45,15 @@ function authed(req: Request, token: string): boolean {
 function meterHeaders(p: Platform): Record<string, string> {
   const m = p.meter?.();
   return m ? { "x-meter": JSON.stringify({ ...m, core_ms: Math.round(p.engine.core.coreMs * 100) / 100 }) } : {};
+}
+
+/** "bytes=a-b" (one range; what the dashboard sends) -> [offset, length] within size */
+export function parseRange(h: string | null, size: number): [number, number] | null {
+  const m = /^bytes=(\d{1,15})-(\d{1,15})?$/.exec(h ?? "");
+  if (!m) return null;
+  const a = +m[1];
+  const b = m[2] === undefined ? size - 1 : Math.min(+m[2], size - 1);
+  return a <= b ? [a, b - a + 1] : null;
 }
 
 export async function handle(req: Request, p: Platform): Promise<Response | null> {
@@ -64,19 +79,39 @@ export async function handle(req: Request, p: Platform): Promise<Response | null
     }
     const facts: Facts = { body, ua: req.headers.get("user-agent") ?? "", ip, country, city };
     const r = await eng.ingest(facts, ts);
-    if (cfg.lazyCompactEvery > 0 && Math.random() * cfg.lazyCompactEvery < 1) p.defer(eng.compact().catch(() => {}));
+    if (cfg.lazyCompactEvery > 0 && Math.random() * cfg.lazyCompactEvery < 1) p.defer(eng.tick().catch(() => {}));
     return json("rejected" in r ? { ok: false, reason: r.rejected } : { ok: true }, 202, meterHeaders(p));
   }
   if (path === "/api/health") return json({ ok: true, core: eng.core.call(OP.info, {}).json, testMode: cfg.testMode });
 
-  if (!(cfg.publicDashboard && READ_ONLY.has(path)) && !authed(req, cfg.ownerToken)) return json({ error: "unauthorized" }, 401);
+  const isObject = path.startsWith("/api/o/");
+  if (!(cfg.publicDashboard && (READ_ONLY.has(path) || isObject)) && !authed(req, cfg.ownerToken)) return json({ error: "unauthorized" }, 401);
+
+  if (isObject && (req.method === "GET" || req.method === "HEAD")) {
+    // immutable segment objects by content-hash key; the dashboard reads column chunks with Range
+    let key: string;
+    try {
+      key = decodeURIComponent(path.slice(7));
+    } catch {
+      return json({ error: "bad key" }, 400);
+    }
+    if (!OBJECT_KEY.test(key)) return json({ error: "bad key" }, 400);
+    if (p.serveObject) return p.serveObject(req, key, OBJECT_HEADERS);
+    const whole = await eng.st.getObject(key);
+    if (!whole) return json({ error: "no such object" }, 404);
+    const b = whole[0];
+    if (!req.headers.has("range")) return new Response(b as BodyInit, { headers: { ...OBJECT_HEADERS, ...meterHeaders(p) } });
+    const r = parseRange(req.headers.get("range"), b.length);
+    if (!r) return new Response(null, { status: 416, headers: { ...cors, "content-range": `bytes */${b.length}` } });
+    return new Response(b.subarray(r[0], r[0] + r[1]) as BodyInit, { status: 206, headers: { ...OBJECT_HEADERS, "content-range": `bytes ${r[0]}-${r[0] + r[1] - 1}/${b.length}`, ...meterHeaders(p) } });
+  }
 
   if (path === "/api/config") {
-    const m = (await eng.manifest()).body;
-    return json({ sites: cfg.sites ?? Object.keys(m.sites), tz: cfg.tz, testMode: cfg.testMode, publicDashboard: cfg.publicDashboard }, 200, meterHeaders(p));
+    const sites = cfg.sites ?? [...new Set((await eng.st.getDays(null, Math.floor(eng.clock.nowUs() / DAY_US) - 400, 1e9)).map((r) => r.site))].sort();
+    return json({ sites, tz: cfg.tz, testMode: cfg.testMode, publicDashboard: cfg.publicDashboard }, 200, meterHeaders(p));
   }
   if (path === "/api/realtime") {
-    // the last 5 minutes: almost always only the uncompacted tail, plus today's blob right after a cron run
+    // the last 5 minutes from today's newest segments and the log tail; segments outside the window are skipped
     const site = url.searchParams.get("site") ?? "";
     let now = eng.clock.nowUs();
     if (cfg.testMode && url.searchParams.has("now")) now = +url.searchParams.get("now")!;
@@ -84,13 +119,13 @@ export async function handle(req: Request, p: Platform): Promise<Response | null
     const r = await runQueries(eng.core, storageSource(eng.st), [
       { ...base, id: "totals" },
       { ...base, id: "pages", group_by: "path", limit: 5 },
-    ], { useRollups: true });
-    return json({ totals: r.results[0].rows[0], pages: r.results[1].rows, now }, 200, { "cache-control": "no-store", ...meterHeaders(p) });
+    ], { useRollups: true, window: true });
+    return json({ totals: r.results[0].rows[0], pages: r.results[1].rows, now, stats: r.stats }, 200, { "cache-control": "no-store", ...meterHeaders(p) });
   }
   if (path === "/api/query" && req.method === "POST") {
     const { queries, use_rollups } = (await req.json()) as { queries: Query[]; use_rollups?: boolean };
     for (const q of queries) if (q.tz && !validTz(q.tz)) return json({ error: `bad tz ${q.tz}` }, 400);
-    if (cfg.compactOnQuery) await eng.compact();
+    if (cfg.compactOnQuery) await eng.tick();
     const t0 = Date.now();
     const bySite = new Map<string, Query[]>();
     for (const q of queries) (bySite.get(q.site) ?? bySite.set(q.site, []).get(q.site)!).push(q);
@@ -104,52 +139,40 @@ export async function handle(req: Request, p: Platform): Promise<Response | null
     return json({ results, stats, wall_ms: Date.now() - t0 }, 200, meterHeaders(p));
   }
   if (path === "/api/bundle") {
-    // one round trip for the browser: the site's manifest and (unless eventual=1) the uncompacted tail
+    // the browser's sync: day rows of [from, to] written after state version `since` (all if 0), and
+    // the site's log tail, from one snapshot. Rows are small (segment directories); chunks come from /api/o/.
     const site = url.searchParams.get("site") ?? "";
-    const m = (await eng.manifest()).body;
-    const one = { v: m.v, logPos: m.logPos, sites: m.sites[site] ? { [site]: m.sites[site] } : {} };
-    let tail: string[] = [];
-    let tailCapped = false;
-    if (url.searchParams.get("eventual") !== "1") {
-      const recs = await storageSource(eng.st).tail(site, m.logPos);
-      const cap = +(url.searchParams.get("tail_cap") ?? 0) || Infinity;
-      tailCapped = recs.length > cap;
-      tail = recs.slice(-Math.min(recs.length, cap)).map((r) => b64(enc(r.day, r.data)));
-    }
-    return json({ manifest: one, sites: Object.keys(m.sites), tz: cfg.tz, tail, tailCapped }, 200, { "cache-control": "no-store", ...meterHeaders(p) });
+    const from = +(url.searchParams.get("from") ?? -1e9) | 0;
+    const to = +(url.searchParams.get("to") ?? 1e9) | 0;
+    const since = +(url.searchParams.get("since") ?? 0) || 0;
+    // after: the client holds the tail up to this log id; it gets only newer records plus logPos, and
+    // drops what it holds up to logPos (now in segments). Targets without numeric log ids send it all.
+    const after = +(url.searchParams.get("after") ?? 0) || 0;
+    const s = await eng.st.snapshot(site, from, to, since, after);
+    const logPos = s.state?.body.logPos ?? null;
+    const delta = typeof logPos === "number" || logPos === null;
+    const cap = +(url.searchParams.get("tail_cap") ?? 0) || Infinity;
+    const tail = s.tail.slice(-Math.min(s.tail.length, cap));
+    return json({
+      version: s.state?.version ?? 0, rows: s.rows, logPos: delta ? (logPos ?? 0) : null,
+      tail: tail.map((r) => b64(enc(r.day, r.data))), tailIds: delta ? tail.map((r) => r.id ?? 0) : null,
+      tailCapped: s.tail.length > cap, tz: cfg.tz, now: eng.clock.nowUs(),
+    }, 200, { "cache-control": "no-store", ...meterHeaders(p) });
   }
-  if (path === "/api/manifest") return json((await eng.manifest()).body, 200, meterHeaders(p));
-  if (path === "/api/blob") {
-    // ?k=KEY&r=off-len,off-len  -> the ranges concatenated; immutable, so cacheable forever
-    const k = url.searchParams.get("k") ?? "";
-    const parts0 = (url.searchParams.get("r") ?? "").split(",").filter(Boolean);
-    if (parts0.some((x) => !/^\d{1,15}-\d{1,9}$/.test(x))) return json({ error: "bad ranges" }, 400);
-    const rs = parts0.map((x) => x.split("-").map(Number) as [number, number]);
-    // bounded: the chunk loop in storage is linear in the range, and the endpoint may be public
-    if (rs.length > MAX_RANGES || rs.some(([o, l]) => !Number.isSafeInteger(o) || !Number.isSafeInteger(l) || o < 0 || l < 0 || l > MAX_RANGE_BYTES))
-      return json({ error: "bad ranges" }, 400);
-    const parts = await eng.st.getBlob(k, rs.length ? rs : undefined);
-    if (!parts) return json({ error: "no such blob" }, 404);
-    let n = 0;
-    for (const x of parts) n += x.length;
-    const out = new Uint8Array(n);
-    let o = 0;
-    for (const x of parts) {
-      out.set(x, o);
-      o += x.length;
-    }
-    return new Response(out as BodyInit, { headers: { "content-type": "application/octet-stream", "cache-control": "private, max-age=31536000, immutable", ...cors, ...meterHeaders(p) } });
-  }
-  if (path === "/api/tail") {
-    const site = url.searchParams.get("site") ?? "";
-    const m = await eng.manifest();
-    const recs = await storageSource(eng.st).tail(site, m.body.logPos);
-    return new Response(frame(recs.map((r) => enc(r.day, r.data))) as BodyInit, { headers: { "content-type": "application/octet-stream", "cache-control": "no-store", ...cors, ...meterHeaders(p) } });
+  if (path === "/api/manifest") {
+    const s = await eng.state();
+    const site = url.searchParams.get("site");
+    return json({ state: s, days: await eng.st.getDays(site, -1e9, 1e9) }, 200, meterHeaders(p));
   }
   if (path === "/api/compact" && req.method === "POST") {
-    const runs = await eng.compactAll(1);
-    const last = runs[runs.length - 1];
-    return json({ ...last, runs }, 200, meterHeaders(p));
+    // one bounded step (what one cron invocation does); test mode may pass the clock
+    let now = eng.clock.nowUs();
+    if (cfg.testMode && url.searchParams.has("now")) now = +url.searchParams.get("now")!;
+    const n = Math.min(10_000, Math.max(1, +(url.searchParams.get("steps") ?? 1) || 1));
+    const force = url.searchParams.get("force") === "1";
+    if (url.searchParams.get("maintenance") === "1") return json(await eng.maintenance(true), 200, meterHeaders(p));
+    const runs = await eng.compactAll(n, now, force);
+    return json({ ...runs[runs.length - 1], runs: runs.length > 1 ? runs.length : undefined }, 200, meterHeaders(p));
   }
   if (path === "/api/test/bulk" && req.method === "POST") {
     if (!cfg.testMode) return json({ error: "test mode is off" }, 403);
@@ -161,7 +184,7 @@ export async function handle(req: Request, p: Platform): Promise<Response | null
 }
 
 /** tail record on the wire: i32 day, then the event bytes */
-function enc(day: number, data: Uint8Array): Uint8Array {
+export function enc(day: number, data: Uint8Array): Uint8Array {
   const out = new Uint8Array(4 + data.length);
   new DataView(out.buffer).setInt32(0, day, true);
   out.set(data, 4);

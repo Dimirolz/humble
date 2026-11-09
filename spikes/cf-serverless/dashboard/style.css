@@ -50,3 +50,4 @@ button.link { background: none; border: none; text-decoration: underline; cursor
   #chart svg { height: 120px; }
   .list td.k { max-width: 240px; }
 }
+.sync { margin: 8px 0; padding: 6px 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface-2); }

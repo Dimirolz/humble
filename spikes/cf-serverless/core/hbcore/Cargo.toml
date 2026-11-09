@@ -5,3 +5,8 @@ version.workspace = true
 
 [dependencies]
 hashbrown = { version = "0.17", default-features = false, features = ["default-hasher"] }
+lz4_flex = { version = "0.11", default-features = false, features = ["safe-encode", "safe-decode"] }
+miniz_oxide = { version = "0.8", default-features = false, features = ["with-alloc"], optional = true }
+
+[features]
+deflate = ["dep:miniz_oxide"]

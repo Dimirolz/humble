@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """Mutation check: each mutant is applied to a scratch copy of the spike, built (o3), and run through
-  - the Node differential against Go v3 (random 320 with rollups, scan-only; boundary 400 and coverage
-    queries with a log tail), via scripts/core-diff.ts and `cforacle compare`;
-  - byte identity of every core call against a reference core (dual.ts; v0.1 Zig hbcore.wasm), when given;
+  - the Node differential against Go v3 via scripts/core-diff.ts and `cforacle compare`: random 320
+    with rollups (default N/M) and scan-only (tiny N/M: multi-shard days), boundary 400 and coverage
+    256 with a 2500-event log tail, and random 320 with crash injection and two racing engines;
+  - byte identity of every core call against a reference core (dual.ts), when given (v0.1 cores only: the
+    v0.2 segment format differs from v0.1 by design);
   - cargo test.
 A mutant is caught when any of them fails.
   HB_DATA=dir HB_ORACLE=cforacle [HB_REF_WASM=zig.wasm] [HB_WORK=dir] python3 mutants.py [name...]
@@ -36,17 +38,30 @@ M = [
  ("limit-off-by-one", "query.rs", "rows.truncate(c.limit);", "rows.truncate(c.limit + 1);"),
  ("mask-keeps-bounces", "query.rs", "        m.ses = 0;\n        m.bnc = 0;", "        m.ses = 0;"),
  ("keep-empty-groups", "query.rs", "    acc.by_key.retain(|_, m| *m != Metrics::default());", ""),
- ("merge-ignores-day", "api.rs", "e.site == site && event::day_of(e.ts) == xd.day", "e.site == site"),
+ ("merge-ignores-day", "api.rs", "e.site == site && event::day_of(e.ts) == sh.day", "e.site == site"),
  ("in-range-to-exclusive", "api.rs", "day <= event::day_of(c.to - 1)", "day <= event::day_of(c.to)"),
  ("slot-pre-index", "query.rs", "let mut m = if run.s0 == 0 { r.pre[run.s1] } else { r.suf[run.s0] };", "let mut m = if run.s0 == 0 { r.pre[run.s1.saturating_sub(1)] } else { r.suf[run.s0] };"),
- ("entry-is-exit", "day.rs", "                    if d.sess_pv[s] == 0 {\n                        d.sess_entry[s] = c;\n                    }", ""),
+ ("entry-is-exit", "day.rs", "                        if d.sess_pv[s] == 0 {\n                            d.sess_entry[s] = c;\n                        }\n", "                        d.sess_entry[s] = c;\n"),
+ # v0.2: LSM merge, visitor shards, additivity, rollup fast paths, scheduler and storage (TS paths are spike-relative)
+ ("merge-shard-hi-inclusive", "merge.rs", "lower_bound(d, hi));", "lower_bound(d, hi + 1));"),
+ ("merge-same-visitor-split", "merge.rs", "            if *id2 != id {\n                break;", "            if true {\n                break;"),
+ ("merge-rows-unsorted", "merge.rs", "        rows.sort_unstable();\n        out.user_start", "        out.user_start"),
+ ("additive-unsealed-parts", "query.rs", "(self.sealed || self.nseg == 1)", "(self.sealed || self.nseg >= 1)"),
+ ("rollup-per-user-ses-1", "rollup.rs", "                x.ses += a.u_ses[u];", "                x.ses += 1;"),
+ ("plan-overlap-misses-edge", "src/core/engine.ts", "const over = (g: Seg) => ranges.filter(([lo, hi]) => lo < g.hi && g.lo < hi);", "const over = (g: Seg) => ranges.filter(([lo, hi]) => lo <= g.lo && g.hi <= hi);"),
+ ("commit-no-cas", "src/adapters/memory/storage.ts", "    if ((this.state?.version ?? 0) !== expected) return false;\n", ""),
+ ("snapshot-tail-ignores-logpos", "src/adapters/memory/storage.ts", "const s = Math.max((state?.body.logPos as number) ?? 0, afterId);", "const s = afterId;"),
+ ("l0-trim-too-far", "src/core/engine.ts", "    await this.st.trimLog(pos, nowUs);", "    await this.st.trimLog((pos as number) + 1, nowUs);"),
+ ("day-rollup-overwrites", "rollup.rs", "                    m += tb.m[at[i]];", "                    m = tb.m[at[i]];"),
+ ("day-rollup-never-stale", "src/core/engine.ts", "return shards.reduce((a, g) => a + g.n, 0) === r.n ? r : null;", "return r;"),
  ("per-user-never", "day.rs", "codes[r0 + 1..r1].iter().all(|&c| c == codes[r0])", "false && codes[r0 + 1..r1].iter().all(|&c| c == codes[r0])"),
 ]
 def sh(cmd, **kw):
     return subprocess.run(cmd, shell=True, capture_output=True, text=True, **kw)
 def run_diff(spike):
     out = []
-    for qf, exp, extra in [("q320", "exp", ""), ("q320", "exp", "--no-rollups"), ("qb400", "expb", "--tail 2500 --compact-every 3000"), ("qc", "expc", "--tail 2500 --compact-every 3000")]:
+    for qf, exp, extra in [("q320", "exp", ""), ("q320", "exp", "--no-rollups --part 20 --merge 50 --fanout 2"), ("qb400", "expb", "--tail 2500 --part 20 --merge 50 --fanout 2"),
+                           ("qc", "expc", "--tail 2500 --part 7 --merge 30 --fanout 3"), ("q320", "exp", "--race --crash 0.05 --seed 3 --part 20 --merge 50 --fanout 2 --tail 300")]:
         r = sh(f"cd {spike} && timeout 300 node scripts/core-diff.ts {D}/ev20k.jsonl {D}/{qf}.json {W}/out.json {extra}")
         if r.returncode != 0:
             out.append(f"{qf}{extra}: crash {r.stderr.strip().splitlines()[-1][:120] if r.stderr.strip() else ''}"); continue
@@ -73,7 +88,7 @@ for name, f, a, b in [("baseline", None, None, None)] + M:
     shutil.copy(f"{SPIKE}/package.json", spike)
     sh(f"find {spike}/core -type f -exec touch {{}} +")
     if f:
-        p = f"{spike}/core/hbcore/src/{f}"
+        p = f"{spike}/{f}" if "/" in f else f"{spike}/core/hbcore/src/{f}"
         s = open(p).read()
         assert s.count(a) == 1, (name, s.count(a))
         open(p, "w").write(s.replace(a, b))

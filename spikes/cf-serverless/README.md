@@ -1,50 +1,86 @@
 # humble serverless: free blog analytics on Cloudflare, with a core/adapter split
 
-Status: **v0.1 ready** (Cloudflare adapter, verified locally; not deployed). Step 2 is open: the self-host
-wazero binary, the R2 and lazy-compaction measurements, and the capacity table.
-Deploy: [DEPLOY.md](DEPLOY.md). Agents: [AGENTS.md](AGENTS.md).
+Status: **DO log on this branch (spikes/cf-serverless-do-log, from v0.2), verified locally, not deployed.**
+The log, manifest and salts move from D1 to one SQLite Durable Object per site; compaction runs from its
+alarm. **Free up to ~2.4M pageviews/month, limited by requests** (v0.2 on D1: ~1.2M, limited by D1 rows written).
+Cost proof, table and durability: [napkin/DO-LOG.md](napkin/DO-LOG.md). Real-account test (designed, not run):
+[docs/do-real-account-test.md](docs/do-real-account-test.md). v0.1 is live on dimailin.com/_a/ from
+spikes/cf-serverless. Deploy: [DEPLOY.md](DEPLOY.md). Agents: [AGENTS.md](AGENTS.md).
 
-Core: Rust (`core/`, `core/build.sh`, details in `core/README.md`). It replaced the first Zig core with the same
-`hb_*` ABI and byte-identical blob, rollup and log formats, so data written by either core reads with the other.
+Core: Rust (`core/`, `core/build.sh`, details in `core/README.md`), one Wasm module for the Worker, the browser
+and Node.
 
-## Architecture
+## Architecture (v0.2)
 
 ```
- blog page ── script.js (608 B gz) ── POST /api/event (text/plain beacon) ─┐
-                                                                           v
- ┌──────────────────────────── Cloudflare Worker (one script) ───────────────────────────────┐
- │ http.ts (platform-neutral Request/Response handlers)                                      │
- │   ingest: allow-list, bot UA list, request.cf geo, daily salt ──> Wasm core op INGEST     │
- │           (UA parse, URL/UTM, SHA-256 visitor id) ──> 1 encoded event ──> D1 `log` row    │
- │   cron (hourly): log tail ──> Wasm COMPACT per (site, UTC day) ──> HBD1 column blob       │
- │           (bit-packed dict codes, 47 columns) + HBR2 rollup (sections: 15-min slots,      │
- │           19 dim tables) ──> D1 `blobs` (1 MB chunks) or R2 ──> manifest CAS ──> trim log │
- │   query: Wasm PLAN (which rollup sections / columns per day) ──> ranged blob reads ──>    │
- │           Wasm EXECUTE (rollup path, scan path, or merge with the uncompacted tail)       │
- │ storage: D1Storage implements Storage (log, blobs, manifest CAS, salts)                   │
- └───────────────────────────────────────────────────────────────────────────────────────────┘
-        ^ default view: POST /api/query (rollups, ~45 ms locally)
-        │ filtered view: GET /api/bundle (manifest + tail, 1 round trip) then parallel /api/blob ranges,
-        │ cached forever (immutable keys) in the Cache API; the same hbcore.wasm runs in the browser
- dashboard SPA (static assets, DASHBOARD_TOKEN in localStorage, phone layout)
+ blog page ── script.js (608 B gz) ── POST /api/event ──> Worker: ingest (Wasm) ──> D1 `log` row (1 write)
+ ┌──────────────────────────── Cloudflare Worker (one script) ───────────────────────────────────┐
+ │ cron, every minute: ONE compaction step (engine.tick), each within ~10 ms CPU:                 │
+ │   l0     cut a part from the log tail when N=2000 events wait or the oldest is T=15 min old     │
+ │   merge  4+ small parts of an open day -> one part (at most M=8000 events out)                  │
+ │   split / seal   a closed day -> visitor-range shards of <= M events, sealed with rollups       │
+ │   rollup a closed day with >1 sealed shard -> one rollup-only segment R (sum of the shards')    │
+ │   trash  replaced objects are deleted after a 15 min grace; GC + re-plan once a day             │
+ │ segments: HBD2, 68 chunks (META, 20 rollup sections, 47 columns), each LZ4-compressed alone      │
+ │   -> R2 `humble-blobs` under immutable content-hash keys <site>/<day>/<sha>                      │
+ │ manifest in D1: m_state (version CAS, log position, work list, trash) + m_days (one row per      │
+ │   (site, day): segments with per-chunk offsets, ver); one D1 batch commits state + day rows      │
+ │ reads: /api/bundle (state + changed day rows + log-tail diff, one D1 batch)                      │
+ │        /api/o/<key> + Range -> Cache API (edge) or R2 range stream, cache-control immutable      │
+ └────────────────────────────────────────────────────────────────────────────────────────────────┘
+ dashboard: Store (dashboard/store.ts), a normalized client cache
+   IndexedDB chunks "segKey|phys" -> memory LRU of decoded chunks -> result cache keyed by
+   (query, segment keys, tail count); sync on open (diff by version) behind a "syncing" screen when
+   it downloads > 1 MB; persist(); an evicted IndexedDB (Safari) is a full re-sync.
+   Every view, the default one included, runs plan + execute in the browser's Wasm.
+   "compute on the Worker" (and agents) use POST /api/query, the same engine over D1 + R2.
 ```
 
-Same core, other hosts: Node (`scripts/core-diff.ts`, MemoryStorage), the browser (`dashboard/source.ts`
-HttpSource as a read-only source), Go via wazero (`selfhost/`, in progress).
+Same core, other hosts: Node (`scripts/core-diff.ts`, MemoryStorage), the browser (`dashboard/store.ts`),
+Go via wazero (`selfhost/`, in progress). A public-bucket design (browser reads R2 directly) is written
+up but not used: [docs/direct-r2.md](docs/direct-r2.md).
+
+### Why an LSM with N-or-T parts
+v0.1 rebuilt today's whole day blob from the blob plus the tail on every view (64 ms core at 1M) and in
+the hourly cron (49 ms p50). That scales with the day, so it breaks Free's 10 ms early. v0.2 never
+rewrites a day on the hot path. The log becomes small immutable parts (N events or T minutes), parts are
+merged in bounded steps (M events), and a closed day is resharded by visitor hash into sealed shards
+that are disjoint by visitor. Visitors and sessions are then additive across shards, so:
+- **Exact daily visitors:** a visitor lives in one shard, so the sum over shards counts each one once.
+  An open day (overlapping parts) is answered by the scan path, which deduplicates.
+- **The day rollup R** is the per-table sum of the shard rollups. It is byte-identical to the rollup of
+  the whole day built at once (unit test `merge_of_parts_equals_build` in merge.rs). It is valid only while every
+  shard is sealed and R.n equals the sum of the shards' n; late events re-seal a shard, R goes stale, the
+  reader ignores it, and the next step rebuilds it.
+- **Crash safety:** a step writes its new objects, then commits state + day rows in one D1 batch guarded
+  by the state version (CAS). The day row upsert only applies if the state row now carries this step's
+  commit id. Objects it replaced go to a trash list and are deleted 15 minutes later (readers holding the
+  old manifest finish first). A crash leaves orphans at worst, which the daily GC lists and removes.
+
+### v0.1 data
+A v0.1 day (HBD1 blob + HBR2 rollup in D1 `blobs`) is listed as a `legacy` day and stays readable. The
+scheduler migrates one legacy day per step into HBD2 shards in R2 (169 steps for a 30-day 1M site, each
+<= 4 ms core). The differential on the migrated database: 0 diffs.
 
 ## Interfaces (src/core/interfaces.ts)
 
-- `Storage`: `appendEvents(recs)`, `readLog(since, limit) -> {recs, pos}`, `trimLog(upTo, nowUs)`,
-  `putBlob(key, bytes)`, `getBlob(key, ranges?)`, `deleteBlobs`, `getManifest() -> {version, body}`,
-  `casManifest(expected, body)`, `getSalt(day, create)`, `dropSaltsBefore(day)`
-- `Clock` (`nowUs`), `Config` (sites, token, tz, compaction knobs)
-- Engine: `ingest(facts, ts)`, `compact()`, `compactAll(maxRuns)`, `maintenance()`;
-  `runQueries(core, ReadSource, queries)` with `ReadSource` = manifest + blob ranges + tail (implemented by
-  storage and by the browser's HTTP source)
-- Core ABI (Wasm exports `hb_alloc/hb_call/hb_out_ptr/hb_out_len/hb_reset`): one message format
-  `u32 json_len | json | u32 n | u32 len[n] | bufs`; ops ingest, compact, plan, execute, info, events.
-- HTTP (http.ts): `POST /api/event`, `GET /api/health`; behind the token: `/api/config`, `/api/realtime`,
-  `POST /api/query`, `/api/bundle`, `/api/manifest`, `/api/blob?k&r=off-len,...`, `/api/tail`, `POST /api/compact`.
+- `Storage`: log (`appendEvents`, `readLog`, `trimLog`, `logPending`), objects (`putObject`,
+  `getObject(key, ranges)`, `deleteObjects`, `listObjects`), manifest (`getState`, `getDays(site, from,
+  to, sinceVer?)`, `snapshot(site, from, to, sinceVer?, afterId?)`, `commit(expectedVersion, state,
+  dayRows)`), salts.
+- Engine: `ingest`, `tick(nowUs)` (one step: trash, l0, or the first day on the work list),
+  `compactAll`, `maintenance(force)` (daily GC and re-plan); `runQueries(core, ReadSource, queries,
+  {useRollups, window})` with `ReadSource` = day rows + chunk reads + tail (implemented by the storage
+  and by the browser `Store`). `planDay(row, closed, cfg)` is the whole policy, pure.
+- Core ABI: `hb_alloc/hb_call/hb_out_ptr/hb_out_len/hb_reset`, message `u32 json_len | json | u32 n |
+  u32 len[n] | bufs`; ops ingest, compact, plan, execute, info, events, l0 part, merge/split/seal,
+  inflate, day rollup (10).
+- HTTP: `POST /api/event`, `GET /api/health`; behind the token (or public): `/api/config`,
+  `/api/realtime`, `POST /api/query`, `/api/bundle?site&from&since&after&tail_cap`, `/api/o/<key>`
+  (Range), `/api/manifest`; owner only: `POST /api/compact?now&steps&force&maintenance=1`; test mode:
+  `/api/test/bulk`.
+- Worker vars: `PART_EVENTS` (N, 2000), `PART_AGE_MIN` (T, 15), `MERGE_EVENTS` (M, 8000), `CODEC`
+  (1 = LZ4), `EDGE_CACHE`.
 
 ## v0.1 product shell
 
@@ -78,7 +114,9 @@ the referrer page on `news.test:4321`. Results on a clean local D1:
 | POST for `someone-else.com` | dropped | `{"ok":false,"reason":"UnknownSite"}` |
 | totals | 9 pv, 3 visitors, 3 sessions | 9 / 3 / 3 (bounce 33%); identical before and after the cron |
 
-Realtime gave the same numbers from the log tail (before the cron) and from today's blob (after it).
+v0.2 run (2026-11-08, clean local D1 + R2): the same 9 / 3 / 3 / 1 event from the log tail (realtime), after
+the first cron tick cut today's part into R2 (one HBD2 segment, 68 chunks, open day), from `/api/query`, and in
+Chrome from the dashboard's own Store (cold: 1,050 B in 1 Range request; warm: 120 B, chunks from IndexedDB).
 Screenshot at phone width: [docs/dashboard-phone.png](docs/dashboard-phone.png).
 Note: as in Plausible, every SPA pageview carries the landing page's `document.referrer`, so the
 referrer list counts pageviews from news.test (5); visitors per referrer are right (1).
@@ -86,26 +124,112 @@ referrer list counts pageviews from news.test (5); visitors per referrer are rig
 ## Correctness
 
 The Go v3 generator is configured for this model: ids rotate daily, sessions are cut at midnight, and there
-are no stable ids. 20,000 pageviews (22,609 events) went through real HTTP ingest of the local Worker,
-with compaction after each day. 320 queries (96 dashboard + random filters, groupings, time zones, ranges),
-3,885 result rows:
+are no stable ids. Data: 20,000 pageviews (22,609 events). Query sets: random 320 (3,885 result rows),
+boundary 400 (9,248), coverage 256 (4,264). Mixed day states: open days of overlapping parts,
+multi-shard sealed days with and without the day rollup, a 2,500-event log tail. Tiny N/M
+(`--part 20 --merge 50`) push every day through parts, merges, splits and seals.
 
 | path | diffs |
 |---|---|
-| Node, MemoryStorage: rollups / scan-only / all-tail / mixed | 0 / 0 / 0 / 0 |
-| Worker (D1), rollups / scan-only | 0 / 0 |
-| browser Wasm in headless Chrome, rollups / scan-only | 0 / 0 |
+| Node, MemoryStorage: q320 rollups on / off, qb400 + tail, qc + tail | 0 / 0 / 0 / 0 |
+| Node: crash fuzzing (a step throws after an object put, before or after the manifest commit, P = 5-20%) with two engines ticking one storage concurrently (CAS conflicts) | 0 |
+| Worker (wrangler dev, D1 + local R2, real HTTP ingest, 1,609 l0 / 458 merge / 455 split / 461 seal / 99 rollup steps): q320 on / off, qb400, qc on / off | 0 each |
+| Chrome (dashboard Store over that Worker): cold, IndexedDB, memory and result-cache passes; q320 on / off, qb400, qc | 0 in all 16 |
+| v0.1 -> v0.2 migration of a real v0.1 database, then q320 | 0 |
 
-Bugs caught by the differential and checks along the way: JOURNAL.md. Mutation checks: step 2.
+Invariants checked after every Node run: every live object exists; GC leaves exactly live + trash and
+never deletes trash inside its grace; 32 minutes later nothing unreferenced is left; every closed day is
+sealed and every multi-shard closed day has a current day rollup.
 
-## Turbopuffer hints
+Mutation check (`core/tests/mutants.py`, 34 mutants in the core, the engine and the storage): **30 caught**.
+The 4 survivors are equivalent under the host contract:
+- `slot-bucket-split-unchecked`: the offset check already covers it on 15-minute zones;
+- `merge-ignores-day`: the engine only sends one day's events to a merge;
+- `in-range-to-exclusive`: the day pre-filter admits one more day, and the per-event time filter drops it;
+- `per-user-never`: it disables per-visitor storage of constant dimensions, so only the bytes change.
 
-Both are applied. `/api/bundle` returns the manifest and the uncompacted tail in one request; the browser
-then fetches all rollup sections and column ranges in parallel (2 sequential round trips). `eventual=1`
-(or `tail_cap=N`) skips or caps the tail scan for big sites; realtime stays a separate endpoint.
+`l0-trim-too-far` first escaped because MemoryStorage never reused log ids. It now assigns ids like
+SQLite (max + 1), so a log trimmed to empty restarts at 1 and the lost events show up.
 
-## Step 2 (open)
+Bugs the checks found while building v0.2: JOURNAL.md.
 
-Self-host Go binary via wazero (static, chroot, overhead vs the native Rust CLI); R2 vs D1 blobs; DELETE vs DROP
-trim; lazy compaction; D1 rows read/written per ingest/compaction/view; CPU; browser bytes and latency at
-10k-10M pageviews/month; capacity table with current prices; Vercel/Netlify notes; verdict.
+## v0.1 vs v0.2 at 1M pageviews/month
+
+Local wrangler dev + headless Chrome, median of 3. Details, 100k numbers and method: [napkin/V02.md](napkin/V02.md).
+v0.1 numbers are from [napkin/README.md](napkin/README.md).
+
+| | v0.1 | v0.2 |
+|---|---|---|
+| storage | D1 `blobs`, 1 MB chunks, uncompressed | R2, immutable content-hash keys, per-chunk LZ4 |
+| stored per month of data | 32 MB | 28 MB (incl. 4-5 shards/day + day rollups) |
+| compaction | hourly cron rebuilds each touched day: 49 ms p50, 106 ms max core | per-minute cron, one bounded step: p95 ≤ 8 ms CPU (rollup 10), core max 15-25 ms |
+| today on every view | rebuilt from the full day blob + tail (~64 ms) | never rebuilt: today's parts + small tail |
+| default 30-day view | Worker `/api/query`: 103 ms core, 1,431 D1 rows read | browser: Worker serves bundle (33 rows, no Wasm) + Range streams |
+| (a) 30 days in the browser, cold bytes / requests | 6.85 MB / 36 | 2.84 MB / 45 |
+| (a) cold: none / Fast 4G / Slow 4G | 1.27 / 8.6 / 42.7 s | 0.78 / 4.8 / 21.4 s |
+| (a) warm: bytes, none / Fast 4G / Slow 4G | 52 KB bundle, 0.26 / 1.26 / 3.91 s | 128 B, 0.20 / 1.14 / 3.56 s |
+| (b) country=DE cold bytes, none / Fast 4G / Slow 4G | 15.3 MB, 3.5 / 17.7 / 91.7 s | 12.8 MB, 3.0 / 19.9 / 93.2 s |
+| (b) warm, none | 0.50 s | 0.56 s (0 B but the bundle diff) |
+| (c) today, browser, cold bytes, none / Slow 4G | 1.60 MB, 0.71 / 13.3 s | 1.06 MB, 0.63 / 11.6 s |
+| browser Wasm, 12 queries warm: (a) / (b) / (c) | 113 / 301 / 96 ms | 52 / 279 / 32 ms |
+| Worker-path view (agents), core / D1 rows | 103 ms / 1,431 | 44 ms / 33 (+38 R2 reads) |
+| realtime poll | Worker call, tail scan | bundle diff 128 B + recompute from memory, ~20 ms |
+| D1 rows written per day | ~76k | 82.6k (41.1k ingest + 41.5k trim and manifest) |
+| hbcore.wasm raw / gzip | 217,491 / 91,841 B | 298,356 / 119,790 B |
+
+## DO log mode (`wrangler.do.jsonc`, `STORAGE=do`)
+- **Ingest:** the Worker drops bots and unknown sites with its own core call, then makes one RPC to the
+  site's object (`SITELOG.idFromName(site)`), with no retry. The object group-commits with W =
+  `FLUSH_MS` (1 s): the first event after a quiet second is written at once, later ones join a batch
+  committed at lastCommit + W. Each commit is one WAL row written, and the ack is sent only after it.
+  Rows written from ingest are therefore ≤ 86,400/day by construction.
+- **Compaction:** the v0.2 engine, one step per alarm. The alarm is set only when its due time changes.
+  Manifest tables `m_state`/`m_days`, salts, and the WAL live in the object's SQLite.
+- **Objects:** `OBJECTS=r2` (variant A, R2, needs billing enabled) or `OBJECTS=do` (variant B, 1 MB
+  chunk rows in the object's SQLite, no card; 1 GB per object on Free ≈ 3 years at 1M pv/month).
+- **Reads:** through the Worker; one RPC session per HTTP read (1 DO request), plus one per `/api/o`
+  Range on B. Browser Store, bundle and Range protocol are unchanged.
+- **Migration from v0.2:** `POST /api/migrate?site=` in bounded steps (salts, manifest, B objects, D1 log
+  tail). D1 is only read.
+- **Checks:**
+  - differential 0 diffs: Node (both variants, crash fuzz), Worker, Chrome, after migration;
+  - local e2e 9 / 3 / 3 / 1;
+  - DO mutants: `scripts/do-mutants.py`.
+- Busiest day vs the Free limits (A ≈ B):
+
+| pv/month | Worker req | DO req | DO rows written | DO GB-s | first limit |
+|---|---|---|---|---|---|
+| 100k | 4% | 4% | 5% | 0.3% | none |
+| 1M | 41% | 42% | 36% | 10% | none |
+| 1M + spike day (+28.7k) | 70% | 70% | 40% | 14% | none |
+| 3M | 124% | 124% | 66% | 31% | requests |
+
+## Free plan ceiling (v0.2, D1)
+**N ≈ 1.2M pageviews/month; D1 rows written hit 100k/day first.** Each event costs two writes: the log
+insert and its trim. Next is Worker requests (100k/day, one per event) at ~2.4M. D1 reads, R2 operations,
+R2 storage and compaction CPU are far from their limits (napkin/V02.md section 5). The cron uses 190 of
+1,440 ticks a day, and step CPU is bounded by N and M rather than by traffic.
+
+## Open problems
+- **Step CPU against 10 ms:** p95 is under 8 ms, but seal, day-rollup and a few l0/merge steps reach
+  12-25 ms of core (Worker load max 23, day rollups up to 25). Cloudflare tolerates occasional overruns
+  in practice, but that is not guaranteed. A killed step commits nothing and the next tick redoes it
+  (CAS + trash), so data stays correct, but a step that always overruns would never finish. Levers:
+  a smaller M, and a day rollup built in two steps for days with many shards.
+- **Late data re-seals:** the generator delivers 9,963 events up to 6 h late. Every late event re-opens a
+  sealed shard and a day rollup (~28 seal/split and ~13 rollup steps per day instead of ~6 and 1). In
+  production ts is the arrival time, so this is the pessimistic case.
+- **The D1 write wall:** "drop" trim (per-day log tables) would halve writes. Whether D1 bills DROP TABLE
+  as rows written is unverified, and drop mode was not run on v0.2.
+- **Cold filtered views at 1M are still ~13 MB in 350-380 Range requests:** LZ4 only reaches 69% on
+  bit-packed columns. Coalescing across shards, or HTTP/2 in production, would cut the request count;
+  DEFLATE only saves 8 more points.
+- **Warm Slow 4G is round-trip bound (~3.5 s):** page → config → wasm → bundle. Caching config and the
+  wasm locally would remove two of them.
+- **R2 needs billing enabled:** a payment method on the account, even on the free tier. Without the
+  R2 binding the adapter stores segments in the D1 `obj` table (1 MB chunks). That costs D1 writes and
+  was not measured.
+- **The Cache API works only on custom-domain routes:** on workers.dev every `/api/o/` miss is an R2
+  Class B read (38 per cold 1M view). That is still far under 10M/month.
+- **The wasm grew 37%** (119.8 KB gz).
+- **Tail records travel as base64 JSON** (~190 B/event) and are not persisted in IndexedDB.

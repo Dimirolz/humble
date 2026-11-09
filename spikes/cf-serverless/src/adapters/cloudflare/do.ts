@@ -1,0 +1,526 @@
+// DO log mode (STORAGE=do): one SQLite-backed Durable Object per site is the single writer. It holds
+// the raw log (group-commit rows), the manifest and the salts, and runs compaction from its alarm.
+// Segment objects live in R2 (OBJECTS=r2, variant A) or in the DO's own SQLite (OBJECTS=do, variant B,
+// no R2 and so no payment method on the account). No D1. The Worker:
+//   POST /api/event   rejects bots and unknown sites with its own core call (no DO request for them),
+//                     then one RPC `ingest` to the site's DO, which answers once the event is durable;
+//   read endpoints    one RPC `session` per HTTP request (an RpcTarget: every call on it belongs to the
+//                     same billed request), the shared handlers run in the Worker over it;
+//   /api/o/<key>      variant A: R2 range stream (+ edge cache), no DO; variant B: one DO request.
+import { DurableObject, RpcTarget } from "cloudflare:workers";
+import wasm from "../../../core/hbcore.wasm";
+import { Core, OP, CoreError } from "../../core/wasm.ts";
+import { Engine, type Facts } from "../../core/engine.ts";
+import { handle, OBJECT_HEADERS, parseRange, type Platform } from "../../core/http.ts";
+import type { Storage, LogRecord, State, DayRow, Versioned, LogPos } from "../../core/interfaces.ts";
+import { systemClock, type Config } from "../../core/interfaces.ts";
+import { SiteLog } from "../do/sitelog.ts";
+import { D1Storage } from "./d1.ts";
+import type { Env } from "./worker.ts";
+
+let corePromise: Promise<Core> | null = null;
+const loadCore = () => (corePromise ??= Core.load(wasm as WebAssembly.Module));
+
+/** The read side of one site's DO, for the duration of one Worker request (one billed DO request). */
+export class ReadSession extends RpcTarget {
+  #sl: SiteLog;
+  constructor(sl: SiteLog) {
+    super();
+    this.#sl = sl;
+  }
+  getState() {
+    return this.#sl.st.getState();
+  }
+  getDays(site: string | null, from: number, to: number, since?: number) {
+    return this.#sl.st.getDays(site, from, to, since);
+  }
+  getDay(site: string, day: number) {
+    return this.#sl.st.getDay(site, day);
+  }
+  snapshot(site: string, from: number, to: number, since?: number, after?: number) {
+    return this.#sl.st.snapshot(site, from, to, since, after);
+  }
+  getObject(key: string, ranges?: [number, number][]) {
+    return this.#sl.st.getObject(key, ranges);
+  }
+  meter() {
+    return { ...this.#sl.st.meter };
+  }
+}
+
+export class SiteLogDO extends DurableObject<Env> {
+  #sl: SiteLog | null = null;
+  #born = Date.now();
+  #virtual: boolean;
+  constructor(ctx: DurableObjectState, env: Env) {
+    super(ctx, env);
+    this.#virtual = env.TEST_MODE === "1" && env.VIRTUAL_TIME === "1";
+  }
+
+  async #log(site?: string): Promise<SiteLog> {
+    if (this.#sl) {
+      if (site && site !== this.#sl.site) throw new Error(`object of ${this.#sl.site} asked for ${site}`);
+      return this.#sl;
+    }
+    const core = await loadCore();
+    const ctx = this.ctx;
+    const env = this.env;
+    if (this.#sl) return this.#sl;
+    const sql = ctx.storage.sql;
+    sql.exec("CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT NOT NULL) WITHOUT ROWID");
+    const known = sql.exec("SELECT v FROM meta WHERE k = 'site'").toArray()[0]?.v as string | undefined;
+    if (!known && !site) throw new Error("site unknown");
+    if (!known) sql.exec("INSERT INTO meta (k, v) VALUES ('site', ?)", site!);
+    const s = (known ?? site)!;
+    if (site && site !== s) throw new Error(`object of ${s} asked for ${site}`);
+    const sl = new SiteLog(core, sql as any, s, doConfig(env), {
+      r2: env.OBJECTS === "do" ? undefined : env.BLOBS,
+      chunk: 1_000_000,
+      walRowEvents: 2000,
+      walRowBytes: 1_000_000,
+      transaction: (fn) => ctx.storage.transactionSync(fn),
+    }, { flushMs: +(env.FLUSH_MS ?? "") || 1000, stepGapMs: 1000, virtual: this.#virtual }, {
+      nowMs: () => Date.now(),
+      setAlarm: (ms) => void ctx.storage.setAlarm(ms),
+      timer: (ms, fn) => void setTimeout(fn, ms),
+    });
+    sl.paused = sl.st.getMeta("paused") === "1";
+    if (!this.#virtual) sl.alarmAt = await ctx.storage.getAlarm();
+    this.#sl = sl;
+    return sl;
+  }
+
+  async ingest(site: string, f: Facts, tsUs?: number) {
+    const sl = await this.#log(site);
+    return { ...(await sl.ingest(f, tsUs)), born: this.#born };
+  }
+
+  async session(site: string) {
+    const sl = await this.#log(site);
+    sl.acct.requests++;
+    sl.acct.read_requests++;
+    return new ReadSession(sl);
+  }
+
+  async compact(site: string, nowUs: number | undefined, steps: number, force: boolean, maintenance: boolean) {
+    const sl = await this.#log(site);
+    sl.acct.requests++;
+    sl.acct.other_requests++;
+    const c0 = sl.core.coreMs;
+    const r = await sl.compact(nowUs, steps, force, maintenance);
+    return { r, meter: { ...sl.st.meter, core_ms: sl.core.coreMs - c0 } };
+  }
+
+  /** test mode: replay requests on their own clock (virtual time) */
+  async bulk(site: string, items: (Facts & { ts: number })[]) {
+    if (this.env.TEST_MODE !== "1") throw new Error("test mode is off");
+    const sl = await this.#log(site);
+    const n = await sl.bulk(items);
+    return n;
+  }
+
+  async advance(site: string, tMs: number) {
+    if (this.env.TEST_MODE !== "1") throw new Error("test mode is off");
+    const sl = await this.#log(site);
+    await sl.advanceTo(tMs);
+  }
+
+  /** test mode: counters (not a billed request in the accounting); reset starts a new measuring window */
+  async stats(site: string, reset = false, gates?: number[]) {
+    const sl = await this.#log(site);
+    const s = { ...sl.stats(gates), born: this.#born, db_bytes: this.ctx.storage.sql.databaseSize };
+    if (reset) sl.resetStats();
+    return s;
+  }
+
+  /** test mode: alarms do nothing while paused (keeps a log tail for the differential) */
+  async pause(site: string, on: boolean) {
+    const sl = await this.#log(site);
+    sl.paused = on;
+    sl.st.setMeta("paused", on ? "1" : null); // survives eviction (a new instance would compact the tail)
+    if (!on) await sl.schedule();
+  }
+
+  /** test mode: what a hibernation does to the in-memory state (virtual replays call it themselves) */
+  async drop(site: string) {
+    const sl = await this.#log(site);
+    sl.wake();
+  }
+
+  async alarm() {
+    if (this.#virtual) return;
+    const sl = await this.#log();
+    const c0 = sl.core.coreMs;
+    const st = await sl.alarm();
+    console.log(JSON.stringify({ alarm: st.action, events: st.events, core_ms: Math.round((sl.core.coreMs - c0) * 100) / 100, next: sl.alarmAt }));
+  }
+
+  // ---------------------------------------------------------------- migration from v0.2 (D1)
+
+  /**
+   * One bounded migration step from the v0.2 D1 database (read-only there): salts, then the manifest
+   * (state + this site's day rows), then, for variant B, the objects one by one, then the uncompacted D1
+   * log tail of this site as WAL events. Compaction is paused until the last step. Idempotent.
+   */
+  async migrate(site: string, budgetMs = 5) {
+    const sl = await this.#log(site);
+    sl.acct.requests++;
+    sl.acct.other_requests++;
+    const st = sl.st;
+    if (!this.env.DB) throw new Error("no D1 binding");
+    const d1 = new D1Storage(this.env.DB, { trim: (this.env.LOG_TRIM as any) === "drop" ? "drop" : "delete", chunk: 1_000_000, r2: this.env.BLOBS, dropGraceDays: 2 });
+    const phase = st.getMeta("migrating") ?? (st.getMeta("migrated") ? "done" : "start");
+    if (phase === "done") return { done: true, phase };
+    const t0 = Date.now();
+    if (phase === "start") {
+      if ((await st.getState()) || st.lastId() > 0) {
+        // events arrived before the migration started: allowed (they stay in the WAL), but no state yet
+        if (await st.getState()) throw new Error("this object already has a manifest; migrate into an empty object");
+      }
+      st.setMeta("migrating", "manifest");
+      return { done: false, phase: "manifest" };
+    }
+    if (phase === "manifest") {
+      const s = await d1.getState();
+      const days = await d1.getDays(site, -1e9, 1e9);
+      const salts = await this.env.DB.prepare("SELECT day, salt FROM salts").all<{ day: number; salt: ArrayBuffer }>();
+      const body: State = s ? { ...s.body, logPos: 0, work: s.body.work.filter((w) => w.startsWith(site + "\u0000") || w.startsWith("legacy\u0000" + site + "\u0000")), trash: (s.body.trash ?? []).filter(([k]) => k.startsWith(encodeURIComponent(site) + "/")) } : { v: 2, logPos: 0, seq: 1, lastPartUs: 0, drainedUs: 0, work: [] };
+      if (this.env.OBJECTS === "do") body.trash = []; // trashed R2/D1 objects are not copied
+      const keys = days.flatMap((d) => d.segs.map((g) => g.k));
+      this.ctx.storage.transactionSync(() => {
+        for (const r of salts.results) st.importSalt(r.day, new Uint8Array(r.salt));
+        for (const d of days) st.importDay(d, d.ver ?? 1);
+        st.importState(s?.version ?? 1, body);
+        st.setMeta("migrate_keys", JSON.stringify(keys));
+        st.setMeta("migrate_logpos", JSON.stringify(s?.body.logPos ?? null));
+        st.setMeta("migrating", this.env.OBJECTS === "do" ? "objects" : "tail");
+      });
+      return { done: false, phase: "manifest", days: days.length, objects: keys.length };
+    }
+    if (phase === "objects") {
+      const keys = JSON.parse(st.getMeta("migrate_keys") ?? "[]") as string[];
+      let i = 0;
+      while (i < keys.length && Date.now() - t0 < budgetMs * 20) {
+        if (!st.hasObject(keys[i])) {
+          const b = await d1.getObject(keys[i]);
+          if (!b) throw new Error("v0.2 object missing: " + keys[i]);
+          await st.putObject(keys[i], b[0]);
+        }
+        i++;
+      }
+      const left = keys.slice(i);
+      st.setMeta("migrate_keys", JSON.stringify(left));
+      if (!left.length) st.setMeta("migrating", "tail");
+      return { done: false, phase: "objects", copied: i, left: left.length };
+    }
+    if (phase === "tail") {
+      let pos = JSON.parse(st.getMeta("migrate_logpos") ?? "null") as LogPos;
+      const recs: LogRecord[] = [];
+      for (;;) {
+        const r = await d1.readLog(pos, 5000);
+        for (const x of r.recs) if (x.site === site) recs.push({ site, day: x.day, data: x.data });
+        pos = r.pos;
+        if (r.recs.length < 5000) break;
+      }
+      this.ctx.storage.transactionSync(() => {
+        for (let i = 0; i < recs.length; i += 2000) st.flushBatch(recs.slice(i, i + 2000));
+        st.setMeta("migrating", null);
+        st.setMeta("migrated", new Date().toISOString());
+        st.setMeta("migrate_keys", null);
+      });
+      await sl.schedule();
+      return { done: true, phase: "tail", tail: recs.length };
+    }
+    throw new Error("bad migration phase " + phase);
+  }
+}
+
+export function doConfig(env: Env): Config {
+  const sites = (env.SITES ?? "").split(",").map((s) => s.trim()).filter(Boolean);
+  const num = (v: string | undefined, d: number) => (v && Number.isFinite(+v) ? +v : d);
+  return {
+    sites: sites.length ? sites : null,
+    ownerToken: env.DASHBOARD_TOKEN ?? env.OWNER_TOKEN ?? "",
+    tz: env.TZ || "UTC",
+    publicDashboard: /^(true|1)$/i.test(env.PUBLIC_DASHBOARD ?? ""),
+    partEvents: num(env.PART_EVENTS, 2000),
+    partAgeUs: num(env.PART_AGE_MIN, 15) * 60e6,
+    mergeEvents: num(env.MERGE_EVENTS, 8000),
+    mergeFanout: 4,
+    codec: num(env.CODEC, 1),
+    lazyCompactEvery: 0,
+    compactOnQuery: false,
+    saltGraceDays: 2,
+    testMode: env.TEST_MODE === "1",
+  };
+}
+
+const NO_WRITES = () => {
+  throw new Error("the Worker does not write in DO mode");
+};
+
+/**
+ * Storage for the Worker's read handlers: manifest and tail from the site's DO (one session per site per
+ * HTTP request), objects from R2 directly (variant A) or from the DO (variant B).
+ */
+class DoReadStorage implements Storage {
+  meter = { do_sessions: 0, r2_b: 0 };
+  #env: Env;
+  #site: string;
+  #sessions = new Map<string, Promise<ReadSession>>();
+  constructor(env: Env, site: string) {
+    this.#env = env;
+    this.#site = site;
+  }
+  s(site = this.#site): Promise<ReadSession> {
+    let p = this.#sessions.get(site);
+    if (!p) {
+      this.meter.do_sessions++;
+      const ns = this.#env.SITELOG!;
+      p = ns.get(ns.idFromName(site)).session(site) as unknown as Promise<ReadSession>;
+      this.#sessions.set(site, p);
+    }
+    return p;
+  }
+  dispose() {
+    for (const p of this.#sessions.values()) p.then((s: any) => s[(Symbol as any).dispose]?.()).catch(() => {});
+  }
+  appendEvents = NO_WRITES;
+  readLog = NO_WRITES;
+  logPending = NO_WRITES;
+  trimLog = NO_WRITES;
+  putObject = NO_WRITES;
+  deleteObjects = NO_WRITES;
+  listObjects = NO_WRITES;
+  commit = NO_WRITES;
+  getSalt = NO_WRITES;
+  dropSaltsBefore = NO_WRITES;
+  async getState(): Promise<Versioned<State> | null> {
+    return (await this.s()).getState();
+  }
+  async getDays(site: string | null, from: number, to: number, since?: number): Promise<DayRow[]> {
+    return (await this.s(site ?? this.#site)).getDays(site, from, to, since);
+  }
+  async getDay(site: string, day: number) {
+    return (await this.s(site)).getDay(site, day);
+  }
+  async snapshot(site: string, from: number, to: number, since?: number, after?: number) {
+    return (await this.s(site)).snapshot(site, from, to, since, after);
+  }
+  async getObject(key: string, ranges?: [number, number][]) {
+    if (this.#env.OBJECTS !== "do" && this.#env.BLOBS) {
+      const r2 = this.#env.BLOBS;
+      if (!ranges) {
+        this.meter.r2_b++;
+        const o = await r2.get(key);
+        return o ? [new Uint8Array(await o.arrayBuffer())] : null;
+      }
+      const out = await Promise.all(ranges.map(async ([offset, length]) => {
+        if (!length) return new Uint8Array(0);
+        this.meter.r2_b++;
+        const o = await r2.get(key, { range: { offset, length } });
+        return o ? new Uint8Array(await o.arrayBuffer()) : null;
+      }));
+      return out.some((x) => !x) ? null : (out as Uint8Array[]);
+    }
+    return (await this.s(decodeURIComponent(key.slice(0, key.indexOf("/"))))).getObject(key, ranges);
+  }
+}
+
+/** The site a request is about: ?site=, the first query's site, or the only configured site. */
+async function siteOf(req: Request, url: URL, cfg: Config): Promise<string> {
+  const q = url.searchParams.get("site");
+  if (q) return q;
+  if (url.pathname.startsWith("/api/o/")) return decodeURIComponent(decodeURIComponent(url.pathname.slice(7)).split("/")[0]);
+  if (url.pathname === "/api/query" && req.method === "POST") {
+    try {
+      const b = (await req.clone().json()) as { queries?: { site?: string }[] };
+      if (b.queries?.[0]?.site) return b.queries[0].site;
+    } catch {}
+  }
+  return cfg.sites?.[0] ?? "";
+}
+
+const ZERO_SALT = "00".repeat(16);
+const cors = { "access-control-allow-origin": "*", "access-control-allow-headers": "authorization, content-type, range", "access-control-expose-headers": "content-range, x-meter" };
+const json = (v: unknown, status = 200, h: Record<string, string> = {}) => new Response(JSON.stringify(v), { status, headers: { "content-type": "application/json", ...cors, ...h } });
+
+function authed(req: Request, token: string): boolean {
+  if (!token) return false;
+  const h = req.headers.get("authorization") ?? "";
+  const t = h.startsWith("Bearer ") ? h.slice(7) : new URL(req.url).searchParams.get("token") ?? "";
+  if (t.length !== token.length) return false;
+  let d = 0;
+  for (let i = 0; i < t.length; i++) d |= t.charCodeAt(i) ^ token.charCodeAt(i);
+  return d === 0;
+}
+
+/** DO mode request handling (null: not an API path; the caller serves assets). */
+export async function handleDo(req: Request, orig: Request, env: Env, ctx: ExecutionContext): Promise<Response | null> {
+  const url = new URL(req.url);
+  const path = url.pathname;
+  if (!path.startsWith("/api/")) return null;
+  const cfg = doConfig(env);
+  const core = await loadCore();
+  core.coreMs = 0;
+  const ns = env.SITELOG!;
+  const stub = (site: string) => ns.get(ns.idFromName(site));
+
+  if (path === "/api/event" && req.method === "POST") {
+    const body = await req.text();
+    if (body.length > 16_384) return json({ error: "too large" }, 413);
+    const cf = (orig as any).cf ?? {};
+    let ts = Date.now() * 1000;
+    let ip = orig.headers.get("cf-connecting-ip") ?? "", country = cf.country ?? "", city = cf.city ?? "";
+    if (cfg.testMode) {
+      const h = req.headers;
+      ts = +(h.get("x-test-time") ?? ts);
+      ip = h.get("x-test-ip") ?? ip;
+      country = h.get("x-test-country") ?? country;
+      city = h.get("x-test-city") ?? city;
+    }
+    const facts: Facts = { body, ua: req.headers.get("user-agent") ?? "", ip, country, city };
+    // bots and unknown sites stop here (the salt only changes the visitor id, which is discarded)
+    let site: string;
+    try {
+      site = core.call(OP.ingest, { ...facts, ts, salt: ZERO_SALT, sites: cfg.sites }).json.site;
+    } catch (e) {
+      if (e instanceof CoreError) return json({ ok: false, reason: e.message }, 202);
+      throw e;
+    }
+    try {
+      const r = await stub(site).ingest(site, facts, cfg.testMode ? ts : undefined);
+      return json(cfg.testMode ? r : { ok: r.ok }, 202, { "x-meter": JSON.stringify({ core_ms: core.coreMs, do_requests: 1 }) });
+    } catch (e: any) {
+      // not retried: a reply lost after the WAL write would count the event twice
+      console.error("ingest failed", e?.message ?? e);
+      return json({ ok: false, reason: "unavailable" }, 202);
+    }
+  }
+  if (path === "/api/health") return json({ ok: true, mode: "do", objects: env.OBJECTS === "do" ? "do" : "r2", core: core.call(OP.info, {}).json, testMode: cfg.testMode });
+
+  const READ_ONLY = new Set(["/api/config", "/api/realtime", "/api/query", "/api/bundle", "/api/manifest"]);
+  const isObject = path.startsWith("/api/o/");
+  if (!(cfg.publicDashboard && (READ_ONLY.has(path) || isObject)) && !authed(req, cfg.ownerToken)) return json({ error: "unauthorized" }, 401);
+  const site = await siteOf(req, url, cfg);
+
+  if (path === "/api/compact" && req.method === "POST") {
+    const now = cfg.testMode && url.searchParams.has("now") ? +url.searchParams.get("now")! : undefined;
+    const n = Math.min(10_000, Math.max(1, +(url.searchParams.get("steps") ?? 1) || 1));
+    // no ?site=: every configured site (one DO request each), `more` if any has more
+    const sites = url.searchParams.get("site") || !cfg.sites ? [site] : cfg.sites;
+    let last: any = null, more = false;
+    const meter: Record<string, number> = {};
+    for (const s of sites) {
+      const x = (await stub(s).compact(s, now, n, url.searchParams.get("force") === "1", url.searchParams.get("maintenance") === "1")) as { r: any; meter: Record<string, number> };
+      more ||= !!x.r?.more;
+      if (!last || x.r?.action !== "idle") last = x.r;
+      for (const [k, v] of Object.entries(x.meter)) meter[k] = (meter[k] ?? 0) + (v as number);
+    }
+    return json({ ...last, more }, 200, { "x-meter": JSON.stringify(meter) });
+  }
+  if (path === "/api/migrate" && req.method === "POST") return json(await stub(site).migrate(site));
+  if (cfg.testMode && path.startsWith("/api/test/")) {
+    if (path === "/api/test/bulk" && req.method === "POST") {
+      const items = (await req.json()) as any[];
+      const by = new Map<string, any[]>();
+      for (const it of items) {
+        let s = "";
+        try {
+          s = String(JSON.parse(it.body).d ?? "");
+        } catch {}
+        if (cfg.sites && !cfg.sites.includes(s)) continue;
+        (by.get(s) ?? by.set(s, []).get(s)!).push(it);
+      }
+      let n = 0;
+      for (const [s, its] of by) n += await stub(s).bulk(s, its);
+      return json({ ok: true, n });
+    }
+    if (path === "/api/test/advance") {
+      await stub(site).advance(site, +url.searchParams.get("t")!);
+      return json({ ok: true });
+    }
+    if (path === "/api/test/stats") {
+      const g = url.searchParams.get("gates");
+      return json(await stub(site).stats(site, url.searchParams.get("reset") === "1", g ? g.split(",").map(Number) : undefined));
+    }
+    if (path === "/api/test/pause") {
+      await stub(site).pause(site, url.searchParams.get("on") === "1");
+      return json({ ok: true });
+    }
+    if (path === "/api/test/drop") {
+      await stub(site).drop(site);
+      return json({ ok: true });
+    }
+  }
+
+  const st = new DoReadStorage(env, site);
+  try {
+    if (isObject && (req.method === "GET" || req.method === "HEAD") && env.OBJECTS === "do") {
+      let key: string;
+      try {
+        key = decodeURIComponent(path.slice(7));
+      } catch {
+        return json({ error: "bad key" }, 400);
+      }
+      const range = req.headers.get("range");
+      if (!range) {
+        const whole = await st.getObject(key);
+        return whole ? new Response(whole[0] as BodyInit, { headers: { ...OBJECT_HEADERS } }) : json({ error: "no such object" }, 404);
+      }
+      // the dashboard's coalesced runs always carry both ends; open ranges read the whole object
+      const m = /^bytes=(\d{1,15})-(\d{1,15})$/.exec(range);
+      if (!m) {
+        const whole = await st.getObject(key);
+        if (!whole) return json({ error: "no such object" }, 404);
+        const r = parseRange(range, whole[0].length);
+        if (!r) return new Response(null, { status: 416, headers: { ...cors, "content-range": `bytes */${whole[0].length}` } });
+        return new Response(whole[0].subarray(r[0], r[0] + r[1]) as BodyInit, { status: 206, headers: { ...OBJECT_HEADERS, "content-range": `bytes ${r[0]}-${r[0] + r[1] - 1}/${whole[0].length}` } });
+      }
+      const a = +m[1], b = +m[2];
+      const got = await st.getObject(key, [[a, b - a + 1]]);
+      if (!got) return json({ error: "no such object or range" }, 404);
+      return new Response(got[0] as BodyInit, { status: 206, headers: { ...OBJECT_HEADERS, "content-range": `bytes ${a}-${a + got[0].length - 1}/*`, "x-meter": JSON.stringify({ do_requests: 1 }) } });
+    }
+    const eng = new Engine(core, st, systemClock, cfg);
+    const p: Platform = {
+      engine: eng,
+      facts: () => ({ ip: "", country: "", city: "" }),
+      defer: (x) => ctx.waitUntil(x),
+      meter: () => ({ do_requests: st.meter.do_sessions, r2_b: st.meter.r2_b }),
+      serveObject: env.OBJECTS === "do" ? undefined : (r, key, headers) => serveR2(env, ctx, r, key, headers, st),
+    };
+    return await handle(req, p);
+  } finally {
+    st.dispose();
+  }
+}
+
+/** variant A: a range of an R2 object, streamed (the v0.2 path without D1) */
+async function serveR2(env: Env, ctx: ExecutionContext, req: Request, key: string, headers: Record<string, string>, st: DoReadStorage): Promise<Response> {
+  const useCache = env.EDGE_CACHE !== "0" && typeof caches !== "undefined";
+  const ckey = new URL(req.url);
+  ckey.search = "";
+  if (useCache) {
+    const hit = await caches.default.match(new Request(ckey, { headers: req.headers.has("range") ? { range: req.headers.get("range")! } : {} }));
+    if (hit) return hit;
+  }
+  st.meter.r2_b++;
+  const o = await env.BLOBS!.get(key, { range: req.headers });
+  if (!o) return new Response("no such object", { status: 404, headers });
+  const h: Record<string, string> = { ...headers, etag: o.httpEtag };
+  const r = (o as any).range as { offset?: number; length?: number; suffix?: number } | undefined;
+  if (useCache) ctx.waitUntil((async () => {
+    const full = await env.BLOBS!.get(key);
+    if (full) await caches.default.put(ckey.href, new Response(full.body, { headers: { ...headers, "content-length": String(full.size), etag: full.httpEtag } }));
+  })());
+  if (req.headers.has("range") && r) {
+    const off = r.offset ?? (r.suffix !== undefined ? o.size - r.suffix : 0);
+    const len = r.length ?? o.size - off;
+    h["content-range"] = `bytes ${off}-${off + len - 1}/${o.size}`;
+    h["content-length"] = String(len);
+    return new Response(o.body, { status: 206, headers: h });
+  }
+  h["content-length"] = String(o.size);
+  return new Response(o.body, { headers: h });
+}

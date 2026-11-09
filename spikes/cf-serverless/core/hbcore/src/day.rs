@@ -129,70 +129,109 @@ pub fn build<'a>(site: &'a [u8], day: i64, evs: &[Event<'a>]) -> Result<Day<'a>>
     d.n = n as u32;
     d.ts = idx.iter().map(|&s| evs[s as usize].ts).collect();
     d.typ = idx.iter().map(|&s| evs[s as usize].typ).collect();
-    // visitors and sessions
     let mut uids = Vec::new();
     for r in 0..n {
-        let new_user = r == 0 || evs[idx[r] as usize].user != evs[idx[r - 1] as usize].user;
-        if new_user {
+        if r == 0 || evs[idx[r] as usize].user != evs[idx[r - 1] as usize].user {
             d.user_start.push(r as u32);
             uids.extend_from_slice(&evs[idx[r] as usize].user);
-            d.user_sess.push(d.sess_start.len() as u32);
-        }
-        if new_user || d.ts[r] - d.ts[r - 1] > event::GAP_US {
-            d.sess_start.push(r as u32);
         }
     }
     d.user_start.push(n as u32);
-    d.user_sess.push(d.sess_start.len() as u32);
-    d.sess_start.push(n as u32);
     d.nusers = (uids.len() / 16) as u32;
     d.user_ids = Cow::Owned(uids);
-    d.nsess = (d.sess_start.len() - 1) as u32;
+    derive_sessions(&mut d);
     // dictionaries and codes
     let mut m: HashMap<&'a [u8], u32> = HashMap::new();
     for dim in 0..NDIMS {
         m.clear();
         m.insert(b"", 0);
+        let mut prev: &[u8] = b"";
         for e in evs {
-            m.insert(e.strs[dim], 0);
+            let s = e.strs[dim];
+            if s != prev {
+                m.insert(s, 0);
+                prev = s;
+            }
         }
         let mut dict: Vec<&'a [u8]> = m.keys().copied().collect();
         dict.sort_unstable();
         for (c, s) in dict.iter().enumerate() {
             *m.get_mut(s).unwrap() = c as u32;
         }
-        let codes: Vec<u32> = idx.iter().map(|&s| m[evs[s as usize].strs[dim]]).collect();
-        let per_user = (0..d.nusers as usize).all(|u| {
-            let (r0, r1) = (d.user_start[u] as usize, d.user_start[u + 1] as usize);
-            codes[r0 + 1..r1].iter().all(|&c| c == codes[r0])
-        });
-        let codes = if per_user { (0..d.nusers as usize).map(|u| codes[d.user_start[u] as usize]).collect() } else { codes };
-        d.dims[dim] = DimData { dict_n: dict.len() as u32, width: enc::width_for(dict.len()), per_user, codes, dict };
+        let mut prev: (&[u8], u32) = (b"", 0);
+        let codes: Vec<u32> = idx
+            .iter()
+            .map(|&s| {
+                let v = evs[s as usize].strs[dim];
+                if v != prev.0 {
+                    prev = (v, m[v]);
+                }
+                prev.1
+            })
+            .collect();
+        set_dim(&mut d, dim, dict, codes);
     }
-    // session facts
+    session_facts(&mut d);
+    d.has = [true; NCOLS];
+    Ok(d)
+}
+
+/// Sessions from rows sorted by (visitor, ts): a new session at each visitor and after a gap of more
+/// than 30 minutes. Needs ts, user_start and nusers.
+pub(crate) fn derive_sessions(d: &mut Day) {
+    let n = d.n as usize;
+    d.user_sess.clear();
+    d.sess_start.clear();
+    for u in 0..d.nusers as usize {
+        d.user_sess.push(d.sess_start.len() as u32);
+        for r in d.user_start[u] as usize..d.user_start[u + 1] as usize {
+            if r == d.user_start[u] as usize || d.ts[r] - d.ts[r - 1] > event::GAP_US {
+                d.sess_start.push(r as u32);
+            }
+        }
+    }
+    d.user_sess.push(d.sess_start.len() as u32);
+    d.sess_start.push(n as u32);
+    d.nsess = (d.sess_start.len() - 1) as u32;
+}
+
+/// One dimension from its sorted dictionary and per-row codes: stored per visitor when it is constant
+/// for every visitor of the day.
+pub(crate) fn set_dim<'a>(d: &mut Day<'a>, dim: usize, dict: Vec<&'a [u8]>, codes: Vec<u32>) {
+    let per_user = (0..d.nusers as usize).all(|u| {
+        let (r0, r1) = (d.user_start[u] as usize, d.user_start[u + 1] as usize);
+        codes[r0 + 1..r1].iter().all(|&c| c == codes[r0])
+    });
+    let codes = if per_user { (0..d.nusers as usize).map(|u| codes[d.user_start[u] as usize]).collect() } else { codes };
+    d.dims[dim] = DimData { dict_n: dict.len() as u32, width: enc::width_for(dict.len()), per_user, codes, dict };
+}
+
+/// Pageviews, duration, entry and exit page per session (entry/exit need the path dimension).
+pub(crate) fn session_facts(d: &mut Day) {
     let ns = d.nsess as usize;
+    let with_path = !d.dims[event::dim::PATH].dict.is_empty();
     d.sess_pv = alloc::vec![0; ns];
     d.sess_dur = alloc::vec![0; ns];
-    d.sess_entry = alloc::vec![0; ns];
-    d.sess_exit = alloc::vec![0; ns];
+    d.sess_entry = alloc::vec![0; if with_path { ns } else { 0 }];
+    d.sess_exit = alloc::vec![0; if with_path { ns } else { 0 }];
     for u in 0..d.nusers as usize {
         for s in d.user_sess[u] as usize..d.user_sess[u + 1] as usize {
             let (r0, r1) = (d.sess_start[s] as usize, d.sess_start[s + 1] as usize);
             d.sess_dur[s] = d.ts[r1 - 1] - d.ts[r0];
             for r in r0..r1 {
                 if d.typ[r] == event::TYPE_PAGEVIEW {
-                    let c = d.code(event::dim::PATH, r, u);
-                    if d.sess_pv[s] == 0 {
-                        d.sess_entry[s] = c;
+                    if with_path {
+                        let c = d.code(event::dim::PATH, r, u);
+                        if d.sess_pv[s] == 0 {
+                            d.sess_entry[s] = c;
+                        }
+                        d.sess_exit[s] = c;
                     }
-                    d.sess_exit[s] = c;
                     d.sess_pv[s] += 1;
                 }
             }
         }
     }
-    d.has = [true; NCOLS];
-    Ok(d)
 }
 
 pub struct Encoded {

@@ -19,7 +19,7 @@
     </select>
     <span class="small muted" id="tz"></span>
     <span class="grow"></span>
-    <label class="small"><input type="checkbox" id="browser"> compute in browser</label>
+    <label class="small"><input type="checkbox" id="server"> compute on the Worker</label>
     <button id="logout" class="small link">log out</button>
   </header>
   <form id="login" hidden onsubmit="return false">
@@ -27,6 +27,7 @@
     <input id="token" type="password" autocomplete="current-password" size="30"> <button id="go">Open</button>
   </form>
   <div id="rt" class="small"></div>
+  <div id="sync" class="small sync" hidden></div>
   <div id="filters"></div>
   <section id="tiles"></section>
   <section id="chart"></section>
