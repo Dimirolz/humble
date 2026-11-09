@@ -132,6 +132,13 @@ export class SiteLogDO extends DurableObject<Env> {
     return s;
   }
 
+  /** test mode: alarms do nothing while paused (keeps a log tail for the differential) */
+  async pause(site: string, on: boolean) {
+    const sl = await this.#log(site);
+    sl.paused = on;
+    if (!on) await sl.schedule();
+  }
+
   /** test mode: what a hibernation does to the in-memory state (virtual replays call it themselves) */
   async drop(site: string) {
     const sl = await this.#log(site);
@@ -434,6 +441,10 @@ export async function handleDo(req: Request, orig: Request, env: Env, ctx: Execu
     if (path === "/api/test/stats") {
       const g = url.searchParams.get("gates");
       return json(await stub(site).stats(site, url.searchParams.get("reset") === "1", g ? g.split(",").map(Number) : undefined));
+    }
+    if (path === "/api/test/pause") {
+      await stub(site).pause(site, url.searchParams.get("on") === "1");
+      return json({ ok: true });
     }
     if (path === "/api/test/drop") {
       await stub(site).drop(site);

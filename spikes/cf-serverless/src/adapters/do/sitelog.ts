@@ -96,6 +96,7 @@ export class SiteLog {
   /** crash injection (tests): called at named points; throwing there kills the request */
   hook: ((point: string) => void) | null = null;
   vnow = 0; // virtual clock (ms)
+  paused = false; // test mode: alarms skip compaction
 
   constructor(core: Core, sql: Sql, site: string, cfg: Config, so: DoStorageOptions, o: SiteLogOptions, host: SiteLogHost) {
     this.core = core;
@@ -254,6 +255,9 @@ export class SiteLog {
   /** Sets the alarm to the earliest instant something is due (and only if that instant changes). */
   async schedule(): Promise<void> {
     const now = this.now();
+    // paused (test) or migrating: compaction is off, so no alarm (the migration's last step re-plans);
+    // without this guard an alarm with log pending would re-fire at once, forever
+    if (this.paused || this.st.getMeta("migrating")) return;
     const s = await this.getState();
     const pending = this.st.lastId() - ((s.logPos as number) ?? 0);
     const c: number[] = [];
@@ -284,7 +288,7 @@ export class SiteLog {
     const c0 = this.core.coreMs;
     let step: StepStats;
     try {
-      if (this.st.getMeta("migrating")) step = { action: "idle" } as StepStats;
+      if (this.paused || this.st.getMeta("migrating")) step = { action: "idle" } as StepStats;
       else {
         step = await this.eng.tick(t0 * 1000);
         await this.eng.maintenance();
