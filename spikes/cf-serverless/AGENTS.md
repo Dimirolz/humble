@@ -33,7 +33,9 @@ store tokens.
   object (B); `/api/migrate` from v0.2). Cost proof and durability: napkin/DO-LOG.md. Checks:
   `D=… O=cforacle sh scripts/do-matrix.sh` (Node differential + crash fuzz, both variants),
   `scripts/do-http.ts` (Worker ingest over HTTP), `scripts/do-load.ts` (virtual-time cost replay, needs
-  `VIRTUAL_TIME=1`), `scripts/do-mutants.py`, `scripts/do-cost-table.py`
+  `VIRTUAL_TIME=1`), `scripts/do-mutants.py`, `scripts/do-cost-table.py`. Filtered views: filter-set blocks
+  (`core/hbcore/src/fx.rs`, `src/core/fx.ts`, `POST /api/fx` + `POST /api/read`; napkin/FILTERED.md);
+  `scripts/worker-diff.sh` runs the Worker + Chrome differential from a frozen copy
 - `src/adapters/cloudflare/`: D1 (log, manifest m_state/m_days, salts) + R2 (segments) storage, worker entry
   (per-minute cron = one compaction step; `/api/o/` Range reads via the Cache API); `migrations/`: D1 schema
 - `dashboard/`: SPA; `store.ts` is the normalized client cache (IndexedDB chunks, decoded-chunk LRU, result cache,

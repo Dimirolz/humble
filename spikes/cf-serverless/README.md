@@ -206,6 +206,29 @@ v0.1 numbers are from [napkin/README.md](napkin/README.md).
 | 1M + spike day (+28.7k) | 70% | 70% | 40% | 14% | none |
 | 3M | 124% | 124% | 66% | 31% | requests |
 
+## Filtered views: filter-set blocks in the DO (not deployed)
+A filtered view no longer downloads scan columns. Per day, the site's DO computes one **filter-set
+block** for the view's filter set and split slot k:
+- the block holds totals and the 10 dashboard lists, with every metric for the whole UTC day and for
+  the pieces [0, k) and [k, 96) of 15-minute slots;
+- it covers sealed days, and open days too (merge of parts + WAL tail at the reader's log position);
+- the browser gets all blocks in one `POST /api/fx`; rollup chunks and other reads go in one
+  `POST /api/read` batch instead of a GET per range.
+
+No format change, no migration. Details, method and raw data: [napkin/FILTERED.md](napkin/FILTERED.md).
+
+| cold 30-day view, Asia/Tbilisi | v0.3 | new |
+|---|---|---|
+| 1M, country = DE: bytes / Worker requests | 12.8 MB / 386 | 0.99 MB / 4 |
+| 1M, country = DE: unthrottled / Fast 4G / Slow 4G | 8.8 / 21.3 / 94 s | 1.4 / 2.9 / 10.7 s |
+| 1M, unfiltered: bytes / Worker requests | 2.88 MB / 41 | 2.39 MB / 5 |
+| 10M (7 days measured ×30/7), country = DE | ~124 MB / ~2,700 req | ~1.35 MB / 4 req |
+| browser Wasm memory, 1M DE | 76 MB | 5.7 MB |
+| DO core per cold filtered view | 0 | ~0.2 s (1M), ~2 s (10M) |
+
+Reads no longer move the Free ceiling, which is ~2.4M pv/month from ingest alone. Pair rollups,
+block skipping and per-block encodings were measured and did not pay (FILTERED.md).
+
 ## Free plan ceiling (v0.2, D1)
 **N ≈ 1.2M pageviews/month; D1 rows written hit 100k/day first.** Each event costs two writes: the log
 insert and its trim. Next is Worker requests (100k/day, one per event) at ~2.4M. D1 reads, R2 operations,
@@ -223,9 +246,17 @@ R2 storage and compaction CPU are far from their limits (napkin/V02.md section 5
   production ts is the arrival time, so this is the pessimistic case.
 - **The D1 write wall:** "drop" trim (per-day log tables) would halve writes. Whether D1 bills DROP TABLE
   as rows written is unverified, and drop mode was not run on v0.2.
-- **Cold filtered views at 1M are still ~13 MB in 350-380 Range requests:** LZ4 only reaches 69% on
-  bit-packed columns. Coalescing across shards, or HTTP/2 in production, would cut the request count;
-  DEFLATE only saves 8 more points.
+- **Filtered views (FILTERED.md):**
+  - Blocks are not cached in the DO: every cold browser recomputes them (~60-70 ms per day at 10M). A
+    small block table in the DO's SQLite, keyed like the browser cache, would make repeat cold views
+    nearly free.
+  - Open-day blocks cost one more request per reload or poll that saw new events.
+  - Queries blocks can't answer (props filters, groups on city/ref_path/os_version/utm_medium…) still
+    scan raw columns, batched now.
+  - The 10M numbers come from 7 days scaled by visitor replication (dictionaries don't grow), then
+    extrapolated to 30 days.
+- **Compaction at 10M:** the 10M replay shows step p95 10-11 ms and max 48-92 ms (pre-existing, not
+  from this change).
 - **Warm Slow 4G is round-trip bound (~3.5 s):** page → config → wasm → bundle. Caching config and the
   wasm locally would remove two of them.
 - **R2 needs billing enabled:** a payment method on the account, even on the free tier. Without the

@@ -72,7 +72,10 @@ def run_diff(spike):
     out = []
     for qf, exp, extra in [("q320", "exp", ""), ("q320", "exp", "--no-rollups --part 20 --merge 50 --fanout 2"), ("qb400", "expb", "--tail 2500 --part 20 --merge 50 --fanout 2"),
                            ("qc", "expc", "--tail 2500 --part 7 --merge 30 --fanout 3"),
-                           ("qf", "expf", ""), ("qf", "expf", "--tail 2500 --part 7 --merge 30 --fanout 3"), ("q320", "exp", "--race --crash 0.05 --seed 3 --part 20 --merge 50 --fanout 2 --tail 300")]:
+                           ("qf", "expf", ""), ("qf", "expf", "--tail 2500 --part 7 --merge 30 --fanout 3"),
+                           # without filter-set blocks: the scan and merge paths they replace stay covered
+                           ("q320", "exp", "--no-fx --no-rollups --part 20 --merge 50 --fanout 2"), ("qb400", "expb", "--no-fx --tail 2500 --part 20 --merge 50 --fanout 2"),
+                           ("qf", "expf", "--no-fx --tail 2500 --part 7 --merge 30 --fanout 3"), ("q320", "exp", "--race --crash 0.05 --seed 3 --part 20 --merge 50 --fanout 2 --tail 300")]:
         r = sh(f"cd {spike} && timeout 300 node scripts/core-diff.ts {D}/ev20k.jsonl {D}/{qf}.json {W}/out.json {extra}")
         if r.returncode != 0:
             out.append(f"{qf}{extra}: crash {r.stderr.strip().splitlines()[-1][:120] if r.stderr.strip() else ''}"); continue
