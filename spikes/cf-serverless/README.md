@@ -231,6 +231,10 @@ No format change, no migration. Details, method and raw data: [napkin/FILTERED.m
 Reads no longer move the Free ceiling, which is ~2.4M pv/month from ingest alone. Pair rollups,
 block skipping and per-block encodings were measured and did not pay (FILTERED.md).
 
+Checks: 0 diffs vs Go v3 in Node, `do-matrix` (both variants), Worker and Chrome, including the new
+filter-heavy qf400 set; 39/44 mutants caught; local e2e 9 / 3 / 3 / 1, with a filtered view through
+`/api/fx` matching the v0.3 path.
+
 ## Free plan ceiling (v0.2, D1)
 **N ≈ 1.2M pageviews/month; D1 rows written hit 100k/day first.** Each event costs two writes: the log
 insert and its trim. Next is Worker requests (100k/day, one per event) at ~2.4M. D1 reads, R2 operations,
