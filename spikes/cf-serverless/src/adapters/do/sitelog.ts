@@ -227,6 +227,17 @@ export class SiteLog {
     if (!this.o.virtual) void this.schedule().catch(() => {});
   }
 
+  /** An event is acknowledged (and counted as acked) only once its commit is durable; a failed commit loses it. */
+  private async settle(durable: Promise<void>): Promise<void> {
+    try {
+      await durable;
+    } catch (e) {
+      this.acct.lost++;
+      throw e;
+    }
+    this.acct.acked++;
+  }
+
   /** One tracker request (the Worker already rejected bots and unknown sites with its own core call). */
   async ingest(f: Facts, tsUs?: number): Promise<{ ok: true } | { ok: false; reason: string }> {
     this.acct.requests++;
@@ -238,13 +249,7 @@ export class SiteLog {
       return { ok: false, reason: r.rejected };
     }
     const s = this.submit(r, this.now());
-    try {
-      await s.durable;
-    } catch (e) {
-      this.acct.lost++;
-      throw e;
-    }
-    this.acct.acked++;
+    await this.settle(s.durable);
     await this.schedule();
     if (!this.o.virtual) this.addActive(t0, this.now());
     return { ok: true };
@@ -372,7 +377,7 @@ export class SiteLog {
       }
       const s = this.submit(r, t);
       if (s.immediate) this.addActive(t, t);
-      s.durable.then(() => this.acct.acked++, () => this.acct.lost++);
+      this.settle(s.durable).catch(() => {}); // the replay does not wait: the batch commits at lastCommit + W
       await this.schedule();
       n++;
     }

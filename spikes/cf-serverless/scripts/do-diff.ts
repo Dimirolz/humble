@@ -4,7 +4,7 @@
 // file answered from each site's DO storage. Usage:
 //   node scripts/do-diff.ts EVENTS.jsonl QUERIES.json OUT.json [--no-rollups] [--tail N] [--part 300]
 //        [--age-min 15] [--merge 2000] [--fanout 4] [--flush-ms 1000] [--variant A|B] [--seed S]
-//        [--crash P] [--restart-idle P] [--restart P] [--flush-crash P] [--tail-steps K]
+//        [--crash P] [--restart-idle P] [--restart P] [--flush-crash P] [--tail-steps K] [--race P] [--chunk BYTES] [--no-liveness]
 // Faults: --crash throws at the compaction crash points (object put, before/after the manifest commit,
 // in the DO commit) with probability P (the alarm fails and is retried); --restart-idle replaces the
 // object by a fresh instance over the same SQLite when nothing is pending (hibernation/eviction/deploy);
@@ -32,7 +32,7 @@ const cfg = {
   ...defaultConfig, testMode: true,
   partEvents: arg("--part", 300), partAgeUs: arg("--age-min", 15) * 60_000_000, mergeEvents: arg("--merge", 2000), mergeFanout: arg("--fanout", 4), codec: arg("--codec", 1),
 };
-const P = { crash: arg("--crash", 0), restartIdle: arg("--restart-idle", 0), restart: arg("--restart", 0), flushCrash: arg("--flush-crash", 0) };
+const P = { race: arg("--race", 0), crash: arg("--crash", 0), restartIdle: arg("--restart-idle", 0), restart: arg("--restart", 0), flushCrash: arg("--flush-crash", 0) };
 let rnd = arg("--seed", 1) >>> 0 || 1;
 const rand = () => ((rnd = (Math.imul(rnd, 1103515245) + 12345) >>> 0) / 2 ** 32);
 class Crash extends Error {}
@@ -47,13 +47,15 @@ const r2 = new MemR2();
 const sqls = new Map<string, NodeSql>();
 const logs = new Map<string, SiteLog>();
 let faults = true;
+let tailPhase = false;
 function make(site: string): SiteLog {
   let sql = sqls.get(site);
   if (!sql) sqls.set(site, (sql = new NodeSql()));
   const s = sql;
-  const sl = new SiteLog(core, s, site, cfg, { r2: variant === "A" ? (r2 as any) : undefined, chunk: 1 << 20, walRowEvents: 2000, walRowBytes: 1 << 20, transaction: (fn) => s.transaction(fn) },
+  const sl = new SiteLog(core, s, site, cfg, { r2: variant === "A" ? (r2 as any) : undefined, chunk: arg("--chunk", 1 << 20), walRowEvents: 2000, walRowBytes: 1 << 20, transaction: (fn) => s.transaction(fn) },
     { flushMs, stepGapMs: 1000, virtual: true }, { nowMs: () => 0, setAlarm: () => {}, timer: () => {} });
   sl.tolerate = (e) => e instanceof Crash;
+  sl.paused = tailPhase;
   sl.eng.hook = (pt) => faults && maybe(P.crash, pt);
   sl.st.hook = (pt) => faults && pt.startsWith("commit") && maybe(P.crash, "do-" + pt);
   sl.hook = (pt) => faults && pt === "flush" && maybe(P.flushCrash, "flush");
@@ -112,15 +114,52 @@ for (let i = 0; i < cut; ) {
   await feed(lines.slice(i, Math.min(cut, i + n)));
   i += n;
   restartMaybe();
+  // --race P: two compaction steps of one object interleave (an owner /api/compact while the alarm runs):
+  // the manifest compare-and-set must make the loser a no-op
+  if (P.race > 0 && rand() < P.race) {
+    const t = Math.floor((lines[Math.min(cut, i) - 1]?.ts ?? 0) / 1000) * 1000;
+    for (const sl of logs.values()) await Promise.all([sl.compact(t, 1, false, false), sl.compact(t, 1, false, false)]).catch((e) => { if (!(e instanceof Crash)) throw e; });
+  }
 }
 let end = Math.floor((lines[cut - 1]?.ts ?? 0) / 1000) + flushMs + 1;
 for (const sl of logs.values()) await sl.advanceTo(end);
 faults = false;
+// liveness, with alarms alone (before the owner's forced drain below, which would hide it): T after the
+// last event nothing is left in the WAL, and once its UTC day has ended every day is sealed with a day rollup
+if (!rest.includes("--no-liveness")) {
+  const DAYMS = 86_400_000;
+  const live = Math.max(end + cfg.partAgeUs / 1000 + 30 * 60_000, (Math.floor(end / DAYMS) + 1) * DAYMS + cfg.partAgeUs / 1000 + 10 * 60_000);
+  // first T + 5 min after the last event (the age trigger alone, if that is still before midnight)
+  const t1 = end + cfg.partAgeUs / 1000 + 5 * 60_000;
+  if (Math.floor(t1 / DAYMS) === Math.floor(end / DAYMS)) {
+    for (const sl of logs.values()) await sl.advanceTo(t1);
+    for (const [site, sl] of logs) {
+      const s = await sl.st.getState();
+      const pend = await sl.st.logPending(s?.body.logPos ?? 0);
+      if (pend) throw new Error(`liveness: ${site} still has ${pend} events in the WAL T + 5 min after the last event`);
+    }
+  }
+  for (const sl of logs.values()) await sl.advanceTo(live);
+  for (const [site, sl] of logs) {
+    const s = await sl.st.getState();
+    const pend = await sl.st.logPending(s?.body.logPos ?? 0);
+    if (pend) throw new Error(`liveness: ${site} still has ${pend} events in the WAL`);
+    for (const r of await sl.st.getDays(null, -1e9, 1e9)) {
+      if (r.day >= Math.floor(live / DAYMS)) continue;
+      const shards = r.segs.filter((g) => !g.rollupOnly);
+      if (!shards.every((g) => g.sealed) || (shards.length > 1 && !currentDayRollup(r))) throw new Error(`liveness: ${site} day ${r.day} not sealed/rolled up by alarms`);
+    }
+  }
+  end = live;
+}
 const acts: Record<string, number> = {};
 for (const sl of logs.values()) {
   for (const [k, v] of Object.entries(sl.acct.steps)) acts[k] = (acts[k] ?? 0) + v;
   await sl.compact(end * 1000, 100_000, true, false);
 }
+// the tail stays in the WAL: alarms are paused (as /api/test/pause does in the Worker differential)
+tailPhase = true;
+for (const sl of logs.values()) sl.paused = true;
 for (let i = cut; i < lines.length; i += 1000) await feed(lines.slice(i, i + 1000));
 end = Math.max(end, Math.floor((lines[lines.length - 1]?.ts ?? 0) / 1000)) + flushMs + 1;
 for (const sl of logs.values()) await sl.advanceTo(end);
@@ -141,7 +180,8 @@ for (const [, sl] of logs) {
   counted += rows.reduce((a, r) => a + r.segs.filter((g) => !g.rollupOnly).reduce((b, g) => b + g.n, 0), 0) + (await st.logPending(s?.body.logPos ?? 0));
   const live = new Set(rows.flatMap((r) => r.segs.map((g) => g.k)));
   for (const k of live) if (!(await st.getObject(k, [[0, 1]]))) throw new Error("live object missing: " + k);
-  for (const r of rows.filter((r) => r.day < Math.floor((end * 1000 - 120_000_000) / 86_400_000_000))) {
+  // closed days are sealed with a day rollup once compaction has caught up (not after --tail-steps: mid-compaction by design)
+  if (!tailSteps) for (const r of rows.filter((r) => r.day < Math.floor((end * 1000 - 120_000_000) / 86_400_000_000))) {
     const shards = r.segs.filter((g) => !g.rollupOnly);
     if (!shards.every((g) => g.sealed)) throw new Error(`closed day ${r.day} not sealed`);
     if (shards.length > 1 && !currentDayRollup(r)) throw new Error(`closed day ${r.day} has no current day rollup`);

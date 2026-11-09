@@ -16,8 +16,8 @@ for v in A B; do
   run q320 exp --variant $v "$@"
   run q320 exp --variant $v --no-rollups --part 20 --merge 50 --fanout 2 "$@"
   run qb400 expb --variant $v --tail 2500 --tail-steps 3 --part 20 --merge 50 --fanout 2 "$@"
-  run qc expc --variant $v --tail 2500 --tail-steps 5 --part 7 --merge 30 --fanout 3 "$@"
-  run q320 exp --variant $v --crash 0.05 --restart-idle 0.05 --seed 3 --part 20 --merge 50 --fanout 2 --tail 300 "$@"
+  run qc expc --variant $v --tail 2500 --tail-steps 5 --chunk 4096 --part 7 --merge 30 --fanout 3 "$@"
+  run q320 exp --variant $v --race 0.2 --crash 0.05 --restart-idle 0.05 --seed 3 --part 20 --merge 50 --fanout 2 --tail 300 "$@"
   run q320 exp --variant $v --flush-ms 5000 --crash 0.1 --restart-idle 0.1 --seed 9 --part 20 --merge 50 --fanout 2 --tail 300 "$@"
   # lossy faults: only the counting invariant (acked = counted) must hold; the diff vs the oracle is expected
   run q320 exp --variant $v --restart 0.05 --flush-crash 0.01 --crash 0.05 --seed 5 --part 20 --merge 50 --fanout 2 "$@"

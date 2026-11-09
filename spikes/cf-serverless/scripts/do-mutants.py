@@ -22,7 +22,7 @@ M = [
  ("commit-no-version-check", S, "      if ((cur[0]?.version ?? 0) !== expected) return false;\n", ""),
  ("chunk-offset-0-based", S, "p - idx * C + 1, e - p, key, idx);", "p - idx * C, e - p, key, idx);"),
  ("chunk-split-off-by-one", S, "bytes.subarray(i, i + C));", "bytes.subarray(i, i + C - (i + C < bytes.length ? 1 : 0)));"),
- ("ack-before-durable", L, "    try {\n      await s.durable;\n    } catch (e) {\n      this.acct.lost++;\n      throw e;\n    }\n    this.acct.acked++;", "    this.acct.acked++;\n    s.durable.catch(() => {});"),
+ ("ack-before-durable", L, "    try {\n      await durable;\n    } catch (e) {\n      this.acct.lost++;\n      throw e;\n    }\n    this.acct.acked++;", "    this.acct.acked++;\n    durable.catch(() => {});"),
  ("batch-flush-misses-new-records", L, "    this.pending = null;\n    try {\n      this.flush(p.recs, p.at);", "    this.pending = null;\n    try {\n      this.flush(p.recs.slice(0, Math.max(1, p.recs.length - 1)), p.at);"),
  ("alarm-not-rescheduled-on-pending", L, "    if (pending >= this.cfg.partEvents) c.push(now);\n    else if (pending > 0) c.push(Math.max(now, s.lastPartUs / 1000 + this.cfg.partAgeUs / 1000));", "    if (pending >= this.cfg.partEvents) c.push(now);"),
  ("no-midnight-close", L, "    if (s.work.length) c.push((Math.floor(now / 86_400_000) + 1) * 86_400_000 + 61_000); // close days after UTC midnight\n", ""),
