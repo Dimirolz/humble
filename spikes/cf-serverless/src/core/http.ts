@@ -1,6 +1,7 @@
 // HTTP handlers over web-standard Request/Response: shared by every JS target (Workers, Vercel/Netlify
 // edge functions, Deno, Bun). The adapter supplies Storage, the request facts (IP, geo) and the clock.
 import { Engine, runQueries, storageSource, type Query, type Facts } from "./engine.ts";
+import { frames, readFxBody, readMany, serveFx } from "./fx.ts";
 import { OP, CoreError } from "./wasm.ts";
 import { validTz } from "./tz.ts";
 import { DAY_US } from "./interfaces.ts";
@@ -22,7 +23,7 @@ export interface Platform {
 
 /** read-only stats endpoints: open without a token when the dashboard is public. Everything else that
  *  needs auth (compaction, test bulk ingest) still requires DASHBOARD_TOKEN. Salts are never served. */
-const READ_ONLY = new Set(["/api/config", "/api/realtime", "/api/query", "/api/bundle", "/api/manifest"]);
+const READ_ONLY = new Set(["/api/config", "/api/realtime", "/api/query", "/api/bundle", "/api/manifest", "/api/fx", "/api/read"]);
 export const OBJECT_KEY = /^[^/]{1,300}\/-?\d{1,9}\/[0-9a-f]{32}$/;
 
 const cors = { "access-control-allow-origin": "*", "access-control-allow-headers": "authorization, content-type, range", "access-control-expose-headers": "content-range, x-meter" };
@@ -162,11 +163,38 @@ async function route(req: Request, p: Platform): Promise<Response | null> {
     const results: any[] = new Array(queries.length);
     const stats: any[] = [];
     for (const [, qs] of bySite) {
-      const r = await runQueries(eng.core, storageSource(eng.st), qs, { useRollups: use_rollups });
+      const r = await runQueries(eng.core, storageSource(eng.st, eng.core, cfg.codec), qs, { useRollups: use_rollups });
       stats.push(r.stats);
       r.results.forEach((x, i) => (results[queries.indexOf(qs[i])] = x));
     }
     return json({ results, stats, wall_ms: Date.now() - t0 }, 200, meterHeaders(p));
+  }
+  if (path === "/api/fx" && req.method === "POST") {
+    // filter-set blocks of sealed days (src/core/fx.ts), computed next to the data
+    const b = readFxBody(await req.json().catch(() => null));
+    if (typeof b === "string") throw new BadRequest(b);
+    readSite(b.site, cfg.sites);
+    const pre = encodeURIComponent(b.site) + "/";
+    if (!b.items.every((it) => it.segs.every((k) => k.startsWith(pre)))) throw new BadRequest("segment of another site");
+    const blocks = eng.st.fxServe ? await eng.st.fxServe(b.site, b.items) : await serveFx(eng.core, eng.st, b.site, b.items, cfg.codec);
+    if (!blocks) return json({ error: "stale manifest" }, 404);
+    return new Response(frames(blocks) as BodyInit, { headers: { ...OBJECT_HEADERS, "cache-control": "no-store", ...meterHeaders(p) } });
+  }
+  if (path === "/api/read" && req.method === "POST") {
+    // many ranges of many immutable objects in one request (the dashboard's batched chunk reads)
+    const b = (await req.json().catch(() => null)) as { site?: string; reads?: [string, number, number][] } | null;
+    if (!b || typeof b.site !== "string" || !Array.isArray(b.reads) || b.reads.length > 20_000) throw new BadRequest("body: {site, reads: [[key, offset, length]]}");
+    readSite(b.site, cfg.sites);
+    const pre = encodeURIComponent(b.site) + "/";
+    let total = 0;
+    for (const r of b.reads) {
+      if (!Array.isArray(r) || typeof r[0] !== "string" || !r[0].startsWith(pre) || !OBJECT_KEY.test(r[0]) || !Number.isInteger(r[1]) || !Number.isInteger(r[2]) || r[1] < 0 || r[2] < 0) throw new BadRequest("bad read");
+      total += r[2];
+    }
+    if (total > 64 << 20) throw new BadRequest("reads: at most 64 MB");
+    const got = await readMany(eng.st, b.reads);
+    if (!got) return json({ error: "no such object or range" }, 404);
+    return new Response(frames(got) as BodyInit, { headers: { ...OBJECT_HEADERS, "cache-control": "no-store", ...meterHeaders(p) } });
   }
   if (path === "/api/bundle") {
     // the browser's sync: day rows of [from, to] written after state version `since` (all if 0), and

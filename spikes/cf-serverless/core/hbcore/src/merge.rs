@@ -210,7 +210,7 @@ pub fn merge<'a>(site: &'a [u8], dayn: i64, ins: &[&Day<'a>], lo: u32, hi: u64) 
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::event::{Event, DAY_US, TYPE_CUSTOM, TYPE_PAGEVIEW};
     use crate::{rollup, seg};

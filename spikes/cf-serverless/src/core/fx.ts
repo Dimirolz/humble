@@ -1,0 +1,144 @@
+// Filter-set blocks ("FX"): the partial aggregates of one day under one filter set,
+// computed where the segments live and cached by the browser.
+//
+// A filtered dashboard view (country = DE, path = /x, any filter set) needs per day the totals, the day
+// series and ten top lists under the filters. Those are sums over the day's visitor-disjoint slices, so
+// the core computes them as one small block per (day, filter set, split slot k): own metrics plus a
+// list per dashboard dimension, each for the whole UTC day and for its pieces [0, k) and [k, 96) (the
+// local midnight; so local-day buckets and partial first/last days need no raw data either).
+// The block of a sealed day never changes: its identity is the day's segment keys, the filters and k.
+//
+// Where it runs: POST /api/fx. In DO mode the whole request runs inside the site's Durable Object
+// (`ReadSession.fx`): it reads the scan columns from its own SQLite and returns ~1-30 KB per day
+// instead of the ~450 KB per day (at 1M pageviews/month) the browser would fetch to scan them itself.
+import type { Core } from "./wasm.ts";
+import { OP } from "./wasm.ts";
+import { coalesce, sliceRuns } from "./engine.ts";
+import type { Seg, Storage } from "./interfaces.ts";
+
+export interface FxFilter {
+  dim: string;
+  op: string;
+  values: string[];
+}
+
+/** One block to compute: the day's additive segments (sealed shards, or the single segment). */
+export interface FxItem {
+  day: number;
+  segs: Seg[];
+  filters: FxFilter[];
+  k: number;
+}
+
+/** The wire form of an item: segment keys instead of directories (the server resolves them). */
+export interface FxWireItem {
+  day: number;
+  segs: string[];
+  filters: FxFilter[];
+  k: number;
+}
+
+const colsCache = new Map<string, number[]>();
+
+/** Computes blocks from the segments' scan columns (one core call per item). */
+export async function fxBlocks(core: Core, st: Pick<Storage, "getObject">, site: string, items: FxItem[], codec = 1): Promise<Uint8Array[] | null> {
+  const out: (Uint8Array | null)[] = await Promise.all(
+    items.map(async (it) => {
+      const fk = JSON.stringify(it.filters);
+      let phys = colsCache.get(fk);
+      if (!phys) {
+        phys = core.call(OP.fxCols, { site, filters: it.filters }).json.chunks as number[];
+        if (colsCache.size > 256) colsCache.clear();
+        colsCache.set(fk, phys);
+      }
+      const per = await Promise.all(
+        it.segs.map(async (g) => {
+          const runs = coalesce(g.offs, phys!);
+          const got = await st.getObject(g.k, runs.map((r) => [r.start, r.end - r.start] as [number, number]));
+          return got ? sliceRuns(g.offs, phys!, runs, got) : null;
+        }),
+      );
+      if (per.some((x) => !x)) return null;
+      const r = core.call(OP.fxBlock, { site, filters: it.filters, k: it.k, day: it.day, nseg: it.segs.length, codec }, per.flat() as Uint8Array[]);
+      return r.bufs[0].slice();
+    }),
+  );
+  return out.some((x) => !x) ? null : (out as Uint8Array[]);
+}
+
+/**
+ * Serves wire items: resolves segment keys against the manifest (all must be current segments of their
+ * day), then computes. null = a key is not current (the client's manifest is stale: it resyncs).
+ */
+export async function serveFx(core: Core, st: Storage, site: string, items: FxWireItem[], codec = 1): Promise<Uint8Array[] | null> {
+  if (!items.length) return [];
+  const days = items.map((i) => i.day);
+  const rows = await st.getDays(site, Math.min(...days), Math.max(...days));
+  const resolved: FxItem[] = [];
+  for (const it of items) {
+    const row = rows.find((r) => r.site === site && r.day === it.day);
+    const segs = it.segs.map((k) => row?.segs.find((g) => g.k === k && !g.rollupOnly));
+    if (!segs.length || segs.some((g) => !g)) return null;
+    resolved.push({ day: it.day, segs: segs as Seg[], filters: it.filters, k: it.k });
+  }
+  return fxBlocks(core, st, site, resolved, codec);
+}
+
+/** Validates a POST /api/fx body (shape and bounds only; the core validates filters). */
+export function readFxBody(b: any): { site: string; items: FxWireItem[] } | string {
+  if (!b || typeof b !== "object" || typeof b.site !== "string" || !Array.isArray(b.items)) return "body: {site, items}";
+  if (b.items.length > 800) return "items: at most 800";
+  for (const it of b.items) {
+    if (!it || !Number.isInteger(it.day) || !Number.isInteger(it.k) || it.k < 0 || it.k > 95) return "item: {day, segs, filters, k}";
+    if (!Array.isArray(it.segs) || !it.segs.length || it.segs.length > 4096 || !it.segs.every((s: unknown) => typeof s === "string" && s.length < 512)) return "item.segs: 1-4096 keys";
+    if (!Array.isArray(it.filters) || it.filters.length > 16) return "item.filters: at most 16";
+  }
+  return { site: b.site, items: b.items };
+}
+
+/** Binary frames: u32 n | u32 len[n] | bytes (little-endian). */
+export function frames(bufs: Uint8Array[]): Uint8Array {
+  const total = 4 + 4 * bufs.length + bufs.reduce((a, b) => a + b.length, 0);
+  const out = new Uint8Array(total);
+  const dv = new DataView(out.buffer);
+  dv.setUint32(0, bufs.length, true);
+  let p = 4 + 4 * bufs.length;
+  bufs.forEach((b, i) => {
+    dv.setUint32(4 + 4 * i, b.length, true);
+    out.set(b, p);
+    p += b.length;
+  });
+  return out;
+}
+
+export function unframes(b: Uint8Array): Uint8Array[] {
+  const dv = new DataView(b.buffer, b.byteOffset, b.byteLength);
+  const n = dv.getUint32(0, true);
+  if (4 + 4 * n > b.length) throw new Error("frames: short");
+  const out: Uint8Array[] = [];
+  let p = 4 + 4 * n;
+  for (let i = 0; i < n; i++) {
+    const l = dv.getUint32(4 + 4 * i, true);
+    if (p + l > b.length) throw new Error("frames: short");
+    out.push(b.subarray(p, p + l));
+    p += l;
+  }
+  if (p !== b.length) throw new Error("frames: trailing bytes");
+  return out;
+}
+
+/** Reads many ranges of many objects (POST /api/read): grouped per object, results in request order. */
+export async function readMany(st: Pick<Storage, "getObject">, reads: [string, number, number][]): Promise<Uint8Array[] | null> {
+  const byKey = new Map<string, number[]>();
+  reads.forEach(([k], i) => (byKey.get(k) ?? byKey.set(k, []).get(k)!).push(i));
+  const out: Uint8Array[] = new Array(reads.length);
+  let ok = true;
+  await Promise.all(
+    [...byKey].map(async ([k, idx]) => {
+      const got = await st.getObject(k, idx.map((i) => [reads[i][1], reads[i][2]] as [number, number]));
+      if (!got) ok = false;
+      else idx.forEach((i, j) => (out[i] = got[j]));
+    }),
+  );
+  return ok ? out : null;
+}

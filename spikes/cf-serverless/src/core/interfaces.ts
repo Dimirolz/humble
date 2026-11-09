@@ -105,6 +105,13 @@ export interface Storage {
   getLegacyBlob?(key: string): Promise<Uint8Array | null>;
   deleteLegacyBlobs?(keys: string[]): Promise<void>;
 
+  /**
+   * Filter-set blocks computed where the objects live (DO mode: inside the site's object), instead of
+   * pulling the columns to the caller (src/core/fx.ts). null = a segment is gone.
+   */
+  fxCompute?(site: string, items: import("./fx.ts").FxItem[]): Promise<Uint8Array[] | null>;
+  fxServe?(site: string, items: import("./fx.ts").FxWireItem[]): Promise<Uint8Array[] | null>;
+
   /** The salt of a UTC day, created on first use. Null if absent and !create. */
   getSalt(day: number, create: boolean): Promise<Uint8Array | null>;
   dropSaltsBefore(day: number): Promise<void>;

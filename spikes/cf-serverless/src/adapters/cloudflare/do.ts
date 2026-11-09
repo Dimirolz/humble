@@ -15,6 +15,7 @@ import { handle, OBJECT_HEADERS, parseRange, type Platform } from "../../core/ht
 import type { Storage, LogRecord, State, DayRow, Versioned, LogPos } from "../../core/interfaces.ts";
 import { systemClock, type Config } from "../../core/interfaces.ts";
 import { SiteLog } from "../do/sitelog.ts";
+import { fxBlocks, serveFx, type FxItem, type FxWireItem } from "../../core/fx.ts";
 import { D1Storage } from "./d1.ts";
 import type { Env } from "./worker.ts";
 
@@ -42,6 +43,15 @@ export class ReadSession extends RpcTarget {
   }
   getObject(key: string, ranges?: [number, number][]) {
     return this.#sl.st.getObject(key, ranges);
+  }
+  /** filter-set blocks, computed in the object over its own storage (POST /api/fx) */
+  fxServe(site: string, items: FxWireItem[]) {
+    const sl = this.#sl;
+    const c0 = sl.core.coreMs;
+    return serveFx(sl.core, sl.st, site, items, sl.cfg.codec).finally(() => (sl.acct.fx_core_ms += sl.core.coreMs - c0));
+  }
+  fxCompute(site: string, items: FxItem[]) {
+    return fxBlocks(this.#sl.core, this.#sl.st, site, items, this.#sl.cfg.codec);
   }
   meter() {
     return { ...this.#sl.st.meter };
@@ -271,6 +281,10 @@ class DoReadStorage implements Storage {
   constructor(env: Env, site: string) {
     this.#env = env;
     this.#site = site;
+    if (env.OBJECTS === "do") {
+      this.fxServe = async (s, items) => (await this.s(s)).fxServe(s, items);
+      this.fxCompute = async (s, items) => (await this.s(s)).fxCompute(s, items);
+    }
   }
   s(site = this.#site): Promise<ReadSession> {
     let p = this.#sessions.get(site);
@@ -307,6 +321,10 @@ class DoReadStorage implements Storage {
   async snapshot(site: string, from: number, to: number, since?: number, after?: number) {
     return (await this.s(site)).snapshot(site, from, to, since, after);
   }
+  // variant B: filter-set blocks are computed inside the object over its own SQLite (variant A: the
+  // Worker computes them from R2 range reads, the generic path)
+  fxServe?: (site: string, items: FxWireItem[]) => Promise<Uint8Array[] | null>;
+  fxCompute?: (site: string, items: FxItem[]) => Promise<Uint8Array[] | null>;
   async getObject(key: string, ranges?: [number, number][]) {
     if (this.#env.OBJECTS !== "do" && this.#env.BLOBS) {
       const r2 = this.#env.BLOBS;
@@ -336,6 +354,12 @@ async function siteOf(req: Request, url: URL, cfg: Config): Promise<string> {
     try {
       const b = (await req.clone().json()) as { queries?: { site?: string }[] };
       if (b.queries?.[0]?.site) return b.queries[0].site;
+    } catch {}
+  }
+  if ((url.pathname === "/api/fx" || url.pathname === "/api/read") && req.method === "POST") {
+    try {
+      const b = (await req.clone().json()) as { site?: string };
+      if (typeof b.site === "string") return b.site;
     } catch {}
   }
   return cfg.sites?.[0] ?? "";
@@ -399,7 +423,7 @@ export async function handleDo(req: Request, orig: Request, env: Env, ctx: Execu
   }
   if (path === "/api/health") return json({ ok: true, mode: "do", objects: env.OBJECTS === "do" ? "do" : "r2", core: core.call(OP.info, {}).json, testMode: cfg.testMode });
 
-  const READ_ONLY = new Set(["/api/config", "/api/realtime", "/api/query", "/api/bundle", "/api/manifest"]);
+  const READ_ONLY = new Set(["/api/config", "/api/realtime", "/api/query", "/api/bundle", "/api/manifest", "/api/fx", "/api/read"]);
   const isObject = path.startsWith("/api/o/");
   if (!(cfg.publicDashboard && (READ_ONLY.has(path) || isObject)) && !authed(req, cfg.ownerToken)) return json({ error: "unauthorized" }, 401);
   const site = await siteOf(req, url, cfg);

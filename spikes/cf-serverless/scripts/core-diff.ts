@@ -4,7 +4,7 @@
 // into visitor shards and sealed shards; the newest day stays open (parts + log tail). Usage:
 //   node scripts/core-diff.ts EVENTS.jsonl QUERIES.json OUT.json [--no-rollups] [--tail N] [--tick 5]
 //        [--part 300] [--age-min 15] [--merge 2000] [--fanout 4] [--codec 1] [--wasm path] [--states out.json]
-//        [--crash P --seed S] [--race]
+//        [--crash P --seed S] [--race] [--no-fx]
 // --crash makes each crash point (after an object put, before and after the manifest commit) throw with
 // probability P; --race runs two engines on one storage, ticking concurrently (CAS conflicts). Both end
 // with an invariant check: every ingested event is counted exactly once (segments + log), every live
@@ -18,6 +18,7 @@ import { defaultConfig } from "../src/core/interfaces.ts";
 const [evf, qf, outf, ...rest] = process.argv.slice(2);
 const arg = (k: string, d: number) => (rest.includes(k) ? +rest[rest.indexOf(k) + 1] : d);
 const useRollups = !rest.includes("--no-rollups");
+const fx = !rest.includes("--no-fx"); // filter-set blocks (src/core/fx.ts) for filtered days
 const tailN = arg("--tail", 0);
 const tickUs = arg("--tick", 5) * 60_000_000;
 const wasm = rest.includes("--wasm") ? rest[rest.indexOf("--wasm") + 1] : new URL("../core/hbcore.wasm", import.meta.url);
@@ -67,15 +68,17 @@ for (let i = cut; i < lines.length; i += 1000) n += await eng.ingestMany(lines.s
 const t1 = performance.now();
 const qs = JSON.parse(readFileSync(qf, "utf8"));
 const out: any[] = [];
-const paths = { rollupDays: 0, scanDays: 0, mergeDays: 0, bytes: 0 };
-const src = storageSource(st);
+const paths = { rollupDays: 0, scanDays: 0, mergeDays: 0, fxDays: 0, fxBytes: 0, bytes: 0 };
+const src = storageSource(st, core, cfg.codec);
 for (const q of qs) {
   try {
-    const r = await runQueries(core, src, [q], { useRollups });
+    const r = await runQueries(core, src, [q], { useRollups, fx });
     out.push({ id: q.id, rows: r.results[0].rows });
     paths.rollupDays += r.stats.rollupDays;
     paths.scanDays += r.stats.scanDays;
     paths.mergeDays += r.stats.mergeDays;
+    paths.fxDays += r.stats.fxDays;
+    paths.fxBytes += r.stats.fxBytes;
     paths.bytes += r.stats.bytes;
   } catch (e: any) {
     out.push({ id: q.id, error: String(e.message ?? e) });

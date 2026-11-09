@@ -1,0 +1,53 @@
+#!/bin/sh
+# Worker + Chrome differential in DO mode (variant B by default) against the Go v3 oracle, from a frozen
+# copy of the spike (wrangler dev hot-reloads, which would reset the DOs mid-run):
+#   1. copy the spike to $W/spike, build the production layout (assets under /_a/), start wrangler dev with
+#      test mode, 4 sites, small N/M (parts, merges, splits, seals, day rollups) and 4 KB chunks;
+#   2. real HTTP ingest of $D/ev20k.jsonl (scripts/do-http.ts: 32 clients, owner compaction per day, the
+#      last 2,500 events left in the DO WAL);
+#   3. the Worker's /api/query (cforacle worker): every query set, rollups on/off;
+#   4. the dashboard Store + Wasm in headless Chrome (scripts/browser-diff.mjs), batched reads and
+#      filter-set blocks (default) and the v0.3 path (--no-batch).
+#   D=dir O=cforacle W=workdir [VARIANT=B] [CHROME=bin] sh scripts/worker-diff.sh
+set -e
+SPIKE=$(cd "$(dirname "$0")/.." && pwd)
+VARIANT=${VARIANT:-B}
+PORT=${PORT:-8796}
+CHROME=${CHROME:-$(ls -d ~/.agent-browser/browsers/chrome-*/chrome | sort -V | tail -1)}
+OBJ=$([ "$VARIANT" = B ] && echo do || echo r2)
+mkdir -p "$W"
+rm -rf "$W/spike" "$W/state"
+mkdir -p "$W/spike"
+(cd "$SPIKE" && tar cf - --exclude=node_modules --exclude=.wrangler --exclude=core/target --exclude=public . ) | (cd "$W/spike" && tar xf -)
+ln -s "$SPIKE/node_modules" "$W/spike/node_modules"
+cd "$W/spike"
+node scripts/build-dashboard.mjs --prefix /_a >/dev/null
+setsid npx wrangler dev -c wrangler.do.jsonc --local --port "$PORT" --ip 127.0.0.1 --persist-to "$W/state" \
+  --var OBJECTS:$OBJ --var TEST_MODE:1 --var SITES:site-a,site-b,site-c,site-d --var TZ:UTC --var PUBLIC_DASHBOARD:false \
+  --var PART_EVENTS:20 --var PART_AGE_MIN:15 --var MERGE_EVENTS:50 --var FLUSH_MS:100 --var DASHBOARD_TOKEN:test-token \
+  > "$W/dev.log" 2>&1 < /dev/null &
+DEV=$!
+trap 'kill -- -$DEV 2>/dev/null || true' EXIT
+U=http://127.0.0.1:$PORT/_a
+for i in $(seq 1 120); do curl -sf "$U/api/config" -H "authorization: Bearer test-token" >/dev/null 2>&1 && break; sleep 1; done
+echo "== ingest (variant $VARIANT)"
+node scripts/do-http.ts "$U" "$D/ev20k.jsonl" --tail 2500
+tails() { for s in site-a site-b site-c site-d; do printf '%s ' "$s $(curl -s "$U/api/bundle?site=$s&from=0&since=0&after=0" -H 'authorization: Bearer test-token' | python3 -c 'import json,sys; j=json.load(sys.stdin); print("tail", len(j["tail"]), "logPos", j["logPos"], end=";")')"; done; echo; }
+echo "before queries: $(tails)"
+fail=0
+for spec in "q320 exp" "q320 exp -rollups=false" "qb400 expb" "qc expc" "qc expc -rollups=false" "qf expf" "qf expf -rollups=false"; do
+  set -- $spec; q=$1; e=$2; shift 2
+  $O worker -url "$U" -queries "$D/$q.json" -out "$W/w.json" "$@" 2>&1 | tail -1
+  r=$($O compare "$D/$e.json" "$W/w.json" | tail -1); echo "worker $q $*: $r"
+  echo "$r" | grep -q '"diffs":0' || fail=1
+done
+for spec in "q320 exp" "q320 exp --no-rollups" "qb400 expb" "qc expc" "qf expf" "qf expf --no-batch" "q320 exp --no-batch"; do
+  set -- $spec; q=$1; e=$2; shift 2
+  node scripts/browser-diff.mjs "$CHROME" "$U" "$D/$q.json" "$W/b" "$@" 2>&1 | grep '"pass"' | cut -c1-400
+  for p in cold idb mem results; do
+    r=$($O compare "$D/$e.json" "$W/b.$p.json" | tail -1); echo "chrome $q $* $p: $r"
+    echo "$r" | grep -q '"diffs":0' || fail=1
+  done
+done
+echo "after queries: $(tails)"
+[ $fail = 0 ] && echo "worker-diff: OK" || { echo "worker-diff: FAIL"; exit 1; }

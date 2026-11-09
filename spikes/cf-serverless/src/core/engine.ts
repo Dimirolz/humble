@@ -15,6 +15,7 @@ import { Core, OP, CoreError, frame } from "./wasm.ts";
 import { tzSpans } from "./tz.ts";
 import type { Storage, Clock, Config, State, DayRow, Seg, LogRecord, LogPos, Versioned } from "./interfaces.ts";
 import { DAY_US, FULL_HI } from "./interfaces.ts";
+import type { FxItem } from "./fx.ts";
 
 export interface Facts {
   body: string;
@@ -510,8 +511,11 @@ export interface Query {
 
 export interface QueryStats {
   coreMs: number;
-  bytes: number; // stored chunk bytes read
+  bytes: number; // stored chunk bytes read (and filter-set block bytes)
   fetches: number; // range reads
+  fxBlocks: number; // filter-set blocks used
+  fxBytes: number;
+  fxDays: number;
   chunks: number;
   rollupDays: number;
   scanDays: number;
@@ -527,6 +531,10 @@ export interface ReadSource {
   tail(site: string, since: LogPos): Promise<LogRecord[]>;
   /** stored bytes of these physical chunks of a segment, in the order given */
   chunks(seg: Seg, phys: number[]): Promise<Uint8Array[]>;
+  /** many segments' chunks at once (one network round trip in the browser) */
+  chunksMany?(reqs: { seg: Seg; phys: number[] }[]): Promise<Uint8Array[][]>;
+  /** filter-set blocks (src/core/fx.ts); without it, filtered days are scanned from columns */
+  fx?(site: string, items: FxItem[]): Promise<Uint8Array[]>;
   /** range reads made so far (stats) */
   reads?: number;
 }
@@ -555,7 +563,8 @@ export function sliceRuns(offs: number[], phys: number[], runs: { start: number;
   return phys.map((p) => at.get(p)!);
 }
 
-export function storageSource(st: Storage): ReadSource {
+/** A ReadSource over a Storage; with a core it also computes filter-set blocks locally (Node, Worker). */
+export function storageSource(st: Storage, core?: Core, codec = 1): ReadSource {
   let last: { logPos: LogPos; tail: LogRecord[] } | null = null;
   const src: ReadSource = {
     reads: 0,
@@ -576,6 +585,14 @@ export function storageSource(st: Storage): ReadSource {
       return sliceRuns(seg.offs, phys, runs, got);
     },
   };
+  if (core) {
+    src.fx = async (site, items) => {
+      const { fxBlocks } = await import("./fx.ts");
+      const r = st.fxCompute ? await st.fxCompute(site, items) : await fxBlocks(core, st, site, items, codec);
+      if (!r) throw Object.assign(new Error("fx: a segment is gone"), { status: 404 });
+      return r;
+    };
+  }
   return src;
 }
 
@@ -584,8 +601,8 @@ export function storageSource(st: Storage): ReadSource {
  * the core. `window`: drop segments outside the queries' time range (exact for visitors, pageviews and
  * events; not for session metrics, whose sessions may reach outside it). Realtime uses it.
  */
-export async function runQueries(core: Core, src: ReadSource, qs: Query[], opts: { useRollups?: boolean; window?: boolean; rows?: { rows: DayRow[]; logPos: LogPos }; tail?: LogRecord[] } = {}) {
-  const st: QueryStats = { coreMs: 0, bytes: 0, fetches: 0, chunks: 0, rollupDays: 0, scanDays: 0, mergeDays: 0 };
+export async function runQueries(core: Core, src: ReadSource, qs: Query[], opts: { useRollups?: boolean; window?: boolean; fx?: boolean; rows?: { rows: DayRow[]; logPos: LogPos }; tail?: LogRecord[] } = {}) {
+  const st: QueryStats = { coreMs: 0, bytes: 0, fetches: 0, fxBlocks: 0, fxBytes: 0, fxDays: 0, chunks: 0, rollupDays: 0, scanDays: 0, mergeDays: 0 };
   if (qs.length === 0) return { results: [], stats: st };
   const site = qs[0].site;
   if (qs.some((q) => q.site !== site)) throw new Error("one site per call");
@@ -616,27 +633,38 @@ export async function runQueries(core: Core, src: ReadSource, qs: Query[], opts:
   const all = [...new Set<number>([...byDay.keys(), ...tailByDay.keys()])].sort((a, b) => a - b);
   const days = all.map((d) => ({ day: d, tail: tailByDay.has(d), segs: (byDay.get(d) ?? []).map((g) => (g.rollupOnly ? { sealed: true, rollup_only: true } : { sealed: g.sealed })) }));
   const useRollups = opts.useRollups ?? true;
-  const plan = core.call(OP.plan, { queries, days, use_rollups: useRollups }).json.days as { day: number; tail: boolean; segs: { sealed: boolean; rollup_only?: boolean; chunks: number[] }[] }[];
-  const parts = await Promise.all(
-    plan.map(async (p) => {
-      const segs = byDay.get(p.day) ?? [];
-      const bufs = await Promise.all(p.segs.map(async (ps, i) => {
-        if (!ps.chunks.length) return [];
-        const got = await src.chunks(segs[i], ps.chunks);
-        for (const g of got) st.bytes += g.length;
-        st.chunks += got.length;
-        return got;
-      }));
-      const out = bufs.flat();
-      if (p.tail) out.push(frame(tailByDay.get(p.day) ?? []));
-      return out;
-    }),
-  );
-  const r = core.call(OP.execute, { queries, days: plan, use_rollups: useRollups }, parts.flat());
+  const fxOn = !!src.fx && opts.fx !== false && !opts.window;
+  const plan = core.call(OP.plan, { queries, days, use_rollups: useRollups, fx: fxOn }).json.days as { day: number; tail: boolean; segs: { sealed: boolean; rollup_only?: boolean; chunks: number[] }[]; fx: { filters: any[]; k: number }[] }[];
+  // filter-set blocks of every day, in one request
+  const fxItems: FxItem[] = [];
+  for (const p of plan) for (const f of p.fx ?? []) fxItems.push({ day: p.day, segs: (byDay.get(p.day) ?? []).filter((g) => !g.rollupOnly), filters: f.filters, k: f.k });
+  const fxP = fxItems.length ? src.fx!(site, fxItems) : Promise.resolve([] as Uint8Array[]);
+  // chunks of every day: one batch when the source can, else per segment
+  const reqs: { seg: Seg; phys: number[] }[] = [];
+  for (const p of plan) {
+    const segs = byDay.get(p.day) ?? [];
+    p.segs.forEach((ps, i) => { if (ps.chunks.length) reqs.push({ seg: segs[i], phys: ps.chunks }); });
+  }
+  const got = src.chunksMany ? await src.chunksMany(reqs) : await Promise.all(reqs.map((x) => src.chunks(x.seg, x.phys)));
+  for (const g of got) for (const b of g) st.bytes += b.length;
+  st.chunks += got.reduce((a, g) => a + g.length, 0);
+  const blocks = await fxP;
+  for (const b of blocks) { st.fxBytes += b.length; st.bytes += b.length; }
+  st.fxBlocks = blocks.length;
+  let gi = 0, fi = 0;
+  const parts = plan.map((p) => {
+    const out: Uint8Array[] = [];
+    for (const ps of p.segs) if (ps.chunks.length) out.push(...got[gi++]);
+    if (p.tail) out.push(frame(tailByDay.get(p.day) ?? []));
+    for (let i = 0; i < (p.fx ?? []).length; i++) out.push(blocks[fi++]);
+    return out;
+  });
+  const r = core.call(OP.execute, { queries, days: plan, use_rollups: useRollups, fx: fxOn }, parts.flat());
   st.coreMs = core.coreMs - cm0;
   st.fetches = (src.reads ?? 0) - r0;
   const results = (r.json.results as any[]).map((x, i) => ({ id: qs[i].id, rows: x.rows, stats: x.stats }));
   for (const x of results) {
+    st.fxDays += x.stats.fx_days ?? 0;
     st.rollupDays += x.stats.rollup_days;
     st.scanDays += x.stats.scan_days;
     st.mergeDays += x.stats.merge_days;

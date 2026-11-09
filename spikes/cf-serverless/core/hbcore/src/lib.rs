@@ -14,6 +14,7 @@ pub mod codec;
 pub mod day;
 pub mod enc;
 pub mod event;
+pub mod fx;
 pub mod ingest;
 pub mod json;
 pub mod merge;

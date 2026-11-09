@@ -10,6 +10,7 @@
 //! daily, so per-day partial results add up exactly.
 use crate::day::{self, Day, NCOLS};
 use crate::event::{self, DAY_US};
+use crate::fx;
 use crate::json::{self, Doc};
 use crate::rollup::{self, Metrics, Rollup, NSLOTS, SLOT_US};
 use crate::{Error, Result};
@@ -216,6 +217,8 @@ pub enum Mode {
     Rollup,
     Scan,
     Merge,
+    /// answered by the day's filter-set block (fx.rs), computed where the data lives
+    Fx,
 }
 
 /// What a host has for one day: its segments (all sealed, i.e. disjoint visitor shards with rollups,
@@ -345,12 +348,23 @@ fn table_of(d: DimRef) -> usize {
     }
 }
 
-pub fn mode_for(c: &Compiled, s: DayShape, use_rollups: bool) -> Mode {
+/// How a query is answered on a day. With `fx` (the host can get filter-set blocks), a filtered query
+/// the block can answer takes it (one small block per day instead of raw columns); an unfiltered one
+/// prefers the rollup and takes the block only where the rollup cannot answer (a partial first or last
+/// day of a range, grouped by a dimension).
+pub fn mode_for(c: &Compiled, s: DayShape, use_rollups: bool, fx: bool) -> Mode {
     if !s.additive() {
         return Mode::Merge;
     }
+    let fx_ok = fx && fx_req(c, s.day).is_some();
+    if fx_ok && !c.filters.is_empty() {
+        return Mode::Fx;
+    }
     if use_rollups && s.sealed && rollup_kind(c, s.day) != RollupKind::None {
         return Mode::Rollup;
+    }
+    if fx_ok {
+        return Mode::Fx;
     }
     Mode::Scan
 }
@@ -409,6 +423,7 @@ pub fn scan_cols(c: &Compiled, day: i64, need: &mut [bool; NCOLS]) {
 pub struct Acc {
     by_key: HashMap<Vec<u8>, Metrics>,
     by_bucket: HashMap<i64, Metrics>,
+    pub fx_days: u32,
     pub rollup_days: u32,
     pub scan_days: u32,
     pub merge_days: u32,
@@ -634,6 +649,303 @@ pub fn scan_day(c: &Compiled, d: &Day, acc: &mut Acc, sb: &mut ScanBuf) -> Resul
         for (i, x) in m.iter().enumerate() {
             if x.pv + x.ev > 0 {
                 acc.add_key(keys[i], *x);
+            }
+        }
+    }
+    Ok(())
+}
+
+// ---------------------------------------------------------------- FX: filter-set blocks
+
+/// The split slot a query needs from a day's block: any, or pieces cut at slot k (1..95).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KReq {
+    Any,
+    At(u32),
+}
+
+#[derive(Clone, Copy)]
+enum Sel {
+    Whole,
+    P0,
+    P1,
+}
+
+/// The FX index of a dimension (None for dimensions the blocks do not list).
+pub fn fx_dim(d: DimRef) -> Option<usize> {
+    match d {
+        DimRef::Entry => fx::fx_index(rollup::T_ENTRY),
+        DimRef::Exit => fx::fx_index(rollup::T_EXIT),
+        DimRef::Row(i) if i != event::dim::PROPS => fx::fx_index(i),
+        _ => None,
+    }
+}
+
+fn piece_sel(day: i64, lo: i64, hi: i64) -> Option<(Sel, KReq)> {
+    let d0 = day.wrapping_mul(DAY_US);
+    let d1 = d0.wrapping_add(DAY_US);
+    if lo == d0 && hi == d1 {
+        return Some((Sel::Whole, KReq::Any));
+    }
+    if lo == d0 && hi > d0 && hi < d1 && (hi - d0) % SLOT_US == 0 {
+        return Some((Sel::P0, KReq::At(((hi - d0) / SLOT_US) as u32)));
+    }
+    if hi == d1 && lo > d0 && lo < d1 && (lo - d0) % SLOT_US == 0 {
+        return Some((Sel::P1, KReq::At(((lo - d0) / SLOT_US) as u32)));
+    }
+    None
+}
+
+fn run_sel(r: &Run) -> (Sel, KReq) {
+    match (r.s0, r.s1) {
+        (0, NSLOTS) => (Sel::Whole, KReq::Any),
+        (0, s1) => (Sel::P0, KReq::At(s1 as u32)),
+        (s0, _) => (Sel::P1, KReq::At(s0 as u32)),
+    }
+}
+
+fn join_k(a: KReq, b: KReq) -> Option<KReq> {
+    match (a, b) {
+        (x, KReq::Any) | (KReq::Any, x) => Some(x),
+        (KReq::At(x), KReq::At(y)) if x == y => Some(a),
+        _ => None,
+    }
+}
+
+/// Whether a filter-set block of this day can answer the query, and at which split.
+pub fn fx_req(c: &Compiled, day: i64) -> Option<KReq> {
+    if let Group::Dim(g) = c.group {
+        fx_dim(g)?;
+    }
+    let p = piece_of(c, day);
+    match c.group {
+        Group::Time(_) => slot_runs(c, day, p)?.iter().try_fold(KReq::Any, |k, r| join_k(k, run_sel(r).1)),
+        _ => piece_sel(day, p.lo, p.hi).map(|x| x.1),
+    }
+}
+
+/// The canonical JSON of a query's filter set (sorted), the identity of its blocks.
+pub fn filters_json(c: &Compiled, out: &mut Vec<u8>) {
+    let mut fs: Vec<Vec<u8>> = c
+        .filters
+        .iter()
+        .map(|f| {
+            let mut b = Vec::new();
+            b.extend_from_slice(b"{\"dim\":");
+            let name: &[u8] = match f.dim {
+                DimRef::Row(i) => event::DIM_NAMES[i].as_bytes(),
+                DimRef::Entry => b"entry_page",
+                DimRef::Exit => b"exit_page",
+            };
+            json::write_str(&mut b, name);
+            b.extend_from_slice(b",\"op\":");
+            json::write_str(&mut b, match f.op {
+                Op::Eq => b"eq",
+                Op::Neq => b"neq",
+                Op::In => b"in",
+                Op::Contains => b"contains",
+                Op::Prefix => b"prefix",
+            });
+            b.extend_from_slice(b",\"values\":[");
+            for (i, v) in f.values.iter().enumerate() {
+                if i > 0 {
+                    b.push(b',');
+                }
+                json::write_str(&mut b, v);
+            }
+            b.extend_from_slice(b"]}");
+            b
+        })
+        .collect();
+    fs.sort();
+    out.push(b'[');
+    for (i, f) in fs.iter().enumerate() {
+        if i > 0 {
+            out.push(b',');
+        }
+        out.extend_from_slice(f);
+    }
+    out.push(b']');
+}
+
+/// Columns a filter-set block needs from every segment of the day.
+pub fn fx_cols(c: &Compiled, need: &mut [bool; NCOLS]) {
+    for i in [day::C_HEADER, day::C_USER_ROWS, day::C_TYP, day::C_TS, day::C_USER_SESS, day::C_SESS_ROWS, day::C_SESS_PV, day::C_SESS_DUR] {
+        need[i] = true;
+    }
+    mark(need, DimRef::Entry);
+    mark(need, DimRef::Exit);
+    for &t in fx::FXT.iter() {
+        if t != rollup::T_ENTRY && t != rollup::T_EXIT {
+            mark(need, DimRef::Row(t));
+        }
+    }
+    for f in &c.filters {
+        mark(need, f.dim);
+    }
+}
+
+#[derive(Clone, Copy)]
+struct FxAcc {
+    pm: fx::PM,
+    lu: [u32; 3],
+    ls: [u32; 3],
+}
+
+#[inline]
+fn fx_bump(a: &mut FxAcc, piece: usize, pv: bool, u: u32, s: u32, bounce: bool, dur: i64) {
+    for (m, slot) in [(0usize, 0usize), (1 + piece, 1 + piece)] {
+        let x = if m == 0 { &mut a.pm.w } else { &mut a.pm.p[piece] };
+        if pv {
+            x.pv += 1;
+            if a.lu[slot] != u {
+                a.lu[slot] = u;
+                x.vis += 1;
+            }
+            if a.ls[slot] != s {
+                a.ls[slot] = s;
+                x.ses += 1;
+                x.bnc += bounce as i64;
+                x.dur += dur;
+            }
+        } else {
+            x.ev += 1;
+        }
+    }
+}
+
+/// The filter-set block of one day: the query's filters over the day's visitor-disjoint slices (every
+/// sealed shard, or the one segment), with every metric for the whole day and for the pieces [0, k) and
+/// [k, 96) (slots). Counting is the scan's: rows matching all filters, visitors and sessions with a
+/// matching pageview, bounces and duration of whole sessions.
+pub fn fx_block<'a>(c: &Compiled, ds: &[Day<'a>], k: u32) -> Result<fx::Block<'a>> {
+    if k as usize >= NSLOTS {
+        return Err(Error::BadQuery);
+    }
+    let init = FxAcc { pm: fx::PM::default(), lu: [u32::MAX; 3], ls: [u32::MAX; 3] };
+    let mut own = init;
+    let mut ents: Vec<(u8, &'a [u8], FxAcc)> = Vec::new();
+    let mut at: HashMap<(u8, &'a [u8]), u32> = HashMap::new();
+    let mut allowed: Vec<Vec<bool>> = Vec::with_capacity(c.filters.len());
+    let (mut ub, mut sb) = (0u32, 0u32);
+    for d in ds {
+        let mut need = [false; NCOLS];
+        fx_cols(c, &mut need);
+        if need.iter().zip(&d.has).any(|(&n, &h)| n && !h) {
+            return Err(Error::BadQuery);
+        }
+        allowed.clear();
+        for f in &c.filters {
+            let dict = match f.dim {
+                DimRef::Row(i) => &d.dims[i].dict,
+                _ => &d.dims[event::dim::PATH].dict,
+            };
+            allowed.push(dict.iter().map(|s| matches(f, s)).collect());
+        }
+        let dicts: [&[&'a [u8]]; fx::NFX] = core::array::from_fn(|j| {
+            let t = fx::FXT[j];
+            if t == rollup::T_ENTRY || t == rollup::T_EXIT {
+                &d.dims[event::dim::PATH].dict[..]
+            } else {
+                &d.dims[t].dict[..]
+            }
+        });
+        let mut cache: [Vec<u32>; fx::NFX] = core::array::from_fn(|j| alloc::vec![u32::MAX; dicts[j].len()]);
+        let day0 = d.day.wrapping_mul(DAY_US);
+        for u in 0..d.nusers as usize {
+            'sess: for s in d.user_sess[u] as usize..d.user_sess[u + 1] as usize {
+                for (f, al) in c.filters.iter().zip(&allowed) {
+                    match f.dim {
+                        DimRef::Entry if !al[d.sess_entry[s] as usize] => continue 'sess,
+                        DimRef::Exit if !al[d.sess_exit[s] as usize] => continue 'sess,
+                        _ => {}
+                    }
+                }
+                let bounce = d.sess_pv[s] == 1;
+                let dur = d.sess_dur[s];
+                let (uu, ss) = (ub + u as u32, sb + s as u32);
+                'row: for r in d.sess_start[s] as usize..d.sess_start[s + 1] as usize {
+                    for (f, al) in c.filters.iter().zip(&allowed) {
+                        if let DimRef::Row(x) = f.dim {
+                            if !al[d.code(x, r, u) as usize] {
+                                continue 'row;
+                            }
+                        }
+                    }
+                    let piece = ((d.ts[r] - day0) / SLOT_US >= k as i64) as usize;
+                    let pv = d.typ[r] == event::TYPE_PAGEVIEW;
+                    fx_bump(&mut own, piece, pv, uu, ss, bounce, dur);
+                    for j in 0..fx::NFX {
+                        let code = match fx::FXT[j] {
+                            rollup::T_ENTRY => d.sess_entry[s],
+                            rollup::T_EXIT => d.sess_exit[s],
+                            t => d.code(t, r, u),
+                        } as usize;
+                        let mut i = cache[j][code];
+                        if i == u32::MAX {
+                            let key = dicts[j][code];
+                            let n = ents.len() as u32;
+                            i = *at.entry((j as u8, key)).or_insert(n);
+                            if i == n {
+                                ents.push((j as u8, key, init));
+                            }
+                            cache[j][code] = i;
+                        }
+                        fx_bump(&mut ents[i as usize].2, piece, pv, uu, ss, bounce, dur);
+                    }
+                }
+            }
+        }
+        ub = ub.checked_add(d.nusers).ok_or(Error::BadQuery)?;
+        sb = sb.checked_add(d.nsess).ok_or(Error::BadQuery)?;
+    }
+    let mut blk = fx::Block { own: own.pm, ..Default::default() };
+    for (j, key, a) in ents {
+        blk.lists[j as usize].push((key, a.pm));
+    }
+    for l in blk.lists.iter_mut() {
+        l.sort_unstable_by(|x, y| x.0.cmp(y.0));
+    }
+    Ok(blk)
+}
+
+/// Adds a day's filter-set block (split at k) to a query's result.
+pub fn apply_fx(c: &Compiled, day: i64, k: u32, blk: &fx::Block, acc: &mut Acc) -> Result<()> {
+    let pick = |pm: &fx::PM, s: Sel| match s {
+        Sel::Whole => pm.w,
+        Sel::P0 => pm.p[0],
+        Sel::P1 => pm.p[1],
+    };
+    let check = |r: KReq| if r == KReq::Any || r == KReq::At(k) { Ok(()) } else { Err(Error::BadQuery) };
+    let p = piece_of(c, day);
+    match c.group {
+        Group::Time(_) => {
+            for run in slot_runs(c, day, p).ok_or(Error::BadQuery)? {
+                let (sel, r) = run_sel(&run);
+                check(r)?;
+                let m = pick(&blk.own, sel);
+                if m.pv + m.ev > 0 {
+                    acc.add_bucket(run.bucket, m);
+                }
+            }
+        }
+        Group::None => {
+            let (sel, r) = piece_sel(day, p.lo, p.hi).ok_or(Error::BadQuery)?;
+            check(r)?;
+            let m = pick(&blk.own, sel);
+            if m.pv + m.ev > 0 {
+                acc.add_key(b"", m);
+            }
+        }
+        Group::Dim(g) => {
+            let (sel, r) = piece_sel(day, p.lo, p.hi).ok_or(Error::BadQuery)?;
+            check(r)?;
+            let j = fx_dim(g).ok_or(Error::BadQuery)?;
+            for (key, pm) in &blk.lists[j] {
+                let m = pick(pm, sel);
+                if m.pv + m.ev > 0 {
+                    acc.add_key(key, m);
+                }
             }
         }
     }

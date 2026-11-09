@@ -139,9 +139,10 @@ function watchSync(s: Store) {
 }
 
 /** the browser path; also the test hook for the differential (window.humbleTest) */
-async function browserQueries(qs: Query[], opts: { useRollups?: boolean; cache?: boolean; cold?: boolean; results?: boolean } = {}) {
+async function browserQueries(qs: Query[], opts: { useRollups?: boolean; cache?: boolean; cold?: boolean; results?: boolean; batch?: boolean } = {}) {
   const core = await loadCore();
   const s = opts.cache === false ? new Store(".", token, { persist: false, core }) : store;
+  if (opts.batch !== undefined) s.setBatch(opts.batch);
   if (opts.cold) await s.reset();
   const m0 = { ...s.meter };
   const out: any[] = [];

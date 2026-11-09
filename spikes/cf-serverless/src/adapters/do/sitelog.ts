@@ -59,11 +59,12 @@ export interface Acct {
   rejected: number;
   acked: number; // events whose request got ok (durable)
   lost: number; // events whose flush failed or whose object restarted before the flush (request failed)
+  fx_core_ms: number; // core time spent on filter-set blocks (POST /api/fx)
 }
 
 export const newAcct = (): Acct => ({
   requests: 0, ingest_requests: 0, read_requests: 0, other_requests: 0, alarms: 0, set_alarms: 0, flushes: 0, immediate_flushes: 0,
-  flushed_events: 0, max_batch: 0, wakes: 0, steps: {}, alarm_wall_ms: 0, alarm_core_ms_max: 0, alarm_core_ms: [], rejected: 0, acked: 0, lost: 0,
+  flushed_events: 0, max_batch: 0, wakes: 0, steps: {}, alarm_wall_ms: 0, alarm_core_ms_max: 0, alarm_core_ms: [], rejected: 0, acked: 0, lost: 0, fx_core_ms: 0,
 });
 
 interface Pending {

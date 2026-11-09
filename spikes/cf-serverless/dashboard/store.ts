@@ -2,6 +2,8 @@
 //   entities  segment chunks, keyed "segKey|phys" (segKey = site/day/content-hash, so a key's bytes never change)
 //   root      the manifest: per (site, day) the list of segments with chunk directories, plus the log tail;
 //             synced by diff (rows written after the version we hold), persisted with the chunks
+//             and filter-set blocks (src/core/fx.ts), keyed "segKey|fx|otherSegKeys|k|filters" (the day's
+//             segments, the split slot and the filter set: the block of a sealed day never changes)
 //   layers    1. persistent stored bytes in IndexedDB (survive reloads; navigator.storage.persist())
 //             2. decoded chunks in memory (LZ4 inflated once by the core, LRU by bytes)
 //             3. query results keyed by (query, the segment keys and tail counts of its days)
@@ -13,13 +15,20 @@ import { runQueries, coalesce } from "../src/core/engine.ts";
 import type { Core } from "../src/core/wasm.ts";
 import { OP } from "../src/core/wasm.ts";
 import type { DayRow, LogRecord, Seg } from "../src/core/interfaces.ts";
+import type { FxItem } from "../src/core/fx.ts";
+import { unframes } from "../src/core/fx.ts";
 
 const DAY_US = 86_400_000_000;
 
 export interface Meter {
   bytes: number; // body bytes over the network
   requests: number;
-  rangeRequests: number;
+  rangeRequests: number; // ranges fetched (one by one, or batched in POST /api/read)
+  readRequests: number; // POST /api/read batches
+  fxRequests: number; // POST /api/fx batches
+  fxBytes: number; // filter-set block bytes over the network
+  fxBlocks: number; // blocks fetched
+  upBytes: number; // request bodies (POST /api/read, /api/fx)
   idbBytes: number; // stored chunk bytes read from IndexedDB
   memBytes: number; // decoded chunk bytes served from memory
   resultHits: number; // queries answered from the result cache
@@ -109,7 +118,7 @@ class Idb {
 // ------------------------------------------------------------------ the store
 
 export class Store implements ReadSource {
-  meter: Meter = { bytes: 0, requests: 0, rangeRequests: 0, idbBytes: 0, memBytes: 0, resultHits: 0, syncMs: 0 };
+  meter: Meter = { bytes: 0, requests: 0, rangeRequests: 0, readRequests: 0, fxRequests: 0, fxBytes: 0, fxBlocks: 0, upBytes: 0, idbBytes: 0, memBytes: 0, resultHits: 0, syncMs: 0 };
   progress: Progress = { done: 0, total: 0, requests: 0 };
   onProgress: ((p: Progress) => void) | null = null;
   reads = 0;
@@ -126,14 +135,27 @@ export class Store implements ReadSource {
   private core: Core | null = null;
   tailCapped = false;
   serverNow = 0;
+  /** POST /api/read and /api/fx (off: one GET per range, columns scanned in the browser) */
+  batch = true;
+  /** a POST /api/read batch closes at this many bytes (batches run in parallel) */
+  batchBytes = 8 << 20;
+  /** filter-set blocks (ReadSource.fx; only in batch mode) */
+  fx?: (site: string, items: FxItem[]) => Promise<Uint8Array[]>;
   persisted: boolean | null = null;
 
-  constructor(base: string, token: string, opts: { persist?: boolean; memBytes?: number; core?: Core } = {}) {
+  constructor(base: string, token: string, opts: { persist?: boolean; memBytes?: number; core?: Core; batch?: boolean } = {}) {
     this.base = base;
+    this.setBatch(opts.batch ?? true);
     this.token = token;
     this.idb = opts.persist === false ? null : new Idb("humble-v2");
     this.memMax = opts.memBytes ?? 64 << 20;
     this.core = opts.core ?? null;
+  }
+
+  /** batched reads and filter-set blocks on (the v0.4 path) or off (v0.3: a GET per range, browser scans) */
+  setBatch(on: boolean) {
+    this.batch = on;
+    this.fx = on ? (site, items) => this.fxGet(site, items) : undefined;
   }
 
   private url(path: string): string {
@@ -211,16 +233,21 @@ export class Store implements ReadSource {
   private async dropDead(site: string, m: SiteMeta) {
     const live = new Set(m.rows.flatMap((r) => r.segs.map((g) => g.k)));
     const pre = encodeURIComponent(site) + "/";
+    // an fx key names every segment of its day: dead when any of them is
+    const segsOf = (k: string) => {
+      const p = k.split("|");
+      return p[1] === "fx" ? [p[0], ...(p[2] ? p[2].split(",") : [])] : [p[0]];
+    };
     for (const k of [...this.mem.keys()]) {
       const seg = k.slice(0, k.indexOf("|"));
-      if (seg.startsWith(pre) && !live.has(seg)) this.memDrop(k);
+      if (seg.startsWith(pre) && segsOf(k).some((g) => !live.has(g))) this.memDrop(k);
     }
     if (!this.idb) return;
     const dead = (await this.idb.keys("chunks")).filter((k) => {
       if (!k.startsWith(pre)) return false;
       const seg = k.slice(0, k.indexOf("|"));
       const day = +seg.slice(pre.length, seg.lastIndexOf("/"));
-      return day >= m.from && !live.has(seg);
+      return day >= m.from && segsOf(k).some((g) => !live.has(g));
     });
     if (dead.length) await this.idb.deleteMany("chunks", dead);
   }
@@ -277,39 +304,139 @@ export class Store implements ReadSource {
   }
 
   async chunks(seg: Seg, phys: number[]): Promise<Uint8Array[]> {
-    const keys = phys.map((p) => `${seg.k}|${p}`);
-    const out: (Uint8Array | undefined)[] = keys.map((k) => this.memGet(k));
-    for (const b of out) if (b) this.meter.memBytes += b.length;
-    let miss = phys.filter((_, i) => !out[i]);
+    return (await this.chunksMany([{ seg, phys }]))[0];
+  }
+
+  /**
+   * Chunks of many segments: memory, then one IndexedDB transaction, then the network: coalesced runs
+   * in POST /api/read batches (one Worker + one DO request per batch), or one GET per run.
+   */
+  async chunksMany(reqs: { seg: Seg; phys: number[] }[]): Promise<Uint8Array[][]> {
+    const out: (Uint8Array | undefined)[][] = reqs.map((r) => r.phys.map((p) => this.memGet(`${r.seg.k}|${p}`)));
+    for (const o of out) for (const b of o) if (b) this.meter.memBytes += b.length;
+    const missing = () => reqs.flatMap((r, i) => r.phys.map((p, j) => ({ i, j, p })).filter((x) => !out[i][x.j]));
+    let miss = missing();
     if (miss.length && this.idb) {
-      const got = await this.idb.getMany("chunks", miss.map((p) => `${seg.k}|${p}`));
+      const got = await this.idb.getMany("chunks", miss.map((x) => `${reqs[x.i].seg.k}|${x.p}`));
       const dec = this.decode(got.map((b) => b ?? new Uint8Array(0)));
-      miss.forEach((p, j) => {
-        if (!got[j]) return;
-        this.meter.idbBytes += got[j]!.length;
-        const i = phys.indexOf(p);
-        out[i] = dec[j];
-        this.memPut(keys[i], dec[j]);
+      miss.forEach((x, n) => {
+        if (!got[n]) return;
+        this.meter.idbBytes += got[n]!.length;
+        out[x.i][x.j] = dec[n];
+        this.memPut(`${reqs[x.i].seg.k}|${x.p}`, dec[n]);
       });
-      miss = phys.filter((_, i) => !out[i]);
+      miss = missing();
     }
     if (miss.length) {
-      const runs = coalesce(seg.offs, miss);
-      const total = runs.reduce((a, r) => a + r.end - r.start, 0);
-      this.progress.total += total;
+      // coalesced runs per segment
+      const runs: { i: number; seg: Seg; start: number; end: number; ids: number[] }[] = [];
+      const per = new Map<number, number[]>();
+      for (const x of miss) (per.get(x.i) ?? per.set(x.i, []).get(x.i)!).push(x.p);
+      for (const [i, ps] of per) for (const r of coalesce(reqs[i].seg.offs, ps)) runs.push({ i, seg: reqs[i].seg, ...r });
+      this.progress.total += runs.reduce((a, r) => a + r.end - r.start, 0);
       this.onProgress?.(this.progress);
-      const bytes = await Promise.all(runs.map((r) => this.range(seg.k, r.start, r.end)));
+      const bytes = this.batch ? await this.readBatched(runs) : await Promise.all(runs.map((r) => this.range(r.seg.k, r.start, r.end)));
+      const fresh: [string, Uint8Array, number, number][] = [];
+      runs.forEach((r, n) => {
+        for (const p of r.ids) fresh.push([`${r.seg.k}|${p}`, bytes[n].slice(r.seg.offs[p] - r.start, r.seg.offs[p + 1] - r.start), r.i, reqs[r.i].phys.indexOf(p)]);
+      });
+      await this.idb?.putMany("chunks", fresh.map(([k, b]) => [k, b]));
+      const dec = this.decode(fresh.map(([, b]) => b));
+      fresh.forEach(([k, , i, j], n) => {
+        out[i][j] = dec[n];
+        this.memPut(k, dec[n]);
+      });
+    }
+    return out as Uint8Array[][];
+  }
+
+  /** Runs as POST /api/read batches of up to batchBytes, in parallel; results in run order. */
+  private async readBatched(runs: { seg: Seg; start: number; end: number }[]): Promise<Uint8Array[]> {
+    const groups: number[][] = [];
+    let cur: number[] = [], size = 0;
+    runs.forEach((r, n) => {
+      if (cur.length && (size + r.end - r.start > this.batchBytes || cur.length >= 10_000)) {
+        groups.push(cur);
+        cur = [];
+        size = 0;
+      }
+      cur.push(n);
+      size += r.end - r.start;
+    });
+    if (cur.length) groups.push(cur);
+    const out: Uint8Array[] = new Array(runs.length);
+    const site = decodeURIComponent(runs[0].seg.k.slice(0, runs[0].seg.k.indexOf("/")));
+    await Promise.all(
+      groups.map(async (g) => {
+        const body = JSON.stringify({ site, reads: g.map((n) => [runs[n].seg.k, runs[n].start, runs[n].end - runs[n].start]) });
+        const got = unframes(await this.post("/api/read", body));
+        if (got.length !== g.length) throw new Error("read: wrong count");
+        g.forEach((n, j) => {
+          if (got[j].length !== runs[n].end - runs[n].start) throw new Error(`object ${runs[n].seg.k}: short read`);
+          out[n] = got[j];
+        });
+        this.meter.readRequests++;
+        this.meter.rangeRequests += g.length;
+        this.reads += g.length;
+        this.progress.done += got.reduce((a, b) => a + b.length, 0);
+        this.progress.requests++;
+        this.onProgress?.(this.progress);
+      }),
+    );
+    return out;
+  }
+
+  private async post(path: string, body: string, retry = 2): Promise<Uint8Array> {
+    const r = await fetch(this.url(path), { method: "POST", headers: { ...this.headers(), "content-type": "application/json" }, body });
+    this.meter.requests++;
+    this.meter.upBytes += body.length;
+    if (!r.ok) {
+      if (retry > 0 && r.status >= 500) return this.post(path, body, retry - 1);
+      throw Object.assign(new Error(`${path}: ${r.status} ${await r.text()}`), { status: r.status });
+    }
+    const b = new Uint8Array(await r.arrayBuffer());
+    this.meter.bytes += b.length;
+    return b;
+  }
+
+  // ---------------------------------------------------------------- entities: filter-set blocks
+
+  private fxKey(site: string, it: FxItem): string {
+    void site;
+    return `${it.segs[0].k}|fx|${it.segs.slice(1).map((g) => g.k).join(",")}|${it.k}|${JSON.stringify(it.filters)}`;
+  }
+
+  /** Filter-set blocks: memory, IndexedDB, then one POST /api/fx for the rest (computed in the site's DO). */
+  private async fxGet(site: string, items: FxItem[]): Promise<Uint8Array[]> {
+    const keys = items.map((it) => this.fxKey(site, it));
+    const out: (Uint8Array | undefined)[] = keys.map((k) => this.memGet(k));
+    let miss = keys.map((_, i) => i).filter((i) => !out[i]);
+    if (miss.length && this.idb) {
+      const got = await this.idb.getMany("chunks", miss.map((i) => keys[i]));
+      miss.forEach((i, n) => {
+        if (!got[n]) return;
+        out[i] = got[n];
+        this.meter.idbBytes += got[n]!.length;
+        this.memPut(keys[i], got[n]!);
+      });
+      miss = miss.filter((i) => !out[i]);
+    }
+    for (let a = 0; a < miss.length; a += 800) {
+      const part = miss.slice(a, a + 800);
+      const body = JSON.stringify({ site, items: part.map((i) => ({ day: items[i].day, segs: items[i].segs.map((g) => g.k), filters: items[i].filters, k: items[i].k })) });
+      const got = unframes(await this.post("/api/fx", body));
+      if (got.length !== part.length) throw new Error("fx: wrong count");
+      this.meter.fxRequests++;
       const fresh: [string, Uint8Array][] = [];
-      runs.forEach((r, i) => {
-        for (const p of r.ids) fresh.push([`${seg.k}|${p}`, bytes[i].slice(seg.offs[p] - r.start, seg.offs[p + 1] - r.start)]);
+      part.forEach((i, n) => {
+        const b = got[n].slice();
+        out[i] = b;
+        this.meter.fxBytes += b.length;
+        this.meter.fxBlocks++;
+        this.memPut(keys[i], b);
+        fresh.push([keys[i], b]);
       });
       await this.idb?.putMany("chunks", fresh);
-      const dec = this.decode(fresh.map(([, b]) => b));
-      fresh.forEach(([k], j) => {
-        const i = keys.indexOf(k);
-        out[i] = dec[j];
-        this.memPut(k, dec[j]);
-      });
     }
     return out as Uint8Array[];
   }

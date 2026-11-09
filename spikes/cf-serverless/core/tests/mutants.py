@@ -10,7 +10,7 @@ A mutant is caught when any of them fails.
   HB_DATA=dir HB_ORACLE=cforacle [HB_REF_WASM=zig.wasm] [HB_WORK=dir] python3 mutants.py [name...]
 HB_DATA holds ev20k.jsonl (cforacle events -rows 20000), q320.json/exp.json (cforacle queries -n 320
 -seed 1; cforacle oracle), qb400.json/expb.json (boundary_queries.py), qc.json/expc.json
-(coverage_queries.py)."""
+(coverage_queries.py), qf.json/expf.json (filter_queries.py q320.json exp.json 400 7)."""
 import json, os, shutil, subprocess, sys, time
 SPIKE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 W = os.environ.get("HB_WORK", "/tmp/hb-mutants")
@@ -53,7 +53,14 @@ M = [
  ("snapshot-tail-ignores-logpos", "src/adapters/memory/storage.ts", "const s = Math.max((state?.body.logPos as number) ?? 0, afterId);", "const s = afterId;"),
  ("l0-trim-too-far", "src/core/engine.ts", "    await this.st.trimLog(pos, nowUs);", "    await this.st.trimLog((pos as number) + 1, nowUs);"),
  ("day-rollup-overwrites", "rollup.rs", "                    m += tb.m[at[i]];", "                    m = tb.m[at[i]];"),
- ("day-rollup-never-stale", "src/core/engine.ts", "return shards.reduce((a, g) => a + g.n, 0) === r.n ? r : null;", "return r;"),
+ ("day-rollup-never-stale", "src/core/engine.ts", "return shards.reduce((a, g) => a + g.n, 0) === r.n ? r : null;", "return r;"): filter-set blocks (fx.rs, query.rs fx_block/apply_fx)
+ ("fx-piece-gt", "query.rs", "let piece = ((d.ts[r] - day0) / SLOT_US >= k as i64) as usize;", "let piece = ((d.ts[r] - day0) / SLOT_US > k as i64) as usize;"),
+ ("fx-entry-uses-exit", "query.rs", "                        DimRef::Entry if !al[d.sess_entry[s] as usize] => continue 'sess,", "                        DimRef::Entry if !al[d.sess_exit[s] as usize] => continue 'sess,"),
+ ("fx-shards-share-user-ids", "query.rs", "ub = ub.checked_add(d.nusers).ok_or(Error::BadQuery)?;", "ub = ub.checked_add(0).ok_or(Error::BadQuery)?;"),
+ ("fx-p0-is-p1", "query.rs", "        Sel::P0 => pm.p[0],\n        Sel::P1 => pm.p[1],\n    };\n    let check", "        Sel::P0 => pm.p[1],\n        Sel::P1 => pm.p[1],\n    };\n    let check"),
+ ("fx-session-per-row", "query.rs", "            if a.ls[slot] != s {", "            if true {"),
+ ("fx-row-filter-break", "query.rs", "                            if !al[d.code(x, r, u) as usize] {\n                                continue 'row;", "                            if !al[d.code(x, r, u) as usize] {\n                                continue 'sess;"),
+ ("fx-pm-tag-swapped", "fx.rs", "        0 => PM { w, p: [w, z] },\n        1 => PM { w, p: [z, w] },", "        0 => PM { w, p: [z, w] },\n        1 => PM { w, p: [w, z] },"),
  ("per-user-never", "day.rs", "codes[r0 + 1..r1].iter().all(|&c| c == codes[r0])", "false && codes[r0 + 1..r1].iter().all(|&c| c == codes[r0])"),
 ]
 def sh(cmd, **kw):
@@ -61,7 +68,8 @@ def sh(cmd, **kw):
 def run_diff(spike):
     out = []
     for qf, exp, extra in [("q320", "exp", ""), ("q320", "exp", "--no-rollups --part 20 --merge 50 --fanout 2"), ("qb400", "expb", "--tail 2500 --part 20 --merge 50 --fanout 2"),
-                           ("qc", "expc", "--tail 2500 --part 7 --merge 30 --fanout 3"), ("q320", "exp", "--race --crash 0.05 --seed 3 --part 20 --merge 50 --fanout 2 --tail 300")]:
+                           ("qc", "expc", "--tail 2500 --part 7 --merge 30 --fanout 3"),
+                           ("qf", "expf", ""), ("qf", "expf", "--tail 2500 --part 7 --merge 30 --fanout 3"), ("q320", "exp", "--race --crash 0.05 --seed 3 --part 20 --merge 50 --fanout 2 --tail 300")]:
         r = sh(f"cd {spike} && timeout 300 node scripts/core-diff.ts {D}/ev20k.jsonl {D}/{qf}.json {W}/out.json {extra}")
         if r.returncode != 0:
             out.append(f"{qf}{extra}: crash {r.stderr.strip().splitlines()[-1][:120] if r.stderr.strip() else ''}"); continue
