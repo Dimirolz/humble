@@ -6,9 +6,16 @@ import { Engine } from "../../core/engine.ts";
 import { handle, type Platform } from "../../core/http.ts";
 import { systemClock, defaultConfig, type Config } from "../../core/interfaces.ts";
 import { D1Storage } from "./d1.ts";
+import { handleDo } from "./do.ts";
+export { SiteLogDO } from "./do.ts";
 
 export interface Env {
-  DB: D1Database;
+  DB: D1Database; // v0.2 mode; in DO mode only for the one-shot migration (optional)
+  SITELOG?: DurableObjectNamespace<import("./do.ts").SiteLogDO>; // DO mode: one object per site
+  STORAGE?: string; // "do": DO log mode (no D1); default: v0.2 (D1 + R2)
+  OBJECTS?: string; // DO mode: "r2" (variant A, default) or "do" (variant B: segment objects in the DO's SQLite)
+  FLUSH_MS?: string; // DO mode: W, at most one group commit per W ms (default 1000)
+  VIRTUAL_TIME?: string; // DO mode + TEST_MODE: /api/test/bulk replays on the events' clock (cost measurements)
   BLOBS?: R2Bucket;
   ASSETS: Fetcher;
   DASHBOARD_TOKEN?: string; // secret
@@ -131,6 +138,16 @@ export default {
         req = new Request(u, req);
       }
     }
+    if (env.STORAGE === "do") {
+      try {
+        const r = await handleDo(req, orig, env, ctx);
+        if (r) return r;
+      } catch (e: any) {
+        console.error(e?.stack ?? e);
+        return new Response(JSON.stringify({ error: String(e?.message ?? e) }), { status: 500, headers: { "content-type": "application/json" } });
+      }
+      return env.ASSETS.fetch(req.method === "GET" || req.method === "HEAD" ? new Request(req.url, { method: req.method, headers: req.headers }) : req);
+    }
     const { eng, st } = await engineFor(env);
     const p: Platform = {
       engine: eng,
@@ -154,6 +171,7 @@ export default {
 
   /** every minute: one bounded compaction step (an L0 part, a merge, a split or a seal), then housekeeping */
   async scheduled(_ev: ScheduledController, env: Env, ctx: ExecutionContext) {
+    if (env.STORAGE === "do") return; // compaction runs from each site's DO alarm (wrangler.do.jsonc has no cron)
     const { eng, st } = await engineFor(env);
     ctx.waitUntil((async () => {
       const step = await eng.tick();

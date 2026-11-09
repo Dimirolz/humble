@@ -1,0 +1,439 @@
+// The per-site log Durable Object's logic, independent of workerd (Node tests run it over node:sqlite).
+//
+// Ingest = group commit. An event that arrives when the last flush is at least W ms old is written at
+// once (leading edge: one row written, the request returns in a few ms). An event that arrives sooner
+// joins a batch that is flushed at lastFlush + W, and its request waits for that flush. So:
+//   - every acknowledged event is durable (the WAL write precedes the reply; workerd's output gate
+//     also holds the reply until the write is confirmed);
+//   - rows written for ingest <= 86,400,000 / W per day, whatever the traffic;
+//   - the DO is billed for duration only while requests wait. There is no timer or alarm between
+//     requests: with nothing pending the object is hibernatable, which Cloudflare does not bill.
+// Compaction runs from the DO alarm, one bounded Engine.tick per alarm (N-or-T parts, merges, seals,
+// day rollups, trash, daily GC); the alarm is set only when there is work and only when its time
+// changes (each setAlarm is a billed row write).
+//
+// Test mode ("virtual time"): bulk() replays events on their own clock in one call. Flushes, alarms and
+// hibernation happen at the virtual instants the real object would see, the SQL runs for real (so the
+// rows-read/written counters are the runtime's), and the billed duration is accounted from the request
+// lifetimes the policy implies (see Acct).
+import { Core, OP, CoreError } from "../../core/wasm.ts";
+import { Engine, type Facts, type StepStats } from "../../core/engine.ts";
+import type { Config, LogRecord, State } from "../../core/interfaces.ts";
+import { DAY_US } from "../../core/interfaces.ts";
+import { TRASH_GRACE_US } from "../../core/engine.ts";
+import { DoStorage, type Sql, type DoStorageOptions } from "./storage.ts";
+
+export const HIBERNATE_IDLE_MS = 10_000; // lifecycle doc: hibernatable objects are hibernated after 10 s idle
+
+export interface SiteLogHost {
+  nowMs(): number;
+  /** real mode: ctx.storage.setAlarm; not called in virtual mode */
+  setAlarm(ms: number): void;
+  /** real mode: setTimeout for the batch flush */
+  timer(ms: number, fn: () => void): void;
+}
+
+export interface SiteLogOptions {
+  flushMs: number; // W: at most one group commit per W ms
+  stepGapMs: number; // continuation alarm after a step that left more work
+  virtual: boolean;
+}
+
+/** What the runtime bills, counted by the object itself. */
+export interface Acct {
+  requests: number; // billed DO requests: ingest + read sessions + owner calls + alarm invocations
+  ingest_requests: number;
+  read_requests: number;
+  other_requests: number;
+  alarms: number;
+  set_alarms: number; // each = 1 row written (billed by Cloudflare, not visible in SQL cursors)
+  flushes: number;
+  immediate_flushes: number;
+  flushed_events: number;
+  max_batch: number;
+  wakes: number; // constructor runs after hibernation (virtual: idle >= 10 s with nothing pending)
+  steps: Record<string, number>;
+  alarm_wall_ms: number;
+  alarm_core_ms_max: number;
+  alarm_core_ms: number[];
+  rejected: number;
+  acked: number; // events whose request got ok (durable)
+  lost: number; // events whose flush failed or whose object restarted before the flush (request failed)
+}
+
+export const newAcct = (): Acct => ({
+  requests: 0, ingest_requests: 0, read_requests: 0, other_requests: 0, alarms: 0, set_alarms: 0, flushes: 0, immediate_flushes: 0,
+  flushed_events: 0, max_batch: 0, wakes: 0, steps: {}, alarm_wall_ms: 0, alarm_core_ms_max: 0, alarm_core_ms: [], rejected: 0, acked: 0, lost: 0,
+});
+
+interface Pending {
+  recs: LogRecord[];
+  waiters: { res: () => void; rej: (e: unknown) => void }[];
+  firstMs: number;
+  at: number;
+}
+
+const coreNow = () => (typeof performance !== "undefined" ? performance.now() : Date.now());
+
+export class SiteLog {
+  readonly core: Core;
+  readonly st: DoStorage;
+  readonly eng: Engine;
+  readonly cfg: Config;
+  readonly o: SiteLogOptions;
+  readonly host: SiteLogHost;
+  readonly site: string;
+  acct: Acct = newAcct();
+  /** billed-duration intervals [start, end] in ms (union taken in stats) */
+  iv: number[] = [];
+  private pending: Pending | null = null;
+  private lastFlush = -Infinity;
+  private lastActiveEnd = -Infinity;
+  alarmAt: number | null = null; // null: none set (or unknown before loadAlarm in real mode)
+  private salts = new Map<number, string>();
+  private state: State | null = null;
+  private lastStep: StepStats | null = null;
+  /** crash injection (tests): called at named points; throwing there kills the request */
+  hook: ((point: string) => void) | null = null;
+  vnow = 0; // virtual clock (ms)
+
+  constructor(core: Core, sql: Sql, site: string, cfg: Config, so: DoStorageOptions, o: SiteLogOptions, host: SiteLogHost) {
+    this.core = core;
+    this.site = site;
+    this.cfg = cfg;
+    this.o = o;
+    this.host = host;
+    this.st = new DoStorage(sql, site, so);
+    this.st.init();
+    const clock = { nowUs: () => this.now() * 1000 };
+    this.eng = new Engine(core, this.st, clock, cfg);
+  }
+
+  now(): number {
+    return this.o.virtual ? this.vnow : this.host.nowMs();
+  }
+
+  /** What hibernation or a restart drops: every in-memory cache (the next request reloads them). */
+  wake() {
+    this.acct.wakes++;
+    this.st.dropCache();
+    this.salts.clear();
+    this.state = null;
+  }
+
+  private addActive(a: number, b: number) {
+    this.iv.push(a, b);
+    this.asleep = false;
+    if (b > this.lastActiveEnd) this.lastActiveEnd = b;
+  }
+
+  /**
+   * Billed duration so far: the union of request/alarm lifetimes, in ms. In virtual mode a lifetime ends
+   * at its flush (or step) instant; g adds a fixed per-request cost (processing + the storage write
+   * confirmation the output gate waits for), which a local run cannot measure for Cloudflare.
+   */
+  activeMs(g = 0): number {
+    const p: [number, number][] = [];
+    for (let i = 0; i < this.iv.length; i += 2) p.push([this.iv[i], this.iv[i + 1] + g]);
+    p.sort((x, y) => x[0] - y[0]);
+    let tot = 0, s = -Infinity, e = -Infinity;
+    for (const [a, b] of p) {
+      if (a > e) {
+        if (e > s) tot += e - s;
+        s = a;
+        e = b;
+      } else if (b > e) e = b;
+    }
+    if (e > s) tot += e - s;
+    return tot;
+  }
+
+  private async salt(day: number): Promise<string> {
+    let s = this.salts.get(day);
+    if (!s) {
+      const b = await this.st.getSalt(day, true);
+      s = Array.from(b!, (x) => x.toString(16).padStart(2, "0")).join("");
+      if (this.salts.size > 4) this.salts.clear();
+      this.salts.set(day, s);
+    }
+    return s;
+  }
+
+  private async getState(): Promise<State> {
+    if (!this.state) this.state = (await this.eng.state()).body;
+    return this.state;
+  }
+
+  // ---------------------------------------------------------------- ingest (group commit)
+
+  /** Parses one request in the core; the record is not yet durable. */
+  private async parse(f: Facts, tsUs: number): Promise<LogRecord | { rejected: string }> {
+    const day = Math.floor(tsUs / DAY_US);
+    const salt = await this.salt(day);
+    try {
+      const r = this.core.call(OP.ingest, { ...f, ts: tsUs, salt, sites: this.cfg.sites });
+      return { site: r.json.site, day: r.json.day, data: r.bufs[0] };
+    } catch (e) {
+      if (e instanceof CoreError) return { rejected: e.message };
+      throw e;
+    }
+  }
+
+  /**
+   * Adds a record to the group commit. Leading edge: flushed now when the last flush is >= W old.
+   * Otherwise it joins the batch flushed at lastFlush + W; the promise resolves when it is durable.
+   */
+  private submit(rec: LogRecord, t: number): { immediate: boolean; durable: Promise<void> } {
+    if (!this.pending && t - this.lastFlush >= this.o.flushMs) {
+      this.flush([rec], t);
+      this.acct.immediate_flushes++;
+      return { immediate: true, durable: Promise.resolve() };
+    }
+    if (!this.pending) {
+      this.pending = { recs: [], waiters: [], firstMs: t, at: this.lastFlush + this.o.flushMs };
+      if (!this.o.virtual) {
+        const p = this.pending;
+        this.host.timer(Math.max(0, p.at - t), () => this.advance(Math.max(this.now(), p.at)));
+      }
+    }
+    const p = this.pending;
+    p.recs.push(rec);
+    return { immediate: false, durable: new Promise<void>((res, rej) => p.waiters.push({ res, rej })) };
+  }
+
+  private flush(recs: LogRecord[], t: number) {
+    this.hit("flush");
+    this.st.flushBatch(recs);
+    this.lastFlush = t;
+    this.acct.flushes++;
+    this.acct.flushed_events += recs.length;
+    if (recs.length > this.acct.max_batch) this.acct.max_batch = recs.length;
+  }
+
+  /** Flushes the pending batch if it is due at t (timer in real mode, the replay clock in virtual mode). */
+  advance(t: number) {
+    const p = this.pending;
+    if (!p || t < p.at) return;
+    this.pending = null;
+    try {
+      this.flush(p.recs, p.at);
+      if (this.o.virtual) this.addActive(p.firstMs, p.at);
+      for (const w of p.waiters) w.res();
+    } catch (e) {
+      // the batch is lost: every waiting request fails (the Worker answers 202 anyway; the tracker does not retry)
+      for (const w of p.waiters) w.rej(e);
+    }
+    if (!this.o.virtual) void this.schedule().catch(() => {});
+  }
+
+  /** One tracker request (the Worker already rejected bots and unknown sites with its own core call). */
+  async ingest(f: Facts, tsUs?: number): Promise<{ ok: true } | { ok: false; reason: string }> {
+    this.acct.requests++;
+    this.acct.ingest_requests++;
+    const t0 = this.now();
+    const r = await this.parse(f, tsUs ?? t0 * 1000);
+    if ("rejected" in r) {
+      this.acct.rejected++;
+      return { ok: false, reason: r.rejected };
+    }
+    const s = this.submit(r, this.now());
+    try {
+      await s.durable;
+    } catch (e) {
+      this.acct.lost++;
+      throw e;
+    }
+    this.acct.acked++;
+    await this.schedule();
+    if (!this.o.virtual) this.addActive(t0, this.now());
+    return { ok: true };
+  }
+
+  // ---------------------------------------------------------------- compaction alarm
+
+  /** Sets the alarm to the earliest instant something is due (and only if that instant changes). */
+  async schedule(): Promise<void> {
+    const now = this.now();
+    const s = await this.getState();
+    const pending = this.st.lastId() - ((s.logPos as number) ?? 0);
+    const c: number[] = [];
+    const ls = this.lastStep;
+    if (ls && ls.action !== "idle" && ls.action !== "conflict") c.push(now + this.o.stepGapMs);
+    if (ls && ls.action === "conflict") c.push(now + this.o.stepGapMs);
+    if (pending >= this.cfg.partEvents) c.push(now);
+    else if (pending > 0) c.push(Math.max(now, s.lastPartUs / 1000 + this.cfg.partAgeUs / 1000));
+    if (s.work.length) c.push((Math.floor(now / 86_400_000) + 1) * 86_400_000 + 61_000); // close days after UTC midnight
+    if (s.trash?.length) c.push(Math.min(...s.trash.map(([, t]) => t / 1000)) + TRASH_GRACE_US / 1000);
+    if (s.lastGcUs !== undefined || s.work.length) c.push((s.lastGcUs ?? 0) / 1000 + 86_400_000);
+    if (!c.length) return;
+    const at = Math.max(now, Math.min(...c));
+    if (this.alarmAt !== null && this.alarmAt <= at && this.alarmAt >= now) return; // an earlier alarm will re-plan
+    if (this.alarmAt === at) return;
+    this.alarmAt = at;
+    this.acct.set_alarms++;
+    if (!this.o.virtual) this.host.setAlarm(at);
+  }
+
+  /** The alarm handler: one bounded compaction step plus the daily maintenance, then re-plan. */
+  async alarm(): Promise<StepStats> {
+    this.acct.requests++;
+    this.acct.alarms++;
+    this.alarmAt = null;
+    const t0 = this.now();
+    const w0 = coreNow();
+    const c0 = this.core.coreMs;
+    let step: StepStats;
+    try {
+      if (this.st.getMeta("migrating")) step = { action: "idle" } as StepStats;
+      else {
+        step = await this.eng.tick(t0 * 1000);
+        await this.eng.maintenance();
+      }
+    } catch (e) {
+      // a failed step committed nothing (or committed and failed later: the next step sees it); retry
+      // in 30 s ourselves rather than rely on the runtime's 6 retries
+      this.state = null;
+      this.lastStep = null;
+      this.acct.steps.error = (this.acct.steps.error ?? 0) + 1;
+      this.alarmAt = t0 + 30_000;
+      this.acct.set_alarms++;
+      if (!this.o.virtual) this.host.setAlarm(this.alarmAt);
+      this.addActive(t0, this.o.virtual ? t0 : this.now());
+      throw e;
+    } finally {
+      this.state = null;
+    }
+    const cm = this.core.coreMs - c0;
+    this.acct.steps[step.action] = (this.acct.steps[step.action] ?? 0) + 1;
+    this.acct.alarm_core_ms.push(Math.round(cm * 100) / 100);
+    if (cm > this.acct.alarm_core_ms_max) this.acct.alarm_core_ms_max = cm;
+    const wall = coreNow() - w0;
+    this.acct.alarm_wall_ms += wall;
+    this.lastStep = step;
+    await this.schedule();
+    this.addActive(t0, this.o.virtual ? t0 + wall : this.now());
+    return step;
+  }
+
+  // ---------------------------------------------------------------- virtual-time replay (test mode)
+
+  /** Runs everything due up to t on the virtual clock: batch flushes and alarms in time order. */
+  async runUntil(t: number) {
+    for (;;) {
+      const f = this.pending ? this.pending.at : Infinity;
+      const a = this.alarmAt ?? Infinity;
+      const next = Math.min(f, a);
+      if (next > t) break;
+      if (f <= a) {
+        this.vnow = f;
+        this.advance(f);
+        await this.schedule();
+      } else {
+        this.maybeHibernate(a);
+        this.vnow = a;
+        await this.alarm().catch((e) => {
+          if (!this.tolerate(e)) throw e;
+        });
+      }
+    }
+  }
+
+  private asleep = false;
+  private maybeHibernate(t: number) {
+    if (!this.asleep && !this.pending && t - this.lastActiveEnd >= HIBERNATE_IDLE_MS && this.lastActiveEnd > -Infinity) {
+      this.wake(); // counted now, paid (reload rows, CPU) by the next request
+      this.asleep = true;
+    }
+  }
+
+  /**
+   * Replays tracker requests (cforacle bulk items with their own ts) as if each came alone, in arrival
+   * order. Arrival time = max(ts seen so far): the generator delivers some events late, a real Worker
+   * would stamp them at arrival. Returns the number accepted.
+   */
+  async bulk(items: (Facts & { ts: number })[]): Promise<number> {
+    let n = 0;
+    for (const it of items) {
+      const t = Math.max(this.vnow, Math.floor(it.ts / 1000));
+      await this.runUntil(t);
+      this.maybeHibernate(t);
+      this.vnow = t;
+      this.acct.requests++;
+      this.acct.ingest_requests++;
+      const r = await this.parse(it, it.ts);
+      if ("rejected" in r) {
+        this.acct.rejected++;
+        this.addActive(t, t);
+        continue;
+      }
+      const s = this.submit(r, t);
+      if (s.immediate) this.addActive(t, t);
+      s.durable.then(() => this.acct.acked++, () => this.acct.lost++);
+      await this.schedule();
+      n++;
+    }
+    return n;
+  }
+
+  /** Test mode: moves the virtual clock to t, running due flushes and alarms (the end of a replay). */
+  async advanceTo(t: number) {
+    await this.runUntil(t);
+    this.maybeHibernate(t);
+    this.vnow = Math.max(this.vnow, t);
+  }
+
+  /** Owner/test: run compaction steps now (flushes the pending batch first). */
+  async compact(nowUs: number | undefined, steps: number, force: boolean, maintenance: boolean) {
+    if (this.pending) this.advance(Math.max(this.now(), this.pending.at));
+    if (this.o.virtual && nowUs !== undefined) this.vnow = Math.max(this.vnow, nowUs / 1000);
+    this.state = null;
+    if (maintenance) return await this.eng.maintenance(true);
+    const runs = await this.eng.compactAll(steps, nowUs ?? this.now() * 1000, force);
+    this.state = null;
+    await this.schedule();
+    return { ...runs[runs.length - 1], runs: runs.length > 1 ? runs.length : undefined };
+  }
+
+  /** A crash or restart of the object: the pending batch is gone and its requests fail. Returns how many. */
+  kill(): number {
+    const p = this.pending;
+    this.pending = null;
+    if (!p) return 0;
+    const e = new Error("durable object reset");
+    for (const w of p.waiters) w.rej(e);
+    return p.recs.length;
+  }
+
+  /** Carries the virtual clock and the counters over to a fresh instance (tests: restart). */
+  adopt(prev: SiteLog) {
+    this.vnow = prev.vnow;
+    this.acct = prev.acct;
+    this.iv = prev.iv;
+    this.lastFlush = prev.lastFlush;
+    this.alarmAt = prev.alarmAt; // the alarm is persisted by the runtime
+    this.acct.wakes++;
+  }
+
+  stats(gates: number[] = [0, 2, 5, 10, 25]) {
+    const { alarm_core_ms, ...a } = this.acct;
+    const cm = [...alarm_core_ms].sort((x, y) => x - y);
+    const q = (p: number) => (cm.length ? cm[Math.min(cm.length - 1, Math.floor(p * cm.length))] : 0);
+    return {
+      ...a, active_ms: Object.fromEntries(gates.map((g) => [g, Math.round(this.activeMs(g))])), lifetimes: this.iv.length / 2, alarm_core_ms_p50: q(0.5), alarm_core_ms_p95: q(0.95), alarm_core_ms_over10: cm.filter((x) => x > 10).length,
+      sql: { ...this.st.meter }, vnow: this.vnow, alarm_at: this.alarmAt, pending: this.pending?.recs.length ?? 0,
+    };
+  }
+
+  resetStats() {
+    this.acct = newAcct();
+    this.iv = [];
+    this.st.meter = { rows_read: 0, rows_written: 0, queries: 0, r2_a: 0, r2_b: 0, obj_bytes_written: 0 };
+  }
+
+  /** tests: which errors are injected crashes (swallowed by the virtual replay like a failed alarm) */
+  tolerate: (e: unknown) => boolean = () => false;
+
+  private hit(p: string) {
+    if (this.hook) this.hook(p);
+  }
+}
