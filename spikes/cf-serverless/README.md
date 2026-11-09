@@ -144,7 +144,9 @@ never deletes trash inside its grace; 32 minutes later nothing unreferenced is l
 sealed and every multi-shard closed day has a current day rollup.
 
 Mutation check (`core/tests/mutants.py`, 34 mutants in the core, the engine and the storage): **30 caught**.
-The 4 survivors are equivalent under the host contract:
+With the filter-set block mutants it is 44 mutants, **39 caught**; `fx-open-tail-other-days`
+(the core's own day filter on an open day's tail) is equivalent too, since both hosts pass only that day's records.
+The 4 v0.3 survivors are equivalent under the host contract:
 - `slot-bucket-split-unchecked`: the offset check already covers it on 15-minute zones;
 - `merge-ignores-day`: the engine only sends one day's events to a merge;
 - `in-range-to-exclusive`: the day pre-filter admits one more day, and the per-event time filter drops it;
@@ -222,7 +224,7 @@ No format change, no migration. Details, method and raw data: [napkin/FILTERED.m
 | 1M, country = DE: bytes / Worker requests | 12.8 MB / 386 | 0.99 MB / 4 |
 | 1M, country = DE: unthrottled / Fast 4G / Slow 4G | 8.8 / 21.3 / 94 s | 1.4 / 2.9 / 10.7 s |
 | 1M, unfiltered: bytes / Worker requests | 2.88 MB / 41 | 2.39 MB / 5 |
-| 10M (7 days measured ×30/7), country = DE | ~124 MB / ~2,700 req | ~1.35 MB / 4 req |
+| 10M (7 days measured ×30/7), country = DE | ~124 MB / ~2,700 req | ~1.35 MB / ~7 req (fx split by 3M events) |
 | browser Wasm memory, 1M DE | 76 MB | 5.7 MB |
 | DO core per cold filtered view | 0 | ~0.2 s (1M), ~2 s (10M) |
 

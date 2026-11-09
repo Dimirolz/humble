@@ -139,6 +139,8 @@ export class Store implements ReadSource {
   batch = true;
   /** a POST /api/read batch closes at this many bytes (batches run in parallel) */
   batchBytes = 8 << 20;
+  /** a POST /api/fx request covers at most this many stored events (bounds the DO time per request) */
+  fxEvents = 3_000_000;
   /** filter-set blocks (ReadSource.fx; only in batch mode) */
   fx?: (site: string, items: FxItem[]) => Promise<Uint8Array[]>;
   /** blocks for open days too: needs log record ids and a log position (the DO log mode) */
@@ -436,24 +438,40 @@ export class Store implements ReadSource {
       });
       miss = miss.filter((i) => !out[i]);
     }
-    for (let a = 0; a < miss.length; a += 800) {
-      const part = miss.slice(a, a + 800);
-      const [logPos, upTo] = this.openPos(site);
-      const body = JSON.stringify({ site, items: part.map((i) => ({ day: items[i].day, segs: items[i].segs.map((g) => g.k), filters: items[i].filters, k: items[i].k, open: items[i].open ? { logPos, upTo } : undefined })) });
-      const got = unframes(await this.post("/api/fx", body));
-      if (got.length !== part.length) throw new Error("fx: wrong count");
-      this.meter.fxRequests++;
-      const fresh: [string, Uint8Array][] = [];
-      part.forEach((i, n) => {
-        const b = got[n].slice();
-        out[i] = b;
-        this.meter.fxBytes += b.length;
-        this.meter.fxBlocks++;
-        this.memPut(keys[i], b);
-        if (!items[i].open) fresh.push([keys[i], b]); // open days: memory only
-      });
-      await this.idb?.putMany("chunks", fresh);
+    // one request per ~fxEvents events of input (the DO scans ~6-7M events/s: ~0.5 s of DO time per
+    // request at the default), at most 800 items; requests run in parallel
+    const groups: number[][] = [];
+    let cur: number[] = [], ev = 0;
+    for (const i of miss) {
+      const n = items[i].segs.reduce((a, g) => a + g.n, 0);
+      if (cur.length && (ev + n > this.fxEvents || cur.length >= 800)) {
+        groups.push(cur);
+        cur = [];
+        ev = 0;
+      }
+      cur.push(i);
+      ev += n;
     }
+    if (cur.length) groups.push(cur);
+    const [logPos, upTo] = this.openPos(site);
+    await Promise.all(
+      groups.map(async (part) => {
+        const body = JSON.stringify({ site, items: part.map((i) => ({ day: items[i].day, segs: items[i].segs.map((g) => g.k), filters: items[i].filters, k: items[i].k, open: items[i].open ? { logPos, upTo } : undefined })) });
+        const got = unframes(await this.post("/api/fx", body));
+        if (got.length !== part.length) throw new Error("fx: wrong count");
+        this.meter.fxRequests++;
+        const fresh: [string, Uint8Array][] = [];
+        part.forEach((i, n) => {
+          const b = got[n].slice();
+          out[i] = b;
+          this.meter.fxBytes += b.length;
+          this.meter.fxBlocks++;
+          this.memPut(keys[i], b);
+          if (!items[i].open) fresh.push([keys[i], b]); // open days: memory only
+        });
+        await this.idb?.putMany("chunks", fresh);
+      }),
+    );
     return out as Uint8Array[];
   }
 
