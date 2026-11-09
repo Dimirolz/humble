@@ -5,5 +5,5 @@
 - [AGENTS.md](AGENTS.md): local run in two commands, layout, checks
 - [DEPLOY.md](DEPLOY.md): 5-minute Cloudflare deploy, script tag, Deploy button, settings, privacy
 - [README.md](README.md): architecture, interfaces, correctness, measurements, verdict
-- [wrangler.jsonc](wrangler.jsonc): deploy config (D1, cron, vars)
+- [wrangler.jsonc](wrangler.jsonc): production config (v0.3 DO log, variant B); [wrangler.d1.jsonc](wrangler.d1.jsonc): v0.2 D1 mode
 - [scripts/setup.mjs](scripts/setup.mjs): non-interactive setup, JSON output

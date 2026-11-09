@@ -2,7 +2,7 @@
 // Non-interactive, idempotent setup. Prints one JSON object; exit codes: 0 ok, 2 bad arguments,
 // 3 missing prerequisite, 4 a step failed.
 //   npm run setup -- --target cloudflare --yes
-//       deploy config (edits wrangler.jsonc vars): [--sites dimailin.com,other] [--tz Europe/Berlin]
+//       deploy config (edits wrangler.d1.jsonc vars: the v0.2 D1 mode): [--sites dimailin.com,other] [--tz Europe/Berlin]
 //       [--public-dashboard true|false] [--d1-id <id from wrangler d1 create>] [--blob d1|r2] [--trim delete|drop] [--cron "7 * * * *"]
 //       local-only (written to .dev.vars, which overrides vars under wrangler dev): [--token T]
 //       [--test-mode] [--local-sites a,b (or "" for any)] [--lazy N] [--compact-on-query]
@@ -32,7 +32,7 @@ for (const a of args) if (a.startsWith("--") && !known.includes(a.slice(2))) don
 const target = opt("target");
 out.target = target ?? null;
 if (!["cloudflare", "selfhost"].includes(target)) done(2, { error: "--target cloudflare|selfhost is required" });
-if (!opt("yes", false)) done(2, { error: "pass --yes to confirm (setup edits wrangler.jsonc vars, writes .dev.vars and the local D1 database)" });
+if (!opt("yes", false)) done(2, { error: "pass --yes to confirm (setup edits wrangler.d1.jsonc vars, writes .dev.vars and the local D1 database)" });
 const blob = opt("blob"), trim = opt("trim");
 if ((blob !== undefined && !["d1", "r2"].includes(blob)) || (trim !== undefined && !["delete", "drop"].includes(trim))) done(2, { error: "--blob d1|r2, --trim delete|drop" });
 
@@ -40,7 +40,7 @@ function validTz(tz) {
   try { new Intl.DateTimeFormat("en", { timeZone: tz }); return true; } catch { return false; }
 }
 function siteOne() {
-  const m = /"SITES":\s*"([^"]*)"/.exec(readFileSync(join(root, "wrangler.jsonc"), "utf8"));
+  const m = /"SITES":\s*"([^"]*)"/.exec(readFileSync(join(root, "wrangler.d1.jsonc"), "utf8"));
   return (m?.[1] || "my-blog").split(",")[0].trim();
 }
 function step(name, fn) {
@@ -77,14 +77,14 @@ step("dependencies", () => {
 });
 step("assets", () => JSON.parse(sh("node", ["scripts/build-dashboard.mjs"])));
 const str = (k) => (typeof opt(k) === "string" ? opt(k) : opt(k) === true ? "" : undefined);
-step("wrangler.jsonc", () => {
-  const path = join(root, "wrangler.jsonc");
+step("wrangler.d1.jsonc", () => {
+  const path = join(root, "wrangler.d1.jsonc");
   let c = readFileSync(path, "utf8");
   const before = c;
   const setVar = (k, v) => {
     if (v === undefined) return;
     const re = new RegExp(`("${k}":\\s*)"[^"]*"`);
-    if (!re.test(c)) throw new Error(`var ${k} not found in wrangler.jsonc`);
+    if (!re.test(c)) throw new Error(`var ${k} not found in wrangler.d1.jsonc`);
     c = c.replace(re, `$1${JSON.stringify(v)}`);
   };
   if (str("tz") !== undefined && !validTz(str("tz"))) throw new Error(`unknown time zone ${str("tz")}`);
@@ -126,7 +126,7 @@ step(".dev.vars (local secrets and overrides)", () => {
   return { file: ".dev.vars", token_created: created, overrides: Object.keys(kv).filter((k) => k !== "DASHBOARD_TOKEN") };
 });
 step("d1 migrations (local)", () => {
-  const o = sh("npx", ["wrangler", "d1", "migrations", "apply", "DB", "--local"]);
+  const o = sh("npx", ["wrangler", "d1", "migrations", "apply", "DB", "--local", "-c", "wrangler.d1.jsonc"]);
   return { applied: /No migrations to apply/.test(o) ? "none (up to date)" : "applied" };
 });
 done(0, {

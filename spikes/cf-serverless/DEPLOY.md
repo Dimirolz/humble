@@ -1,14 +1,17 @@
 # Deploy humble v0.1 to Cloudflare (about 5 minutes, free plan)
 
+> This guide is the **v0.2 D1 mode** (`wrangler.d1.jsonc`, `npm run deploy:d1`, `npm run setup`, `npm run dev`). Since v0.3 the
+> default `wrangler.jsonc` is the DO log, variant B (no D1, no R2, no cron), which is what runs on dimailin.com.
+
 Needs Node 20+ and a Cloudflare account. Nothing here was run by the spike: it was verified locally with
 `wrangler dev` (local D1, cron via `--test-scheduled`) and `wrangler deploy --dry-run`.
 
 1. Install: `cd spikes/cf-serverless && npm ci`
 2. Log in: `npx wrangler login`
 3. Create the database: `npx wrangler d1 create humble`. If it asks to add the binding to your config,
-   answer **No**, then put the printed `database_id` (and your site and time zone) into wrangler.jsonc:
+   answer **No**, then put the printed `database_id` (and your site and time zone) into wrangler.d1.jsonc:
    `npm run setup -- --target cloudflare --yes --d1-id <database_id> --sites dimailin.com --tz Asia/Tbilisi`
-4. Apply migrations, build and deploy: `npm run deploy`
+4. Apply migrations, build and deploy: `npm run deploy:d1`
    (= build `public/`, `wrangler d1 migrations apply DB --remote`, `wrangler deploy`). Note the printed
    URL, e.g. `https://humble.<your-subdomain>.workers.dev`.
 5. Unless PUBLIC_DASHBOARD is "true", set the dashboard password: `npx wrangler secret put DASHBOARD_TOKEN` (paste a long random string,
@@ -27,7 +30,7 @@ workers.dev (works immediately):
 ```
 
 First-party (recommended: ad-block lists that match `*.workers.dev` or `/script.js` on third-party hosts
-do not apply). wrangler.jsonc has `"routes": [{ "pattern": "dimailin.com/_a/*", "zone_name": "dimailin.com" }]`
+do not apply). wrangler.d1.jsonc has `"routes": [{ "pattern": "dimailin.com/_a/*", "zone_name": "dimailin.com" }]`
 enabled (apex only); to deploy for another domain, change or remove it. Then:
 
 ```html
@@ -48,12 +51,12 @@ Custom events: `humble("subscribe", { via: "rss" })`.
 ```
 
 Requirements: the repository must be public. The subdirectory is self-contained (own package.json and
-lock file), and the button reads `wrangler.jsonc`: the D1 binding has no `database_id`, so Cloudflare
-provisions it. `npm run deploy` applies migrations before `wrangler deploy` (the documented pattern),
+lock file), and the button reads `wrangler.jsonc` (the v0.3 DO log; the button flow was written for the D1 mode and is not re-verified): the D1 binding has no `database_id`, so Cloudflare
+provisions it. `npm run deploy:d1` applies migrations before `wrangler deploy` (the documented pattern),
 and `DASHBOARD_TOKEN` is prompted from `.dev.vars.example` with the description in package.json
 `cloudflare.bindings`.
 
-## Settings (wrangler.jsonc `vars`)
+## Settings (wrangler.d1.jsonc `vars`)
 
 | var | default | meaning |
 |---|---|---|

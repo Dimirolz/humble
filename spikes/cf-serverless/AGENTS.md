@@ -2,7 +2,10 @@
 
 Cookieless blog analytics: a Rust->Wasm core (`core/`, prebuilt and committed as `core/hbcore.wasm`) with thin adapters.
 You only need Rust to change the core; the Worker, dashboard and setup use the committed wasm.
-Cloudflare (Workers + D1 + R2) is the main one: `src/adapters/cloudflare/`. v0.2 storage: README.md "Architecture (v0.2)".
+Cloudflare is the main one: `src/adapters/cloudflare/`. Production (v0.3, `wrangler.jsonc`) is the DO log, variant B:
+one SQLite Durable Object per site, no D1/R2/cron; dashboard and tracker are static assets under `public/_a/` (`npm run build:prod`).
+The v0.2 D1 mode (`wrangler.d1.jsonc`) is what `npm run setup` / `npm run dev` / DEPLOY.md use. Malformed or unknown-site API
+requests return 400 (`BadRequest`/`clientError` in src/core/http.ts), never 500.
 
 ## Local run (no Cloudflare account; non-interactive)
 ```sh
@@ -25,7 +28,7 @@ store tokens.
   `npm run build:core` (= `cd core && ./build.sh`: Rust 1.99.1 via rust-toolchain.toml, wasm32 + wasm-opt -O3;
   it writes `core/hbcore.wasm` in place). Needs rustup and wasm-opt (falls back to `npx binaryen`).
 - `src/core/`: platform-neutral TS (Storage interface, engine, HTTP handlers on Request/Response)
-- `src/adapters/do/` + `src/adapters/cloudflare/do.ts` + `wrangler.do.jsonc`: the DO log mode (one SQLite
+- `src/adapters/do/` + `src/adapters/cloudflare/do.ts` + `wrangler.jsonc` (B) / `wrangler.do.jsonc` (A): the DO log mode (one SQLite
   Durable Object per site: group-commit WAL, manifest, salts, alarm compaction; objects in R2 (A) or in the
   object (B); `/api/migrate` from v0.2). Cost proof and durability: napkin/DO-LOG.md. Checks:
   `D=… O=cforacle sh scripts/do-matrix.sh` (Node differential + crash fuzz, both variants),

@@ -1,6 +1,8 @@
 # humble serverless: free blog analytics on Cloudflare, with a core/adapter split
 
-Status: **DO log on this branch (spikes/cf-serverless-do-log, from v0.2), verified locally, not deployed.**
+Status: **v0.3 LIVE on dimailin.com/_a/ since 2026-11-09: the DO log, variant B** (`wrangler.jsonc`;
+dashboard and tracker are static assets under `public/_a/`, so they do not invoke the Worker). The v0.2 D1 mode is
+`wrangler.d1.jsonc`, variant A (R2) `wrangler.do.jsonc`.
 The log, manifest and salts move from D1 to one SQLite Durable Object per site; compaction runs from its
 alarm. **Free up to ~2.4M pageviews/month, limited by requests** (v0.2 on D1: ~1.2M, limited by D1 rows written).
 Cost proof, table and durability: [napkin/DO-LOG.md](napkin/DO-LOG.md). Real-account test (designed, not run):
@@ -94,8 +96,8 @@ scheduler migrates one legacy day per step into HBD2 shards in R2 (169 steps for
   bounce rate, visit duration, events, a timeseries (hours or days, empty buckets as gaps), top pages,
   entry/exit pages, referrers, countries, browsers, OS, devices, UTM sources, events, realtime visitors in
   the last 5 min (refreshes every 30 s), click-to-filter (filtered views compute in the browser).
-- Config: `wrangler.jsonc` (D1, migrations, hourly cron, SITES, TZ, optional `dimailin.com/_a/*` route with
-  PREFIX stripping). The local proof runs through `/_a/script.js` and `/_a/api/event`.
+- Config: `wrangler.d1.jsonc` for the D1 mode (D1, migrations, cron, SITES, TZ, optional `dimailin.com/_a/*` route with
+  PREFIX stripping); production is `wrangler.jsonc` (DO log, assets under `/_a/`). The local proof runs through `/_a/script.js` and `/_a/api/event`.
 - Sizes (Rust core): hbcore.wasm 217,491 B raw / 91,841 B gz; Worker upload 241.7 KiB / 100.0 KiB gz (`wrangler deploy --dry-run`).
   The Zig core it replaced: 230,995 / 92,683 B, 254 / 101 KiB.
 
@@ -177,7 +179,7 @@ v0.1 numbers are from [napkin/README.md](napkin/README.md).
 | D1 rows written per day | ~76k | 82.6k (41.1k ingest + 41.5k trim and manifest) |
 | hbcore.wasm raw / gzip | 217,491 / 91,841 B | 298,356 / 119,790 B |
 
-## DO log mode (`wrangler.do.jsonc`, `STORAGE=do`)
+## DO log mode (`wrangler.jsonc` = variant B, production; `wrangler.do.jsonc` = variant A)
 - **Ingest:** the Worker drops bots and unknown sites with its own core call, then makes one RPC to the
   site's object (`SITELOG.idFromName(site)`), with no retry. The object group-commits with W =
   `FLUSH_MS` (1 s): the first event after a quiet second is written at once, later ones join a batch
