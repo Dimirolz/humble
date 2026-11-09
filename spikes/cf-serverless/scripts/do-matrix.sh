@@ -7,7 +7,7 @@ OUT=${TMPDIR:-/tmp}/do-matrix.$$.json
 fail=0
 run() {
   q=$1; e=$2; shift 2
-  if ! node scripts/do-diff.ts $D/ev20k.jsonl $D/$q.json $OUT "$@" 2>$OUT.err; then echo "CRASH $q $*: $(tail -1 $OUT.err | cut -c1-300)"; fail=1; return; fi
+  if ! timeout 900 node scripts/do-diff.ts $D/ev20k.jsonl $D/$q.json $OUT "$@" 2>$OUT.err; then echo "CRASH $q $*: $(tail -1 $OUT.err | cut -c1-300)"; fail=1; return; fi
   r=$($O compare $D/$e.json $OUT | tail -1)
   echo "$q $* -> $r $(tail -1 $OUT.err | python3 -c 'import json,sys; j=json.load(sys.stdin); print({k: j[k] for k in ("acked","lost","counted","restarts","crashes","flushes","alarms")})')"
   case "$*" in *--restart\ *|*--flush-crash*) ;; *) echo "$r" | grep -q '"diffs":0' || fail=1;; esac

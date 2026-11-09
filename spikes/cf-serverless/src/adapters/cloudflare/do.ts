@@ -84,6 +84,7 @@ export class SiteLogDO extends DurableObject<Env> {
       setAlarm: (ms) => void ctx.storage.setAlarm(ms),
       timer: (ms, fn) => void setTimeout(fn, ms),
     });
+    sl.paused = sl.st.getMeta("paused") === "1";
     if (!this.#virtual) sl.alarmAt = await ctx.storage.getAlarm();
     this.#sl = sl;
     return sl;
@@ -136,6 +137,7 @@ export class SiteLogDO extends DurableObject<Env> {
   async pause(site: string, on: boolean) {
     const sl = await this.#log(site);
     sl.paused = on;
+    sl.st.setMeta("paused", on ? "1" : null); // survives eviction (a new instance would compact the tail)
     if (!on) await sl.schedule();
   }
 
@@ -182,7 +184,7 @@ export class SiteLogDO extends DurableObject<Env> {
       const s = await d1.getState();
       const days = await d1.getDays(site, -1e9, 1e9);
       const salts = await this.env.DB.prepare("SELECT day, salt FROM salts").all<{ day: number; salt: ArrayBuffer }>();
-      const body: State = s ? { ...s.body, logPos: 0, work: s.body.work.filter((w) => w.startsWith(site + "\u0000")) } : { v: 2, logPos: 0, seq: 1, lastPartUs: 0, drainedUs: 0, work: [] };
+      const body: State = s ? { ...s.body, logPos: 0, work: s.body.work.filter((w) => w.startsWith(site + "\u0000") || w.startsWith("legacy\u0000" + site + "\u0000")), trash: (s.body.trash ?? []).filter(([k]) => k.startsWith(encodeURIComponent(site) + "/")) } : { v: 2, logPos: 0, seq: 1, lastPartUs: 0, drainedUs: 0, work: [] };
       if (this.env.OBJECTS === "do") body.trash = []; // trashed R2/D1 objects are not copied
       const keys = days.flatMap((d) => d.segs.map((g) => g.k));
       this.ctx.storage.transactionSync(() => {

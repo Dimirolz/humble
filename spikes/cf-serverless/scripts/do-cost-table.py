@@ -12,7 +12,10 @@ LIM = {"worker_req": 100_000, "do_req": 100_000, "rows_written": 100_000, "rows_
 out = {}
 for a in args:
     name, f = a.split("=", 1)
-    days = [json.loads(l) for l in open(f) if l.strip()]
+    alld = [json.loads(l) for l in open(f) if l.strip()]
+    # a day whose object was re-instantiated mid-day (local workerd eviction) has partial in-memory counters: skip it
+    days = [d for d in alld if d["ingest_requests"] == d["events"]] or alld
+    skipped = len(alld) - len(days)
     def per(d):
         return {
             "events": d["events"],
@@ -28,17 +31,17 @@ for a in args:
     P = [per(d) for d in days]
     mx = {k: max(p[k] for p in P) for k in P[0]}
     mean = {k: sum(p[k] for p in P) / len(P) for k in P[0]}
-    r2a = sum(d["sql"].get("r2_a", 0) for d in days)
-    r2b = sum(d["sql"].get("r2_b", 0) for d in days)
+    r2a = round(sum(d["sql"].get("r2_a", 0) for d in days) / len(days) * 30)
+    r2b = round(sum(d["sql"].get("r2_b", 0) for d in days) / len(days) * 30)
     obj = sum(d["sql"].get("obj_bytes_written", 0) for d in days)
     use = {k: mx["gb_s_g25" if k == "gb_s" else k] / LIM[k] for k in LIM}
     binding = max(use, key=use.get)
-    out[name] = {"days": len(days), "month_events": sum(p["events"] for p in P), "max": mx, "mean": {k: round(v, 1) for k, v in mean.items()},
+    out[name] = {"days": len(days), "skipped_partial_days": skipped, "month_events": sum(d["events"] for d in alld), "max": mx, "mean": {k: round(v, 1) for k, v in mean.items()},
                  "r2_class_a_month": r2a, "r2_class_b_month": r2b, "db_bytes_end": days[-1].get("db_bytes"), "do_blob_bytes_written": obj,
                  "use_of_limit": {k: round(v, 3) for k, v in use.items()}, "binding": binding}
 for n, o in out.items():
     m = o["max"]
     print(f"{n:10} ev/mo {o['month_events']:>9,}  max/day: worker {m['worker_req']:>7,.0f} do {m['do_req']:>7,.0f} w {m['rows_written']:>7,.0f} r {m['rows_read']:>9,.0f} "
           f"GB-s {m['gb_s_g0']:>7,.0f}..{m['gb_s_g25']:>7,.0f}  p95 {m['alarm_core_p95']} max {m['alarm_core_max']} >10ms {m['alarm_over10']}  "
-          f"R2 A {o['r2_class_a_month']:,} B {o['r2_class_b_month']:,}  db {o['db_bytes_end'] or 0:,}  binding {o['binding']} {o['use_of_limit'][o['binding']]:.0%}")
+          f"R2 A {o['r2_class_a_month']:,} B {o['r2_class_b_month']:,}  db {o['db_bytes_end'] or 0:,}  binding {o['binding']} {o['use_of_limit'][o['binding']]:.0%}  (days {o['days']}, skipped {o['skipped_partial_days']})")
 json.dump(out, open("/dev/stderr", "w"), indent=1)
