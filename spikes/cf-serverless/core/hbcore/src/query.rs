@@ -352,11 +352,20 @@ fn table_of(d: DimRef) -> usize {
 /// the block can answer takes it (one small block per day instead of raw columns); an unfiltered one
 /// prefers the rollup and takes the block only where the rollup cannot answer (a partial first or last
 /// day of a range, grouped by a dimension).
-pub fn mode_for(c: &Compiled, s: DayShape, use_rollups: bool, fx: bool) -> Mode {
+/// Where filter-set blocks may answer: nowhere, additive (sealed or single-segment) days, or every day
+/// (open days too: the block is then computed over the merged parts and log tail, src/core/fx.ts).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum FxMode {
+    Off,
+    Sealed,
+    All,
+}
+
+pub fn mode_for(c: &Compiled, s: DayShape, use_rollups: bool, fx: FxMode) -> Mode {
     if !s.additive() {
-        return Mode::Merge;
+        return if fx == FxMode::All && fx_req(c, s.day).is_some() { Mode::Fx } else { Mode::Merge };
     }
-    let fx_ok = fx && fx_req(c, s.day).is_some();
+    let fx_ok = fx != FxMode::Off && fx_req(c, s.day).is_some();
     if fx_ok && !c.filters.is_empty() {
         return Mode::Fx;
     }
@@ -775,6 +784,23 @@ pub fn fx_cols(c: &Compiled, need: &mut [bool; NCOLS]) {
     }
     mark(need, DimRef::Entry);
     mark(need, DimRef::Exit);
+    for &t in fx::FXT.iter() {
+        if t != rollup::T_ENTRY && t != rollup::T_EXIT {
+            mark(need, DimRef::Row(t));
+        }
+    }
+    for f in &c.filters {
+        mark(need, f.dim);
+    }
+}
+
+/// Columns an open day's block needs from every part: the merge keys and the block's dimensions (the
+/// merge derives sessions again).
+pub fn fx_open_cols(c: &Compiled, need: &mut [bool; NCOLS]) {
+    for i in crate::merge::REQUIRED {
+        need[i] = true;
+    }
+    mark(need, DimRef::Entry);
     for &t in fx::FXT.iter() {
         if t != rollup::T_ENTRY && t != rollup::T_EXIT {
             mark(need, DimRef::Row(t));

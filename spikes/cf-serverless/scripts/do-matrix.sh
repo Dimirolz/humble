@@ -1,6 +1,8 @@
 #!/bin/sh
 # Node differential matrix for the DO log mode (scripts/do-diff.ts) against the Go v3 oracle, both
-# object variants. D holds ev20k.jsonl, q320/qb400/qc.json and exp/expb/expc.json (see core/tests/mutants.py).
+# object variants. D holds ev20k.jsonl, q320/qb400/qc/qf.json and exp/expb/expc/expf.json (see
+# core/tests/mutants.py). Filter-set blocks come through serveFx (--fx wire, the browser's path) unless
+# a run says --fx local / off.
 #   D=dir O=cforacle sh scripts/do-matrix.sh [extra do-diff args]
 cd "$(dirname "$0")/.."
 OUT=${TMPDIR:-/tmp}/do-matrix.$$.json
@@ -17,6 +19,9 @@ for v in A B; do
   run q320 exp --variant $v --no-rollups --part 20 --merge 50 --fanout 2 "$@"
   run qb400 expb --variant $v --tail 2500 --tail-steps 3 --part 20 --merge 50 --fanout 2 "$@"
   run qc expc --variant $v --tail 2500 --tail-steps 5 --chunk 4096 --part 7 --merge 30 --fanout 3 "$@"
+  run qf expf --variant $v --tail 2500 --tail-steps 5 --chunk 4096 --part 7 --merge 30 --fanout 3 "$@"
+  run qf expf --variant $v --tail 2500 --tail-steps 3 --part 20 --merge 50 --fanout 2 --fx local "$@"
+  run qb400 expb --variant $v --tail 2500 --tail-steps 3 --part 20 --merge 50 --fanout 2 --fx off "$@"
   run q320 exp --variant $v --race 0.2 --crash 0.05 --restart-idle 0.05 --seed 3 --part 20 --merge 50 --fanout 2 --tail 300 "$@"
   run q320 exp --variant $v --flush-ms 5000 --crash 0.1 --restart-idle 0.1 --seed 9 --part 20 --merge 50 --fanout 2 --tail 300 "$@"
   # lossy faults: only the counting invariant (acked = counted) must hold; the diff vs the oracle is expected

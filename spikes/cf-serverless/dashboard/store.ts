@@ -141,6 +141,13 @@ export class Store implements ReadSource {
   batchBytes = 8 << 20;
   /** filter-set blocks (ReadSource.fx; only in batch mode) */
   fx?: (site: string, items: FxItem[]) => Promise<Uint8Array[]>;
+  /** blocks for open days too: needs log record ids and a log position (the DO log mode) */
+  get fxOpen() {
+    return this.batch && this.openOk && this.openOn;
+  }
+  /** off: open days are merged in the browser from raw columns (measurements) */
+  openOn = true;
+  private openOk = false;
   persisted: boolean | null = null;
 
   constructor(base: string, token: string, opts: { persist?: boolean; memBytes?: number; core?: Core; batch?: boolean } = {}) {
@@ -203,6 +210,7 @@ export class Store implements ReadSource {
     const j = JSON.parse(t) as { version: number; rows: DayRow[]; logPos: number | null; tail: string[]; tailIds: number[] | null; tailCapped: boolean; now: number };
     this.serverNow = j.now;
     this.tailCapped = j.tailCapped;
+    this.openOk = !!j.tailIds && j.logPos !== null;
     const fresh: LogRecord[] = j.tail.map((s, i) => {
       const b = Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
       return { site, day: new DataView(b.buffer).getInt32(0, true), data: b.subarray(4), id: j.tailIds?.[i] };
@@ -402,8 +410,15 @@ export class Store implements ReadSource {
   // ---------------------------------------------------------------- entities: filter-set blocks
 
   private fxKey(site: string, it: FxItem): string {
-    void site;
+    if (it.open) return `open|${site}|${it.day}|${this.openPos(site).join(",")}|${it.segs.map((g) => g.k).join(",")}|${it.k}|${JSON.stringify(it.filters)}`;
     return `${it.segs[0].k}|fx|${it.segs.slice(1).map((g) => g.k).join(",")}|${it.k}|${JSON.stringify(it.filters)}`;
+  }
+
+  /** our log position and the last tail record id we hold (what an open day's block must match) */
+  private openPos(site: string): [number, number] {
+    const pos = this.tailAfter.get(site) ?? 0;
+    const t = this.tails.get(site) ?? [];
+    return [pos, t.length ? Math.max(pos, t[t.length - 1].id ?? pos) : pos];
   }
 
   /** Filter-set blocks: memory, IndexedDB, then one POST /api/fx for the rest (computed in the site's DO). */
@@ -423,7 +438,8 @@ export class Store implements ReadSource {
     }
     for (let a = 0; a < miss.length; a += 800) {
       const part = miss.slice(a, a + 800);
-      const body = JSON.stringify({ site, items: part.map((i) => ({ day: items[i].day, segs: items[i].segs.map((g) => g.k), filters: items[i].filters, k: items[i].k })) });
+      const [logPos, upTo] = this.openPos(site);
+      const body = JSON.stringify({ site, items: part.map((i) => ({ day: items[i].day, segs: items[i].segs.map((g) => g.k), filters: items[i].filters, k: items[i].k, open: items[i].open ? { logPos, upTo } : undefined })) });
       const got = unframes(await this.post("/api/fx", body));
       if (got.length !== part.length) throw new Error("fx: wrong count");
       this.meter.fxRequests++;
@@ -434,7 +450,7 @@ export class Store implements ReadSource {
         this.meter.fxBytes += b.length;
         this.meter.fxBlocks++;
         this.memPut(keys[i], b);
-        fresh.push([keys[i], b]);
+        if (!items[i].open) fresh.push([keys[i], b]); // open days: memory only
       });
       await this.idb?.putMany("chunks", fresh);
     }

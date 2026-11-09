@@ -438,13 +438,18 @@ fn op_day_rollup(m: &Msg) -> Result<Vec<u8>> {
     Ok(write_msg(&j, &[&e.obj[..]]))
 }
 
-/// 12 fx cols: {site, filters} -> {"chunks": physical chunk ids} a filter-set block needs from every
-/// segment of a day.
+/// 12 fx cols: {site, filters, open?} -> {"chunks": physical chunk ids} a filter-set block needs from
+/// every segment of a day (open: from every part of an open day).
 fn op_fx_cols(m: &Msg) -> Result<Vec<u8>> {
     let doc = json::parse(m.json)?;
+    let [openf] = doc.fields(0, ["open"])?;
     let c = query::compile(&doc, 0)?;
     let mut cols = [false; NCOLS];
-    query::fx_cols(&c, &mut cols);
+    if doc.bool_or(openf, false)? {
+        query::fx_open_cols(&c, &mut cols);
+    } else {
+        query::fx_cols(&c, &mut cols);
+    }
     let phys: Vec<u32> = (0..NCH as u32).filter(|&p| (seg::PHYS[p as usize] as usize) < NCOLS && cols[seg::PHYS[p as usize] as usize]).collect();
     let mut j = Vec::new();
     j.extend_from_slice(b"{\"chunks\":[");
@@ -455,19 +460,26 @@ fn op_fx_cols(m: &Msg) -> Result<Vec<u8>> {
 
 /// 11 fx block: {site, filters, k, day, nseg, codec?} + per segment the chunks of `fx cols` (in that
 /// order) -> one stored filter-set block for the day (fx.rs). The segments must be the day's
-/// visitor-disjoint slices: every sealed shard, or its single segment.
+/// visitor-disjoint slices: every sealed shard, or its single segment. open: the segments are all parts
+/// of an open day (chunks of `fx cols` with open), and one more buf holds the day's framed log tail
+/// events; the block is computed over their merge.
 fn op_fx_block(m: &Msg) -> Result<Vec<u8>> {
     let doc = json::parse(m.json)?;
-    let [kf, dayf, nsegf, codecf] = doc.fields(0, ["k", "day", "nseg", "codec"])?;
+    let [kf, dayf, nsegf, codecf, openf] = doc.fields(0, ["k", "day", "nseg", "codec", "open"])?;
     let c = query::compile(&doc, 0)?;
     let k = doc.int(kf.ok_or(Error::MissingField)?, 0, rollup::NSLOTS as i64 - 1)? as u32;
     let dayn = doc.req_i64(dayf)?;
-    let nseg = doc.int(nsegf.ok_or(Error::MissingField)?, 1, 4096)? as usize;
+    let open = doc.bool_or(openf, false)?;
+    let nseg = doc.int(nsegf.ok_or(Error::MissingField)?, if open { 0 } else { 1 }, 4096)? as usize;
     let codec = codec_of(&doc, codecf)?;
     let mut cols = [false; NCOLS];
-    query::fx_cols(&c, &mut cols);
+    if open {
+        query::fx_open_cols(&c, &mut cols);
+    } else {
+        query::fx_cols(&c, &mut cols);
+    }
     let phys: Vec<usize> = (0..NCH).filter(|&p| (seg::PHYS[p] as usize) < NCOLS && cols[seg::PHYS[p] as usize]).collect();
-    if m.bufs.len() != nseg * phys.len() {
+    if m.bufs.len() != nseg * phys.len() + open as usize {
         return Err(Error::BadMessage);
     }
     let mut raws: Vec<Vec<Option<Cow<[u8]>>>> = Vec::with_capacity(nseg);
@@ -485,6 +497,18 @@ fn op_fx_block(m: &Msg) -> Result<Vec<u8>> {
             return Err(Error::WrongSiteOrDay);
         }
         ds.push(d);
+    }
+    if open {
+        let mut all = Vec::new();
+        event::decode_framed(m.bufs[nseg * phys.len()], &mut all)?;
+        let tevs: Vec<Event> = all.into_iter().filter(|e| e.site == c.site && event::day_of(e.ts) == dayn).collect();
+        if !tevs.is_empty() {
+            ds.push(day::build(c.site, dayn, &tevs)?);
+        }
+        let ins: Vec<&Day> = ds.iter().collect();
+        let blk = if ins.is_empty() { fx::Block::default() } else { query::fx_block(&c, core::slice::from_ref(&merge::merge(c.site, dayn, &ins, 0, FULL_HI)?), k)? };
+        let out = fx::encode_set_block(&blk, k, codec);
+        return Ok(write_msg(b"{}", &[&out]));
     }
     let blk = query::fx_block(&c, &ds, k)?;
     let out = fx::encode_set_block(&blk, k, codec);
@@ -557,11 +581,11 @@ fn parse_days(doc: &Doc, days: Option<usize>) -> Result<Vec<PlanDay>> {
 /// chunks to fetch from every segment.
 fn op_plan(m: &Msg) -> Result<Vec<u8>> {
     let doc = json::parse(m.json)?;
-    let [qs, days, ur, fxf] = doc.fields(0, ["queries", "days", "use_rollups", "fx"])?;
+    let [qs, days, ur, fxf, fof] = doc.fields(0, ["queries", "days", "use_rollups", "fx", "fx_open"])?;
     let cs = compile_all(&doc, qs)?;
     let pds = parse_days(&doc, days)?;
     let use_rollups = doc.bool_or(ur, true)?;
-    let fx_on = doc.bool_or(fxf, false)?;
+    let fx_on = fx_mode(&doc, fxf, fof)?;
     let mut j = Vec::new();
     j.extend_from_slice(b"{\"days\":[");
     let mut first = true;
@@ -628,6 +652,9 @@ fn op_plan(m: &Msg) -> Result<Vec<u8>> {
             j.extend_from_slice(fj);
             j.extend_from_slice(b",\"k\":");
             write_int(&mut j, *k as i64);
+            if !sh.additive() {
+                j.extend_from_slice(b",\"open\":true");
+            }
             j.push(b'}');
         }
         j.extend_from_slice(b"]}");
@@ -636,9 +663,17 @@ fn op_plan(m: &Msg) -> Result<Vec<u8>> {
     Ok(write_msg(&j, &[]))
 }
 
+fn fx_mode(doc: &Doc, fxf: Option<usize>, fof: Option<usize>) -> Result<query::FxMode> {
+    Ok(match (doc.bool_or(fxf, false)?, doc.bool_or(fof, false)?) {
+        (false, _) => query::FxMode::Off,
+        (true, false) => query::FxMode::Sealed,
+        (true, true) => query::FxMode::All,
+    })
+}
+
 /// The filter-set blocks a day needs (canonical filters JSON, split slot), and per query which one
 /// answers it (Fx-mode queries only). Plan and execute both derive it, so the host only passes blocks.
-fn fx_items(cs: &[Compiled], sh: DayShape, use_rollups: bool, fx_on: bool) -> (Vec<(Vec<u8>, u32)>, Vec<Option<usize>>) {
+fn fx_items(cs: &[Compiled], sh: DayShape, use_rollups: bool, fx_on: query::FxMode) -> (Vec<(Vec<u8>, u32)>, Vec<Option<usize>>) {
     let mut items: Vec<(Vec<u8>, u32)> = Vec::new();
     let mut per: Vec<Option<usize>> = alloc::vec![None; cs.len()];
     let mut any: Vec<(usize, Vec<u8>)> = Vec::new();
@@ -678,11 +713,11 @@ fn u32_list(doc: &Doc, f: Option<usize>) -> Result<Vec<u32>> {
 /// order as listed), then the day's framed tail events if tail.
 fn op_execute(m: &Msg) -> Result<Vec<u8>> {
     let doc = json::parse(m.json)?;
-    let [qs, days, ur, fxf] = doc.fields(0, ["queries", "days", "use_rollups", "fx"])?;
+    let [qs, days, ur, fxf, fof] = doc.fields(0, ["queries", "days", "use_rollups", "fx", "fx_open"])?;
     let cs = compile_all(&doc, qs)?;
     let pds = parse_days(&doc, days)?;
     let use_rollups = doc.bool_or(ur, true)?;
-    let fx_on = doc.bool_or(fxf, false)?;
+    let fx_on = fx_mode(&doc, fxf, fof)?;
     let site = cs.first().map_or(&b""[..], |c| c.site);
     let mut accs: Vec<Acc> = cs.iter().map(|_| Acc::default()).collect();
     let mut sb = ScanBuf::default();
@@ -797,6 +832,11 @@ fn op_execute(m: &Msg) -> Result<Vec<u8>> {
                 }
             }
         } else {
+            // open day: merged here only for the queries no filter-set block answers
+            let mq: Vec<usize> = live.iter().copied().filter(|&qi| query::mode_for(&cs[qi], sh, use_rollups, fx_on) == Mode::Merge).collect();
+            if mq.is_empty() {
+                continue;
+            }
             let mut ds: Vec<Day> = Vec::with_capacity(raws.len() + 1);
             for (si, raw) in raws.iter().enumerate() {
                 if !pd.segs[si].1 {
@@ -817,7 +857,7 @@ fn op_execute(m: &Msg) -> Result<Vec<u8>> {
             }
             let ins: Vec<&Day> = ds.iter().collect();
             let d = merge::merge(site, sh.day, &ins, 0, FULL_HI)?;
-            for &qi in &live {
+            for &qi in &mq {
                 accs[qi].merge_days += 1;
                 query::scan_day(&cs[qi], &d, &mut accs[qi], &mut sb)?;
             }

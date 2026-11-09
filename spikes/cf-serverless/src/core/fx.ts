@@ -11,10 +11,13 @@
 // Where it runs: POST /api/fx. In DO mode the whole request runs inside the site's Durable Object
 // (`ReadSession.fx`): it reads the scan columns from its own SQLite and returns ~1-30 KB per day
 // instead of the ~450 KB per day (at 1M pageviews/month) the browser would fetch to scan them itself.
+// Open days (parts + log tail, not additive) get a block too: computed over the merge of the parts and
+// the tail records up to the reader's position, so it matches the reader's view exactly. In the browser
+// such a block is cached in memory only (its identity changes with every new tail record).
 import type { Core } from "./wasm.ts";
-import { OP } from "./wasm.ts";
+import { OP, frame } from "./wasm.ts";
 import { coalesce, sliceRuns } from "./engine.ts";
-import type { Seg, Storage } from "./interfaces.ts";
+import type { LogPos, Seg, Storage } from "./interfaces.ts";
 
 export interface FxFilter {
   dim: string;
@@ -28,6 +31,8 @@ export interface FxItem {
   segs: Seg[];
   filters: FxFilter[];
   k: number;
+  /** open day: all its parts, plus its log tail records (data) at the reader's log position */
+  open?: { tail: Uint8Array[]; logPos: LogPos; upTo: number | null };
 }
 
 /** The wire form of an item: segment keys instead of directories (the server resolves them). */
@@ -36,6 +41,8 @@ export interface FxWireItem {
   segs: string[];
   filters: FxFilter[];
   k: number;
+  /** open day: the reader's log position (manifest) and the last tail record id it holds */
+  open?: { logPos: number; upTo: number };
 }
 
 const colsCache = new Map<string, number[]>();
@@ -44,10 +51,10 @@ const colsCache = new Map<string, number[]>();
 export async function fxBlocks(core: Core, st: Pick<Storage, "getObject">, site: string, items: FxItem[], codec = 1): Promise<Uint8Array[] | null> {
   const out: (Uint8Array | null)[] = await Promise.all(
     items.map(async (it) => {
-      const fk = JSON.stringify(it.filters);
+      const fk = (it.open ? "o" : "s") + JSON.stringify(it.filters);
       let phys = colsCache.get(fk);
       if (!phys) {
-        phys = core.call(OP.fxCols, { site, filters: it.filters }).json.chunks as number[];
+        phys = core.call(OP.fxCols, { site, filters: it.filters, open: !!it.open }).json.chunks as number[];
         if (colsCache.size > 256) colsCache.clear();
         colsCache.set(fk, phys);
       }
@@ -59,7 +66,9 @@ export async function fxBlocks(core: Core, st: Pick<Storage, "getObject">, site:
         }),
       );
       if (per.some((x) => !x)) return null;
-      const r = core.call(OP.fxBlock, { site, filters: it.filters, k: it.k, day: it.day, nseg: it.segs.length, codec }, per.flat() as Uint8Array[]);
+      const bufs = per.flat() as Uint8Array[];
+      if (it.open) bufs.push(frame(it.open.tail));
+      const r = core.call(OP.fxBlock, { site, filters: it.filters, k: it.k, day: it.day, nseg: it.segs.length, codec, open: !!it.open }, bufs);
       return r.bufs[0].slice();
     }),
   );
@@ -74,12 +83,25 @@ export async function serveFx(core: Core, st: Storage, site: string, items: FxWi
   if (!items.length) return [];
   const days = items.map((i) => i.day);
   const rows = await st.getDays(site, Math.min(...days), Math.max(...days));
+  // open days: one snapshot (manifest + tail) per day, consistent with the reader's position
+  const snaps = new Map<number, Awaited<ReturnType<Storage["snapshot"]>>>();
   const resolved: FxItem[] = [];
   for (const it of items) {
-    const row = rows.find((r) => r.site === site && r.day === it.day);
+    let row = rows.find((r) => r.site === site && r.day === it.day);
+    let open: FxItem["open"];
+    if (it.open) {
+      let s = snaps.get(it.day);
+      if (!s) snaps.set(it.day, (s = await st.snapshot(site, it.day, it.day)));
+      if ((s.state?.body.logPos ?? null) !== it.open.logPos) return null;
+      row = s.rows.find((r) => r.site === site && r.day === it.day);
+      const recs = s.tail.filter((r) => r.site === site && r.day === it.day);
+      if (recs.some((r) => r.id === undefined)) return null;
+      open = { tail: recs.filter((r) => r.id! <= it.open!.upTo).map((r) => r.data), logPos: it.open.logPos, upTo: it.open.upTo };
+      if ((row?.segs.filter((g) => !g.rollupOnly).length ?? 0) !== it.segs.length) return null;
+    } else if (!it.segs.length) return null;
     const segs = it.segs.map((k) => row?.segs.find((g) => g.k === k && !g.rollupOnly));
-    if (!segs.length || segs.some((g) => !g)) return null;
-    resolved.push({ day: it.day, segs: segs as Seg[], filters: it.filters, k: it.k });
+    if (segs.some((g) => !g)) return null;
+    resolved.push({ day: it.day, segs: segs as Seg[], filters: it.filters, k: it.k, open });
   }
   return fxBlocks(core, st, site, resolved, codec);
 }
@@ -90,7 +112,8 @@ export function readFxBody(b: any): { site: string; items: FxWireItem[] } | stri
   if (b.items.length > 800) return "items: at most 800";
   for (const it of b.items) {
     if (!it || !Number.isInteger(it.day) || !Number.isInteger(it.k) || it.k < 0 || it.k > 95) return "item: {day, segs, filters, k}";
-    if (!Array.isArray(it.segs) || !it.segs.length || it.segs.length > 4096 || !it.segs.every((s: unknown) => typeof s === "string" && s.length < 512)) return "item.segs: 1-4096 keys";
+    if (!Array.isArray(it.segs) || (!it.segs.length && !it.open) || it.segs.length > 4096 || !it.segs.every((s: unknown) => typeof s === "string" && s.length < 512)) return "item.segs: 1-4096 keys";
+    if (it.open !== undefined && (!it.open || !Number.isSafeInteger(it.open.logPos) || !Number.isSafeInteger(it.open.upTo))) return "item.open: {logPos, upTo}";
     if (!Array.isArray(it.filters) || it.filters.length > 16) return "item.filters: at most 16";
   }
   return { site: b.site, items: b.items };

@@ -14,6 +14,8 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { Core } from "../src/core/wasm.ts";
 import { runQueries, storageSource, currentDayRollup } from "../src/core/engine.ts";
+import { serveFx } from "../src/core/fx.ts";
+import type { Storage } from "../src/core/interfaces.ts";
 import { defaultConfig } from "../src/core/interfaces.ts";
 import { SiteLog } from "../src/adapters/do/sitelog.ts";
 import { NodeSql, MemR2 } from "./node-sql.ts";
@@ -23,6 +25,9 @@ const [evf, qf, outf, ...rest] = process.argv.slice(2);
 const arg = (k: string, d: number) => (rest.includes(k) ? +rest[rest.indexOf(k) + 1] : d);
 const sarg = (k: string, d: string) => (rest.includes(k) ? rest[rest.indexOf(k) + 1] : d);
 const useRollups = !rest.includes("--no-rollups");
+// filter-set blocks: "wire" = as the browser gets them (serveFx in the object: segment keys + log position,
+// resolved against the object's own manifest and WAL), "local" = computed by the reader, "off"
+const fxMode = sarg("--fx", "wire");
 const tailN = arg("--tail", 0);
 const variant = sarg("--variant", "B");
 const flushMs = arg("--flush-ms", 1000);
@@ -191,10 +196,23 @@ if (counted !== acked) throw new Error(`counting invariant: ${counted} counted, 
 const lossless = lost === 0;
 const qs = JSON.parse(readFileSync(qf, "utf8"));
 const out: any[] = [];
-const paths = { rollupDays: 0, scanDays: 0, mergeDays: 0 };
+const paths = { rollupDays: 0, scanDays: 0, mergeDays: 0, fxDays: 0 };
+const source = (st: Storage) => {
+  if (fxMode === "off") return storageSource(st);
+  const s = storageSource(st, core, cfg.codec);
+  if (fxMode === "wire")
+    s.fx = async (site, items) => {
+      const wire = items.map((it) => ({ day: it.day, segs: it.segs.map((g) => g.k), filters: it.filters, k: it.k, open: it.open ? { logPos: it.open.logPos as number, upTo: it.open.upTo ?? (it.open.logPos as number) } : undefined }));
+      const r = await serveFx(core, st, site, wire, cfg.codec);
+      if (!r) throw new Error("fx: stale");
+      return r;
+    };
+  return s;
+};
 for (const q of qs) {
   try {
-    const r = await runQueries(core, storageSource(get(q.site).st), [q], { useRollups });
+    const r = await runQueries(core, source(get(q.site).st), [q], { useRollups });
+    paths.fxDays += r.stats.fxDays;
     out.push({ id: q.id, rows: r.results[0].rows });
     paths.rollupDays += r.stats.rollupDays;
     paths.scanDays += r.stats.scanDays;

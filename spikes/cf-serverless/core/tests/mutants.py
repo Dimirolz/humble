@@ -61,6 +61,9 @@ M = [
  ("fx-session-per-row", "query.rs", "            if a.ls[slot] != s {", "            if true {"),
  ("fx-row-filter-break", "query.rs", "                            if !al[d.code(x, r, u) as usize] {\n                                continue 'row;", "                            if !al[d.code(x, r, u) as usize] {\n                                continue 'sess;"),
  ("fx-pm-tag-swapped", "fx.rs", "        0 => PM { w, p: [w, z] },\n        1 => PM { w, p: [z, w] },", "        0 => PM { w, p: [z, w] },\n        1 => PM { w, p: [w, z] },"),
+ ("fx-open-tail-other-days", "api.rs", ".filter(|e| e.site == c.site && event::day_of(e.ts) == dayn)", ".filter(|e| e.site == c.site)"),
+ ("fx-open-no-tail", "api.rs", "        if !tevs.is_empty() {\n            ds.push(day::build(c.site, dayn, &tevs)?);", "        if false {\n            ds.push(day::build(c.site, dayn, &tevs)?);"),
+ ("fx-open-skips-merge-queries", "api.rs", "            if mq.is_empty() {\n                continue;", "            if true {\n                continue;"),
  ("per-user-never", "day.rs", "codes[r0 + 1..r1].iter().all(|&c| c == codes[r0])", "false && codes[r0 + 1..r1].iter().all(|&c| c == codes[r0])"),
 ]
 def sh(cmd, **kw):
