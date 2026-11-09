@@ -1,41 +1,40 @@
-// humble on Cloudflare: one Worker (tracker, ingest, API, dashboard assets), one D1 database (log +
-// manifest), one R2 bucket (segment objects), one cron.
-// This file is the deploy config. Local runs override vars in .dev.vars (written by `npm run setup`).
+// humble v0.3 on Cloudflare (production on blog.example.com/_a/): the DO log, variant B. One Worker (tracker,
+// ingest, API) and one SQLite-backed Durable Object per site that holds the log (group-commit WAL), the
+// compacted parts (1 MB chunk rows) and the manifest; compaction runs from the object's alarm. No R2 (no
+// card needed), no cron, no D1 in the data path. Other modes: wrangler.do.jsonc (variant A, parts in R2),
+// wrangler.d1.jsonc (v0.2, D1 + R2 + cron). Build the assets with `npm run build:prod` (files under public/_a/).
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "humble",
   "main": "src/adapters/cloudflare/worker.ts",
   "compatibility_date": "2026-11-01",
-  // /api/* always reaches the Worker; everything else is a static asset (dashboard, script.js, hbcore.wasm)
-  "assets": { "directory": "./public", "binding": "ASSETS", "run_worker_first": ["/api/*"] },
-  // no database_id: `wrangler deploy` (and the Deploy button) provisions the database and writes the id
-  // back here; after `wrangler d1 create humble` you can paste the id instead.
-  "d1_databases": [{ "binding": "DB", "database_name": "humble", "database_id": "00000000-0000-0000-0000-000000000000", "migrations_dir": "migrations" }],
-  // segment objects (immutable, content-hash keys); without this binding they go to D1 chunk rows
-  "r2_buckets": [{ "binding": "BLOBS", "bucket_name": "humble-blobs" }],
-  // compaction: one bounded step a minute (an L0 part every N events or T minutes, then merges/seals)
-  "triggers": { "crons": ["* * * * *"] },
-  // first-party route on the blog's apex (not on subdomains): the tracker and dashboard live under
-  // blog.example.com/_a/ and the Worker strips PREFIX. More specific than any apex catch-all route.
-  // <script is:inline defer src="/_a/script.js" data-site="blog.example.com"></script>
+  // dashboard, tracker and wasm are static assets under /_a/ (build:prod): served without invoking the Worker.
+  // Only the API reaches the Worker: /_a/api/* on the zone route, /api/* on workers.dev.
+  "assets": { "directory": "./public", "binding": "ASSETS", "run_worker_first": ["/_a/api/*", "/api/*"] },
+  "durable_objects": { "bindings": [{ "name": "SITELOG", "class_name": "SiteLogDO" }] },
+  // new_sqlite_classes: SQLite storage backend (the only one on Workers Free)
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["SiteLogDO"] }],
+  // No D1 binding. The one-shot import of v0.2 data (POST /api/migrate?site=) runs with a temporary config that
+  // binds DB to a converted copy; the v0.1 database `humble` stays untouched as a backup.
+  // first-party route on the blog's apex (not on subdomains): <script defer src="/_a/script.js" data-site="blog.example.com">
   "routes": [{ "pattern": "blog.example.com/_a/*", "zone_name": "blog.example.com" }],
-  // keep humble.<subdomain>.workers.dev too (wrangler turns it off by default when routes are set)
   "workers_dev": true,
   "preview_urls": false,
+  // no cron in DO mode; the empty list removes v0.1/v0.2 schedules on deploy
+  "triggers": { "crons": [] },
   "vars": {
-    "SITES": "blog.example.com",   // allow-list of data-site values, comma-separated; empty accepts any
-    "TZ": "Europe/Berlin",     // dashboard day boundaries (today / 7d / 30d), IANA name
-    "PUBLIC_DASHBOARD": "true", // "true": dashboard + read-only stats API open to anyone; "false": DASHBOARD_TOKEN needed
-    "PREFIX": "/_a",           // path prefix stripped when served from a zone route
-    "PART_EVENTS": "2000",     // N: cut an L0 part at N waiting events ...
-    "PART_AGE_MIN": "15",      // ... or T minutes after the last part
-    "MERGE_EVENTS": "8000",    // M: most events one merge/seal step writes (bounds CPU per cron run)
-    "LOG_TRIM": "delete",      // "delete" (one log table) or "drop" (per-day log tables)
-    "LAZY_COMPACT_EVERY": "",  // "N": also compact after ~1 in N ingests (no cron needed)
-    "COMPACT_ON_QUERY": ""     // "1": compact before answering the dashboard
+    "STORAGE": "do",
+    "OBJECTS": "do",           // variant B: parts in the object's SQLite
+    "FLUSH_MS": "1000",        // W: at most one group commit (one row written) per W ms per site
+    "SITES": "blog.example.com",   // allow-list of data-site values; reads for other sites get 400
+    "TZ": "Europe/Berlin",
+    "PUBLIC_DASHBOARD": "true", // dashboard + read-only stats API open to anyone
+    "PREFIX": "/_a",
+    "PART_EVENTS": "2000",
+    "PART_AGE_MIN": "15",
+    "MERGE_EVENTS": "8000"
   },
-  // secret, not a var: `npx wrangler secret put DASHBOARD_TOKEN` (needed unless PUBLIC_DASHBOARD is "true";
-  // it still guards POST /api/compact)
+  // secret, not a var: DASHBOARD_TOKEN guards /api/compact and /api/migrate (and reads unless PUBLIC_DASHBOARD)
   "rules": [{ "type": "CompiledWasm", "globs": ["**/*.wasm"], "fallthrough": true }],
   "observability": { "enabled": true }
 }

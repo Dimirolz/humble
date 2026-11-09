@@ -1,7 +1,7 @@
 // HTTP handlers over web-standard Request/Response: shared by every JS target (Workers, Vercel/Netlify
 // edge functions, Deno, Bun). The adapter supplies Storage, the request facts (IP, geo) and the clock.
 import { Engine, runQueries, storageSource, type Query, type Facts } from "./engine.ts";
-import { OP } from "./wasm.ts";
+import { OP, CoreError } from "./wasm.ts";
 import { validTz } from "./tz.ts";
 import { DAY_US } from "./interfaces.ts";
 
@@ -56,7 +56,34 @@ export function parseRange(h: string | null, size: number): [number, number] | n
   return a <= b ? [a, b - a + 1] : null;
 }
 
+/** a malformed request: answered with 400, never 500 */
+export class BadRequest extends Error {}
+
+/** a site the request may read: given, and in the allow-list when there is one */
+export function readSite(site: string | null, sites: string[] | null): string {
+  if (!site) throw new BadRequest("site required");
+  if (sites && !sites.includes(site)) throw new BadRequest("unknown site");
+  return site;
+}
+
+/** errors caused by the request (bad JSON, bad query shape, a query the core rejects) -> 400 */
+export function clientError(e: unknown): Response | null {
+  if (e instanceof BadRequest || e instanceof SyntaxError || (e instanceof CoreError && !/out of memory/.test(e.message)))
+    return json({ error: String((e as Error).message) }, 400);
+  return null;
+}
+
 export async function handle(req: Request, p: Platform): Promise<Response | null> {
+  try {
+    return await route(req, p);
+  } catch (e) {
+    const r = clientError(e);
+    if (r) return r;
+    throw e;
+  }
+}
+
+async function route(req: Request, p: Platform): Promise<Response | null> {
   const url = new URL(req.url);
   const path = url.pathname;
   const eng = p.engine;
@@ -112,9 +139,10 @@ export async function handle(req: Request, p: Platform): Promise<Response | null
   }
   if (path === "/api/realtime") {
     // the last 5 minutes from today's newest segments and the log tail; segments outside the window are skipped
-    const site = url.searchParams.get("site") ?? "";
+    const site = readSite(url.searchParams.get("site"), cfg.sites);
     let now = eng.clock.nowUs();
     if (cfg.testMode && url.searchParams.has("now")) now = +url.searchParams.get("now")!;
+    if (!Number.isFinite(now)) throw new BadRequest("bad now");
     const base = { site, from: now - 300_000_000, to: now + 60_000_000, tz: "UTC" };
     const r = await runQueries(eng.core, storageSource(eng.st), [
       { ...base, id: "totals" },
@@ -123,7 +151,9 @@ export async function handle(req: Request, p: Platform): Promise<Response | null
     return json({ totals: r.results[0].rows[0], pages: r.results[1].rows, now, stats: r.stats }, 200, { "cache-control": "no-store", ...meterHeaders(p) });
   }
   if (path === "/api/query" && req.method === "POST") {
-    const { queries, use_rollups } = (await req.json()) as { queries: Query[]; use_rollups?: boolean };
+    const { queries, use_rollups } = ((await req.json()) ?? {}) as { queries: Query[]; use_rollups?: boolean };
+    if (!Array.isArray(queries) || !queries.length || queries.length > 64 || !queries.every((q) => q && typeof q === "object")) throw new BadRequest("queries: 1-64 query objects");
+    for (const q of queries) readSite(q.site, cfg.sites);
     for (const q of queries) if (q.tz && !validTz(q.tz)) return json({ error: `bad tz ${q.tz}` }, 400);
     if (cfg.compactOnQuery) await eng.tick();
     const t0 = Date.now();
@@ -141,7 +171,7 @@ export async function handle(req: Request, p: Platform): Promise<Response | null
   if (path === "/api/bundle") {
     // the browser's sync: day rows of [from, to] written after state version `since` (all if 0), and
     // the site's log tail, from one snapshot. Rows are small (segment directories); chunks come from /api/o/.
-    const site = url.searchParams.get("site") ?? "";
+    const site = readSite(url.searchParams.get("site"), cfg.sites);
     const from = +(url.searchParams.get("from") ?? -1e9) | 0;
     const to = +(url.searchParams.get("to") ?? 1e9) | 0;
     const since = +(url.searchParams.get("since") ?? 0) || 0;
@@ -160,8 +190,9 @@ export async function handle(req: Request, p: Platform): Promise<Response | null
     }, 200, { "cache-control": "no-store", ...meterHeaders(p) });
   }
   if (path === "/api/manifest") {
-    const s = await eng.state();
     const site = url.searchParams.get("site");
+    if (site) readSite(site, cfg.sites);
+    const s = await eng.state();
     return json({ state: s, days: await eng.st.getDays(site, -1e9, 1e9) }, 200, meterHeaders(p));
   }
   if (path === "/api/compact" && req.method === "POST") {

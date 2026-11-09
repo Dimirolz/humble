@@ -126,13 +126,27 @@ async function serveObject(env: Env, ctx: ExecutionContext, st: D1Storage, req: 
   return new Response(o.body, { headers: h });
 }
 
+/**
+ * A request that reached the Worker but is not an API call. Assets built with --prefix (public/_a/...) are
+ * normally served before the Worker runs; this covers both layouts: the original path first, then the
+ * PREFIX-stripped one (assets built at the root).
+ */
+async function assetFallback(env: Env, orig: Request, req: Request): Promise<Response> {
+  const get = (r: Request) => env.ASSETS.fetch(r.method === "GET" || r.method === "HEAD" ? new Request(r.url, { method: r.method, headers: r.headers }) : r);
+  if (orig.url !== req.url) {
+    const r = await get(orig);
+    if (r.status !== 404) return r;
+  }
+  return get(req);
+}
+
 export default {
   async fetch(req: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const orig = req; // keeps request.cf
     const pre = env.PREFIX ?? "";
     if (pre) {
       const u = new URL(req.url);
-      if (u.pathname === pre) return Response.redirect(u.origin + pre + "/" + u.search + u.hash, 301); // relative API paths need the slash
+      if (u.pathname === pre || u.pathname === "/") return Response.redirect(u.origin + pre + "/" + u.search + u.hash, 301); // relative API paths need the slash; workers.dev root -> the dashboard
       if (u.pathname.startsWith(pre + "/")) {
         u.pathname = u.pathname.slice(pre.length) || "/";
         req = new Request(u, req);
@@ -146,7 +160,7 @@ export default {
         console.error(e?.stack ?? e);
         return new Response(JSON.stringify({ error: String(e?.message ?? e) }), { status: 500, headers: { "content-type": "application/json" } });
       }
-      return env.ASSETS.fetch(req.method === "GET" || req.method === "HEAD" ? new Request(req.url, { method: req.method, headers: req.headers }) : req);
+      return assetFallback(env, orig, req);
     }
     const { eng, st } = await engineFor(env);
     const p: Platform = {
@@ -166,7 +180,7 @@ export default {
       console.error(e?.stack ?? e);
       return new Response(JSON.stringify({ error: String(e?.message ?? e) }), { status: 500, headers: { "content-type": "application/json" } });
     }
-    return env.ASSETS.fetch(req.method === "GET" || req.method === "HEAD" ? new Request(req.url, { method: req.method, headers: req.headers }) : req);
+    return assetFallback(env, orig, req);
   },
 
   /** every minute: one bounded compaction step (an L0 part, a merge, a split or a seal), then housekeeping */

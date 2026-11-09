@@ -403,6 +403,8 @@ export async function handleDo(req: Request, orig: Request, env: Env, ctx: Execu
   const isObject = path.startsWith("/api/o/");
   if (!(cfg.publicDashboard && (READ_ONLY.has(path) || isObject)) && !authed(req, cfg.ownerToken)) return json({ error: "unauthorized" }, 401);
   const site = await siteOf(req, url, cfg);
+  // never wake (or create) an object for a site outside the allow-list: reads are public on a public dashboard
+  if (!site || (cfg.sites && !cfg.sites.includes(site))) return json({ error: site ? "unknown site" : "site required" }, 400);
 
   if (path === "/api/compact" && req.method === "POST") {
     const now = cfg.testMode && url.searchParams.has("now") ? +url.searchParams.get("now")! : undefined;

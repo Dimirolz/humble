@@ -9,7 +9,9 @@
     "build:core": "cd core && ./build.sh",
     "build:dashboard": "node scripts/build-dashboard.mjs",
     "dev": "wrangler dev --local --test-scheduled --port 8787",
-    "deploy": "node scripts/build-dashboard.mjs && wrangler d1 migrations apply DB --remote && wrangler deploy",
+    "deploy": "node scripts/build-dashboard.mjs --prefix /_a && wrangler deploy",
+    "deploy:d1": "node scripts/build-dashboard.mjs && wrangler d1 migrations apply DB --remote -c wrangler.d1.jsonc && wrangler deploy -c wrangler.d1.jsonc",
+    "build:prod": "node scripts/build-dashboard.mjs --prefix /_a",
     "test:core": "node --test test/",
     "typecheck": "tsc --noEmit -p . && tsc --noEmit -p dashboard",
     "build": "node scripts/build-dashboard.mjs"
