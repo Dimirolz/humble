@@ -2,7 +2,7 @@
 // page's clock comes from ?now=). From spikes/dashboard-design (fixtures) points it at a Worker.
 //   node bench/smoke.mjs --base http://127.0.0.1:8797/_a/ --now 1744415111454299 [--data 1m|prod] [--search slug]
 //        [--site site-a] [--token test-token] [--no-shots]
-// 20 checks on either dataset: --data 1m expects >= 10 rows per list; prod (scripts/prod-shape.mjs) >= 1; the
+// 25 checks on either dataset: --data 1m expects >= 10 rows per list; prod (scripts/prod-shape.mjs) >= 1; the
 // --search term must match a path. Saves shots/<data>-light.png, -dark.png (full page), plus state shots. Prints JSON checks; exit 1 on failure.
 // The empty state is a view with no data (a clock in 2030); the error state is the first overview request
 // failing (a fetch wrapper injected before the page's scripts), then the Retry button.
@@ -23,11 +23,7 @@ const b = await launch();
 const ready = `document.querySelector('.app')?.getAttribute('aria-busy') === 'false' && !!document.querySelector('[data-tile=visitors] .v')`;
 const shot = async (name, full = true) => {
   if (!shots) return;
-  // cards below the fold use content-visibility: auto (skipped until scrolled to): render them for a full-page shot
-  if (full) await b.evalJs(`(() => { const st = document.createElement("style"); st.id = "shot-cv"; st.textContent = ".lists .card { content-visibility: visible !important; }"; document.head.append(st); return 1; })()`);
-  if (full) await sleep(100);
   const s = await b.cdp("Page.captureScreenshot", { format: "png", captureBeyondViewport: full });
-  if (full) await b.evalJs(`document.getElementById("shot-cv")?.remove(), 1`);
   writeFileSync(`${OUT}/${name}.png`, Buffer.from(s.data, "base64"));
 };
 const c = async (k, expr) => (checks[k] = await b.evalJs(expr));
@@ -54,13 +50,16 @@ try {
   await c("metric", `document.querySelector('#chart-h').textContent + ' / ' + location.search`);
   expect("metric", /Bounce rate per day/.test(checks.metric) && /m=bounce_rate/.test(checks.metric));
   await b.evalJs(`document.querySelector('[data-tile=visitors]').click()`);
-  // chart tooltip by keyboard
+  // reading the chart by keyboard: the big number becomes the bucket's value, its line names the day (no tooltip box)
   await b.evalJs(`document.querySelector('.plot').focus()`);
   await b.cdp("Input.dispatchKeyEvent", { type: "keyDown", key: "ArrowLeft", code: "ArrowLeft", windowsVirtualKeyCode: 37 });
   await b.cdp("Input.dispatchKeyEvent", { type: "keyUp", key: "ArrowLeft", code: "ArrowLeft", windowsVirtualKeyCode: 37 });
   await sleep(50);
-  await c("tipKeyboard", `document.querySelector('.tip')?.innerText.replace(/\\n/g,' / ')`);
-  expect("tipKeyboard", !!checks.tipKeyboard);
+  await c("readKeyboard", `document.querySelector('.answer').innerText.replace(/\\n/g,' / ') + ' on=' + document.querySelectorAll('.plot .col.on').length`);
+  expect("readKeyboard", /(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)/.test(checks.readKeyboard) && /on=1$/.test(checks.readKeyboard));
+  await b.evalJs(`document.querySelector('.plot').blur()`); await sleep(50);
+  await c("readLetGo", `document.querySelector('.answer .cmp').textContent`);
+  expect("readLetGo", /previous 7 days/.test(checks.readLetGo));
   // tabs with arrow keys
   await b.evalJs(`document.querySelector('.list [role=tab][aria-selected=true]').focus()`);
   await b.cdp("Input.dispatchKeyEvent", { type: "keyDown", key: "ArrowRight", code: "ArrowRight", windowsVirtualKeyCode: 39 });
@@ -85,7 +84,7 @@ try {
     expect("toggleOff", checks.toggleOff === 0);
     await b.evalJs(`document.querySelector('.list .row[data-dim=country]').click()`); await settle();
     await b.evalJs(`document.querySelector('.list .row[data-dim=path]').click()`); await settle();
-    await c("twoChips", `document.querySelectorAll('.chip').length + ' clearAll=' + !!document.querySelector('.filters .link')`);
+    await c("twoChips", `document.querySelectorAll('.chip').length + ' clearAll=' + !!document.querySelector('.filters .clear')`);
     await b.evalJs(`document.querySelector('.chip').click()`); await settle();
     await b.evalJs(`document.querySelector('.chip').click()`); await settle();
     await c("chipsLeft", `document.querySelectorAll('.chip').length`);
@@ -141,14 +140,35 @@ try {
     await b.evalJs(`document.querySelector('dialog.more .btn').click()`); await sleep(100);
     await c("viewClosed", `location.search`);
     expect("viewClosed", !/v=/.test(checks.viewClosed));
-    await c("partialBar", `document.querySelectorAll('.plot .bar.part').length`);
-    expect("partialBar", checks.partialBar === 1);
+    // the unfinished day is drawn lighter (bars; a tally of dots has no partial look)
+    await c("partialBar", `document.querySelectorAll('.plot .bar.part').length + ' tally=' + document.querySelector('.plot').classList.contains('tally')`);
+    expect("partialBar", checks.partialBar === "1 tally=false" || checks.partialBar === "0 tally=true");
     // URL state survives reload
     await goto(b, url("&p=30d&f=country:DE&m=pageviews")); await settle();
     await c("fromUrl", `document.querySelector('[data-period="30d"]').getAttribute('aria-pressed') + ' ' + document.querySelector('.chip')?.textContent + ' ' + document.querySelector('#chart-h').textContent`);
     expect("fromUrl", /^true Country.*Germany.* Pageviews per day/.test(checks.fromUrl));
   }
   await c("realtime", `document.querySelector('.live').textContent`);
+  expect("realtime", /\d+ reading now/.test(checks.realtime));
+  // the big number is the selected tile's exact value; the reserved filter row keeps the page still on a filter
+  await goto(b, url()); await settle();
+  await c("hero", `document.querySelector('.answer .v').textContent + ' ' + document.querySelector('.answer .u').textContent + ' / ' + document.querySelector('.answer .cmp').textContent`);
+  {
+    const y = `Math.round(document.querySelector('.figure').getBoundingClientRect().top + scrollY)`;
+    const y0 = await b.evalJs(y);
+    await b.evalJs(`document.querySelector('.list .row[data-dim=country]').click()`); await settle();
+    checks.noShift = `${y0} -> ${await b.evalJs(y)} chips=${await b.evalJs("document.querySelectorAll('.chip').length")}`;
+    expect("noShift", checks.noShift === `${y0} -> ${y0} chips=1`);
+  }
+  // few readers are counted as dots (the 1%); 1M is a bar chart
+  await goto(b, url()); await settle();
+  await c("tally", `document.querySelector('.plot').classList.contains('tally') + ' dots=' + document.querySelectorAll('.plot .dots i').length`);
+  expect("tally", data === "prod" ? /^true dots=\d+/.test(checks.tally) : checks.tally === "false dots=0");
+  // theme switch (footer words)
+  await b.evalJs(`document.querySelector('[data-theme=dark]').click()`); await sleep(50);
+  await c("theme", `document.documentElement.dataset.mode + ' ' + getComputedStyle(document.body).backgroundColor + ' ' + localStorage.getItem('humble-theme')`);
+  expect("theme", checks.theme === "dark rgb(14, 16, 20) dark");
+  await b.evalJs(`document.querySelector('[data-theme=auto]').click()`);
 } catch (e) { fails.push("exception: " + e.message); }
 finally { b.close(); }
 const errors = b.errors.filter((e) => !/favicon/.test(e));

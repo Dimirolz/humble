@@ -268,7 +268,8 @@ and Chrome (43/43, thin and browser-compute builds); 47/52 mutants caught (all 8
 
 ## v0.4 candidate: the Solid dashboard on the API v1 (not deployed)
 Branch `spikes/cf-v04`. The Cloudflare build (`npm run build:prod`) is now the SolidJS dashboard
-(`dashboard-solid/`, from spikes/dashboard-design), with its JS and CSS inlined into `public/_a/index.html`. The
+(`dashboard-solid/`), with its JS and CSS inlined into `public/_a/index.html`. Its design is
+calm-color with the blue palette (from spikes/design-calm; `dashboard-solid/README.md`). The data path is unchanged. The
 old thin dashboard is `--ui thin` (and `thin.html` with `--with-browser`); browser compute is
 `--compute browser`.
 
@@ -293,6 +294,20 @@ API v1 (`src/core/v1.ts`, contract `dashboard-solid/CONTRACT.md`):
 | DO wall per view: first cold / 2nd browser / warm | 658 / 100 / 7 ms | 713 / 60 / 3 ms | same |
 | DE / path / today, cold Slow 4G | 3.13 / 3.27 / 3.16 s (before) | 1.38 / 1.39 / 1.40 s (split build) | |
 
+calm-color blue, same 1M state rebuilt from the same generator (identical numbers on screen),
+inline build, medians of 3 (first cold: 1 run after clearing the block cache):
+
+| 1M, 30-day view, Tbilisi | v0.4, Kumo look | v0.4, calm-color blue |
+|---|---|---|
+| page (index.html, inlined JS + CSS), gz | 25.8 KB | **23.3 KB** |
+| cold: requests / bytes | 2 / 29.0 KB | 2 / 26.5 KB |
+| cold drawn: none / Fast 4G / Slow 4G | 0.15 / 0.39 / 1.22 s | 0.16 / 0.39 / 1.20 s |
+| warm: requests / bytes | 2 / 0.8 KB | 2 / 0.8 KB |
+| warm drawn: none / Fast 4G / Slow 4G | 0.12 / 0.38 / 1.18 s | 0.13 / 0.37 / 1.18 s |
+| warm: kept copy on screen, Slow 4G | 0.67 s | 0.66 s |
+| first cold after a cache clear: none / Slow 4G (DO wall) | 713 ms DO | 0.77 / 1.36 s (658-696 ms DO) |
+| DE / path / today, cold Slow 4G | 1.38 / 1.39 / 1.40 s (split build) | 1.20 / 1.19 / 1.20 s (inline) |
+
 Free budget: dashboard use costs Q Worker requests a day (and as many DO requests). The ceiling is
 N ≈ (100,000 − Q) / 41.2k × 1M pv/month (Worker requests bind; the DO's ingest share is 38.1k per 1M).
 - a dashboard visit = 1 request (the overview) + 1 per period/filter change + 1 per "Show all" search;
@@ -307,7 +322,7 @@ Gate: v1 vs Go v3 through an independent reference (`scripts/v1-ref.mjs`):
 - Node (`do-diff --v1`, in do-matrix), the Worker (`scripts/v1-http.mjs`, also vs `/api/query`, etags, 400s)
   and Chrome through the dashboard's adapter (`scripts/v1-browser.mjs`): 0 diffs;
 - `core/tests/mutants.py`: 56 of 61 caught, including all 9 new v1 mutants; the 5 survivors are the known equivalent ones;
-- the 20 smoke checks (`dashboard-solid/bench/smoke.mjs`) on the 1M site and on a copy of production's shape
+- the smoke checks (`dashboard-solid/bench/smoke.mjs`, 25 checks) on the 1M site and on a copy of production's shape
   (`scripts/prod-shape.mjs`); `scripts/local-proof.sh`.
 
 Cutover runbook: `docs/CUTOVER-v04.md`. Phone shots: `docs/v04/`.

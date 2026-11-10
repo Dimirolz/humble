@@ -2,11 +2,11 @@ import type { Dim, Period, Totals } from "./data/contract.ts";
 import { COUNTRIES } from "./countries.ts";
 
 export type Metric = "visitors" | "pageviews" | "bounce_rate" | "visit_duration";
-export const METRICS: { id: Metric; label: string; lowerIsBetter?: boolean }[] = [
-  { id: "visitors", label: "Visitors" },
-  { id: "pageviews", label: "Pageviews" },
-  { id: "bounce_rate", label: "Bounce rate", lowerIsBetter: true },
-  { id: "visit_duration", label: "Visit duration" },
+export const METRICS: { id: Metric; label: string; short: string }[] = [
+  { id: "visitors", label: "Visitors", short: "Visitors" },
+  { id: "pageviews", label: "Pageviews", short: "Views" },
+  { id: "bounce_rate", label: "Bounce rate", short: "Bounce" },
+  { id: "visit_duration", label: "Visit duration", short: "Duration" },
 ];
 
 /** The metric value of a Totals-shaped record (bounce rate in %, duration in seconds). */
@@ -36,20 +36,33 @@ export function fmt(m: Metric, v: number, full = false): string {
   return full ? fmtFull(v) : fmtN(v);
 }
 
-export interface Delta { text: string; tone: "good" | "bad" | "flat"; spoken: string }
-/** Change vs the previous period. Relative % for every metric; "new" when the previous value is 0. */
-export function delta(cur: number, prev: number, lowerIsBetter = false): Delta {
-  if (!prev) return cur ? { text: "new", tone: "flat", spoken: "no data in the previous period" } : { text: "–", tone: "flat", spoken: "no change" };
+/** Change vs the previous period for the small strip: an arrow and a relative %. No colour and no "new" badge:
+ *  with nothing to compare against it stays empty, and the answer line says so once. */
+export function delta(cur: number, prev: number): { text: string; spoken: string } {
+  if (!prev) return { text: "", spoken: "nothing to compare with" };
   const p = Math.round((100 * (cur - prev)) / prev);
-  if (p === 0) return { text: "0%", tone: "flat", spoken: "no change" };
-  const up = p > 0;
-  return { text: `${up ? "↑" : "↓"} ${Math.abs(p)}%`, tone: up !== lowerIsBetter ? "good" : "bad", spoken: `${up ? "up" : "down"} ${Math.abs(p)}%` };
+  if (p === 0) return { text: "0%", spoken: "no change" };
+  return { text: `${p > 0 ? "↑" : "↓"} ${Math.abs(p)}%`, spoken: `${p > 0 ? "up" : "down"} ${Math.abs(p)}%` };
 }
 
-export const PERIODS: { id: Period; label: string; prev: string }[] = [
-  { id: "today", label: "Today", prev: "yesterday" },
-  { id: "7d", label: "7 days", prev: "previous 7 days" },
-  { id: "30d", label: "30 days", prev: "previous 30 days" },
+const WORDS: Record<Metric, [string, string]> = { visitors: ["more", "fewer"], pageviews: ["more", "fewer"], bounce_rate: ["higher", "lower"], visit_duration: ["longer", "shorter"] };
+/** The comparison in plain words, one line: "15% fewer than the previous 7 days (122,215)". */
+export function compare(m: Metric, cur: Totals, prev: Totals, prevName: string): string {
+  if (!prev.pageviews) return `No visits in ${prevName}${cur.pageviews ? "" : " either"}`;
+  const c = value(cur, m), q = value(prev, m), was = ` (${fmt(m, q, true)})`;
+  const p = q ? Math.round((100 * (c - q)) / q) : 0;
+  if (!q && c) return `None in ${prevName}`;
+  return p ? `${Math.abs(p)}% ${WORDS[m][p > 0 ? 0 : 1]} than ${prevName}${was}` : `Same as ${prevName}${was}`;
+}
+/** The word after the big number: "visitors", "pageview", "bounce rate", "per visit". */
+export function unit(m: Metric, v: number): string {
+  return m === "bounce_rate" ? "bounce rate" : m === "visit_duration" ? "per visit" : (m === "visitors" ? "visitor" : "pageview") + (Math.round(v) === 1 ? "" : "s");
+}
+
+export const PERIODS: { id: Period; label: string; cur: string; prev: string }[] = [
+  { id: "today", label: "Today", cur: "Today", prev: "yesterday" },
+  { id: "7d", label: "7 days", cur: "Last 7 days", prev: "the previous 7 days" },
+  { id: "30d", label: "30 days", cur: "Last 30 days", prev: "the previous 30 days" },
 ];
 
 let names: Map<string, string> | undefined;

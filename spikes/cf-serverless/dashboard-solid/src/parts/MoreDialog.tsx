@@ -13,26 +13,23 @@ export function MoreDialog(p: { api: Adapter; q: Query; dim: Dim; title: string;
   let t: ReturnType<typeof setTimeout>;
   const [page] = createResource(() => ({ s: search() }), ({ s }) => p.api.list(p.q, p.dim, { limit: LIMIT, search: s }));
   onMount(() => dlg.showModal());
-  const pick = (dim: Dim, key: string) => { dlg.close(); p.onPick(dim, key); }; // no morph from inside the modal
+  const pick = (dim: Dim, key: string) => { dlg.close(); p.onPick(dim, key); };
   return (
-    <dialog class="more" ref={dlg} aria-labelledby="more-h" onClose={p.onClose}
-      onClick={(e) => { if (e.target === dlg) dlg.close(); }}>
+    <dialog class="more" ref={dlg} aria-labelledby="more-h" onClose={p.onClose} onClick={(e) => { if (e.target === dlg) dlg.close(); }}>
       <div class="in">
         <header>
-          <h2 id="more-h" class="grow" style={{ margin: 0, "font-size": "16px" }}>{p.title}</h2>
+          <h2 id="more-h">{p.title}</h2>
           <button type="button" class="btn" onClick={() => dlg.close()}>Close</button>
         </header>
-        <div style={{ padding: "10px 12px 0" }}>
-          <input type="search" placeholder={`Search ${fmtFull(p.total)} rows`} aria-label={`Search ${p.title}`} autofocus
-            onInput={(e) => { clearTimeout(t); const v = e.currentTarget.value; t = setTimeout(() => setSearch(v), 150); }} />
-        </div>
+        <input type="search" placeholder={`Search ${fmtFull(p.total)} rows`} aria-label={`Search ${p.title}`} autofocus
+          onInput={(e) => { clearTimeout(t); const v = e.currentTarget.value; t = setTimeout(() => setSearch(v), 150); }} />
         <div class="body list" aria-busy={page.loading}>
           <Show when={page.latest}>
             {(pg) => (
               <>
-                <div class="count muted" aria-live="polite">
-                  {pg().total ? (pg().total > pg().rows.length ? `Showing ${pg().rows.length} of ${fmtFull(pg().total)}. Search to narrow down.` : `${fmtFull(pg().total)} rows`) : "Nothing matches"}
-                </div>
+                <p class="count" aria-live="polite">
+                  {pg().total ? (pg().total > pg().rows.length ? `Showing ${pg().rows.length} of ${fmtFull(pg().total)}. Search to narrow down.` : `${fmtFull(pg().total)} ${pg().total === 1 ? "row" : "rows"}`) : "Nothing matches"}
+                </p>
                 <Rows dim={p.dim} rows={pg().rows} total={0} onPick={pick} />
               </>
             )}
