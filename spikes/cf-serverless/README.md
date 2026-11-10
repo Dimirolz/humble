@@ -235,6 +235,11 @@ Checks: 0 diffs vs Go v3 in Node, `do-matrix` (both variants), Worker and Chrome
 filter-heavy qf400 set; 39/44 mutants caught; local e2e 9 / 3 / 3 / 1, with a filtered view through
 `/api/fx` matching the v0.3 path.
 
+The run with the thin dashboard (2026-11-10, production `wrangler.jsonc`, thin dashboard): 9 / 3 / 3 / 1 again; the
+default view is 1 POST /api/query computed in the DO (cold 4.0 KB, 12 queries computed; warm 1.2 KB, all 12
+`same` from IndexedDB); the filtered view `path = /` gives 4 / 3 / 3 both in the DO and in the browser-compute
+build (blocks via /api/fx).
+
 ## All queries in the DO (not deployed)
 The site's Durable Object computes every view and agent query (`POST /api/query`, `src/core/serve.ts`):
 filter-set blocks first (unfiltered too), a block cache for sealed days in the DO's SQLite (evicted when a
