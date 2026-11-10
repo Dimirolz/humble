@@ -19,6 +19,8 @@ const CARDS: CardDef[] = [
 const DIM_NAME: Record<Dim, string> = { path: "Page", entry_page: "Entry page", exit_page: "Exit page", ref_host: "Referrer", utm_source: "UTM source",
   country: "Country", browser: "Browser", os: "OS", device: "Device", event_name: "Event" };
 const RT_MS = 30_000; // realtime poll; each call costs Worker + DO requests on CF Free, so not every 5 s
+// nobody touched the page for IDLE_MS: poll every RT_IDLE_MS (a tab left open all day: 288 polls, not 2,880)
+const IDLE_MS = 600_000, RT_IDLE_MS = 300_000;
 
 // URL state: ?p=30d&m=pageviews&f=country:DE&f=path:/about/&v=path (shareable, survives reload; other params kept).
 // v = the open "Show all" sheet (Umami's ?view=).
@@ -60,13 +62,15 @@ export function App() {
   onMount(() => pill(periodSeg, periodPill, () => q().period));
 
   let seq = 0;
+  // load timing for scripts/v04-measure.mjs: ms since navigation start when the cached copy / the answer is on screen
+  const mark = (k: string) => requestAnimationFrame(() => ((window as unknown as Record<string, number>)["__humble_" + k] ??= performance.now()));
   async function load() {
     const my = ++seq, query = q();
     setBusy(true);
     // first paint from this browser's copy of the same view (if any); the request below revalidates it by etag
     const wasEmpty = !ov.v;
     const held = wasEmpty ? api.peek?.(query) : null;
-    if (held) setOv("v", reconcile(held, { key: "key", merge: false }));
+    if (held) { setOv("v", reconcile(held, { key: "key", merge: false })); mark("held"); }
     try {
       const o = await api.overview(query);
       if (my !== seq) return; // a newer request started: drop this answer
@@ -74,7 +78,7 @@ export function App() {
       // rows keep their DOM nodes (reconcile by key), so FLIP can slide the ones that changed rank, and cards slide
       // when a card above grows or shrinks
       flip(".lists .card", () => batch(() => { setOv("v", reconcile(o, { key: "key", merge: false })); setError(undefined); setBusy(false); }), "li");
-      if (first) startMotion();
+      if (first) { startMotion(); mark("drawn"); }
       if (init.view && ov.v) { openMore(init.view, document.body); init.view = undefined; } // ?v= on load
     } catch (e) {
       if (my !== seq) return;
@@ -106,8 +110,15 @@ export function App() {
   async function pollRt() {
     clearTimeout(rtTimer);
     try { setRt(await api.realtime()); } catch { /* keep the last value */ }
-    if (!document.hidden) rtTimer = setTimeout(pollRt, RT_MS);
+    if (!document.hidden) rtTimer = setTimeout(pollRt, Date.now() - lastInput > IDLE_MS ? RT_IDLE_MS : RT_MS);
   }
+  let lastInput = Date.now();
+  const onInput = () => {
+    const wasIdle = Date.now() - lastInput > IDLE_MS;
+    lastInput = Date.now();
+    if (wasIdle && !document.hidden) pollRt(); // back from idle: fresh numbers now, then every RT_MS
+  };
+  const INPUTS = ["pointerdown", "pointermove", "keydown", "wheel", "touchstart"] as const;
   const onVis = () => { if (!document.hidden) pollRt(); else clearTimeout(rtTimer); };
   const media = matchMedia("(prefers-color-scheme: dark)");
   const applyTheme = () => {
@@ -125,9 +136,10 @@ export function App() {
     api.config().then(setCfg, () => {});
     pollRt();
     document.addEventListener("visibilitychange", onVis);
+    for (const e of INPUTS) addEventListener(e, onInput, { passive: true });
     media.addEventListener("change", applyTheme);
   });
-  onCleanup(() => { clearTimeout(rtTimer); document.removeEventListener("visibilitychange", onVis); media.removeEventListener("change", applyTheme); });
+  onCleanup(() => { clearTimeout(rtTimer); document.removeEventListener("visibilitychange", onVis); for (const e of INPUTS) removeEventListener(e, onInput); media.removeEventListener("change", applyTheme); });
 
   const period = () => PERIODS.find((x) => x.id === q().period)!;
   const empty = () => ov.v && !ov.v.totals.visitors && !ov.v.totals.pageviews;

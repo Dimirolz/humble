@@ -1,13 +1,22 @@
-// Smoke test + phone screenshots for the design (served at /design/ by spikes/dashboard-ui/serve.mjs).
-//   flock /tmp/runs/chrome.lock node bench/smoke.mjs [--data 1m|real] [--no-shots]
-// Saves shots/<data>-light.png, -dark.png (full page), plus a few state shots for 1m. Prints JSON checks; exit 1 on failure.
-import { launch, phone, goto, until, sleep } from "../../dashboard-ui/bench/cdp.mjs";
+// Smoke test + phone screenshots of the dashboard against the real API v1 (wrangler dev, test mode: the
+// page's clock comes from ?now=). From spikes/dashboard-design (fixtures) points it at a Worker.
+//   node bench/smoke.mjs --base http://127.0.0.1:8797/_a/ --now 1744415111454299 [--data 1m|prod] [--search slug]
+//        [--site site-a] [--token test-token] [--no-shots]
+// --data 1m runs all 20 checks (the dataset needs >= 10 rows per list, a US country row, a path with --search
+// in it); prod (a small real-shaped site) runs the ones that hold for any data. Saves shots/<data>-light.png,
+// -dark.png (full page), plus a few state shots for 1m. Prints JSON checks; exit 1 on failure.
+// The empty state is a view with no data (a clock in 2030); the error state is the first overview request
+// failing (a fetch wrapper injected before the page's scripts), then the Retry button.
+import { launch, phone, goto, until, sleep } from "./cdp.mjs";
 import { writeFileSync, mkdirSync } from "node:fs";
 const arg = (k, d) => { const i = process.argv.indexOf(k); return i > 0 ? process.argv[i + 1] : d; };
 const data = arg("--data", "1m"), shots = !process.argv.includes("--no-shots");
 const OUT = new URL("../shots/", import.meta.url).pathname;
 mkdirSync(OUT, { recursive: true });
-const base = `http://localhost:8080/design/?lat=0&data=${data}`;
+const token = arg("--token", "test-token"), now = arg("--now", ""), site = arg("--site", ""), term = arg("--search", "slug");
+const root = arg("--base", "http://127.0.0.1:8797/_a/");
+// every URL carries the token (the first load keeps it in localStorage) and the clock
+const url = (extra = "", at = now) => `${root}?${at ? "now=" + at : ""}${site ? "&site=" + site : ""}${extra}#token=${token}`;
 const checks = {}, fails = [];
 const b = await launch();
 const ready = `document.querySelector('.app')?.getAttribute('aria-busy') === 'false' && !!document.querySelector('[data-tile=visitors] .v')`;
@@ -22,13 +31,13 @@ const settle = async () => { await sleep(30); await until(b, ready); await sleep
 try {
   for (const dark of [false, true]) {
     await phone(b, { dark });
-    await goto(b, base);
-    await until(b, ready + ` && document.querySelectorAll('.list .row').length >= ${data === "real" ? 1 : 10}`);
+    await goto(b, url());
+    await until(b, ready + ` && document.querySelectorAll('.list .row').length >= ${data === "prod" ? 1 : 10}`);
     await sleep(300);
     await shot(`${data}-${dark ? "dark" : "light"}`);
   }
   await phone(b, { dark: false });
-  await goto(b, base); await settle();
+  await goto(b, url()); await settle();
   await c("mode", `document.documentElement.dataset.mode`);
   await c("tiles", `[...document.querySelectorAll('.tile')].map(t=>t.dataset.tile+'='+t.querySelector('.v').textContent+' '+t.querySelector('.delta').textContent).join(' | ')`);
   await c("cards", `[...document.querySelectorAll('.list')].map(l=>(l.querySelector('[role=tab][aria-selected=true]')?.textContent||l.querySelector('h2').textContent)+':'+l.querySelectorAll('.row').length).join(' ')`);
@@ -88,10 +97,10 @@ try {
     await until(b, `document.querySelectorAll('dialog.more .row').length > 0`);
     await c("dialog", `document.querySelector('dialog.more').open + ' rows=' + document.querySelectorAll('dialog.more .row').length + ' ' + document.querySelector('dialog.more .count').textContent + ' focus=' + document.activeElement.type`);
     await shot("1m-more-light", false);
-    await b.evalJs(`(()=>{const i=document.querySelector('dialog.more input'); i.value='rust'; i.dispatchEvent(new Event('input',{bubbles:true}));})()`);
+    await b.evalJs(`(()=>{const i=document.querySelector('dialog.more input'); i.value=${JSON.stringify(term)}; i.dispatchEvent(new Event('input',{bubbles:true}));})()`);
     await sleep(400);
     await c("search", `document.querySelector('dialog.more .count').textContent + ' first=' + document.querySelector('dialog.more .row .k')?.textContent`);
-    expect("search", /rust/.test(checks.search));
+    expect("search", checks.search.includes(term));
     for (let k = 0; k < 2; k++) { // the 1st Escape clears the search field (browser default), the 2nd closes the dialog
       await b.cdp("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
       await b.cdp("Input.dispatchKeyEvent", { type: "keyUp", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
@@ -102,18 +111,21 @@ try {
     // escaping: the XSS path renders as text
     await c("escaping", `!document.querySelector('.row img') && [...document.querySelectorAll('.row .k')].some(k=>k.textContent.includes('<img'))`);
     // empty + error states
-    await goto(b, base + "&state=empty"); await settle();
+    await goto(b, url("&p=7d", "1893456000000000")); await settle(); // 2030: nothing yet
     await c("empty", `document.querySelector('.banner')?.textContent + ' / none=' + document.querySelectorAll('.none').length + ' / deltas=' + [...document.querySelectorAll('.delta')].map(d=>d.textContent).join(',')`);
     expect("empty", /No visitors/.test(checks.empty));
     await shot("1m-empty-light", false);
-    await goto(b, base + "&fail=1"); await until(b, `!!document.querySelector('.banner.error')`);
+    const failing = await b.cdp("Page.addScriptToEvaluateOnNewDocument", { source: `(() => { const f = window.fetch; let n = 0;
+      window.fetch = (u, o) => String(u).includes("/api/v1/overview") && n++ === 0 ? Promise.resolve(new Response("{}", { status: 503 })) : f(u, o); })()` });
+    await goto(b, url()); await until(b, `!!document.querySelector('.banner.error')`);
+    await b.cdp("Page.removeScriptToEvaluateOnNewDocument", { identifier: failing.identifier });
     await c("error", `document.querySelector('.banner.error').textContent`);
     await shot("1m-error-light", false);
     await b.evalJs(`document.querySelector('.banner.error .btn').click()`); await settle();
     await c("retry", `!document.querySelector('.banner.error') && document.querySelectorAll('.list .row').length`);
     expect("retry", checks.retry >= 10);
     // ?v= opens the "Show all" sheet on load; closing it drops v from the URL
-    await goto(b, base + "&v=ref_host"); await settle();
+    await goto(b, url("&v=ref_host")); await settle();
     await until(b, `document.querySelectorAll('dialog.more .row').length > 0`);
     await c("viewParam", `document.querySelector('#more-h').textContent + ' / ' + location.search`);
     expect("viewParam", /Sources: Referrers/.test(checks.viewParam) && /v=ref_host/.test(checks.viewParam));
@@ -123,7 +135,7 @@ try {
     await c("partialBar", `document.querySelectorAll('.plot .bar.part').length`);
     expect("partialBar", checks.partialBar === 1);
     // URL state survives reload
-    await goto(b, base + "&p=30d&f=country:DE&m=pageviews"); await settle();
+    await goto(b, url("&p=30d&f=country:DE&m=pageviews")); await settle();
     await c("fromUrl", `document.querySelector('[data-period="30d"]').getAttribute('aria-pressed') + ' ' + document.querySelector('.chip')?.textContent + ' ' + document.querySelector('#chart-h').textContent`);
     expect("fromUrl", /^true Country.*Germany.* Pageviews per day/.test(checks.fromUrl));
   }
