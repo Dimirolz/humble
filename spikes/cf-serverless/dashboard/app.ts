@@ -136,8 +136,15 @@ export function watchSync(s: { progress: { done: number; total: number; requests
   };
 }
 
+/** draws the view from this browser's cache while the request runs (remote mode) */
+async function drawCached(qs: Query[]) {
+  const c = await be.peek?.(qs).catch(() => null);
+  if (c) render(c, "cached; updating…");
+}
+
 async function refresh() {
   const qs = queries();
+  await drawCached(qs);
   try {
     const r = await be.view(qs, {});
     render(r.results, r.how);
@@ -163,12 +170,28 @@ function showLogin() {
   };
 }
 
-async function start() {
-  let c: { sites: string[]; tz: string; testMode: boolean; publicDashboard?: boolean };
+type Config = { sites: string[]; tz: string; testMode: boolean; publicDashboard?: boolean };
+/** remote mode: the config is kept for a day, so a warm reload is one request (the view) */
+function cachedConfig(): Config | null {
   try {
-    c = (await api("/api/config")).json; // a public dashboard answers without a token
+    const x = JSON.parse(localStorage.getItem("humble-config") ?? "null") as { c: Config; t: number } | null;
+    return x && Date.now() - x.t < 86_400_000 ? x.c : null;
   } catch {
-    return showLogin();
+    return null;
+  }
+}
+
+async function start() {
+  let c: Config;
+  const cc = be.mode === "remote" ? cachedConfig() : null;
+  if (cc && (cc.publicDashboard || token)) c = cc;
+  else {
+    try {
+      c = (await api("/api/config")).json; // a public dashboard answers without a token
+      localStorage.setItem("humble-config", JSON.stringify({ c, t: Date.now() }));
+    } catch {
+      return showLogin();
+    }
   }
   $("logout").hidden = !!c.publicDashboard;
   state.tz = c.tz;
@@ -196,6 +219,7 @@ async function realtime(first = false) {
   clearTimeout(rtTimer);
   try {
     const qs = queries();
+    if (first) await drawCached(qs);
     const r = await be.view(qs, { rt: true, now: state.testMode ? newest : undefined, quiet: be.mode === "browser" });
     const t = r.rt!.totals, pages = r.rt!.pages as any[];
     $("rt").innerHTML = `<span class="dot"></span><b>${t.visitors}</b> ${t.visitors === 1 ? "visitor" : "visitors"} in the last 5 min` +
@@ -204,7 +228,10 @@ async function realtime(first = false) {
     else if (be.mode === "browser" && r.changed && rtTimer) refresh();
   } catch (e: any) {
     if (first) {
-      if (String(e.message).includes("unauthorized")) return showLogin();
+      if (String(e.message).includes("unauthorized")) {
+        localStorage.removeItem("humble-config");
+        return showLogin();
+      }
       $("status").textContent = "error: " + e.message;
     }
     $("rt").textContent = "";
@@ -218,7 +245,7 @@ async function pickAnchor() {
   newest = a.newest;
 }
 
-$("logout").onclick = () => { localStorage.removeItem("humble-token"); token = ""; location.reload(); };
+$("logout").onclick = () => { localStorage.removeItem("humble-token"); localStorage.removeItem("humble-config"); token = ""; location.reload(); };
 $("range").onchange = (e) => { state.days = +(e.target as HTMLSelectElement).value; refresh(); };
 $("site").onchange = async (e) => { state.site = (e.target as HTMLSelectElement).value; state.filters = []; renderFilters(); if (state.testMode) await pickAnchor(); if (be.mode === "remote") return realtime(true); refresh(); realtime(); };
 $("server").onchange = (e) => { be.server = (e.target as HTMLInputElement).checked; refresh(); };

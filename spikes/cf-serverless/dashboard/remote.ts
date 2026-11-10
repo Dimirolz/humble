@@ -118,6 +118,24 @@ export class RemoteStore {
     return JSON.stringify([rest, useRollups]);
   }
 
+  /** Cached rows of every query (memory, then IndexedDB), or null if any is missing. */
+  async peek(qs: Query[], useRollups = true): Promise<{ id?: string; rows: any[] }[] | null> {
+    const keys = qs.map((q) => RemoteStore.key(q, useRollups));
+    const held: (Entry | undefined)[] = keys.map((k) => this.mem.get(k));
+    const miss = held.map((h, i) => (h ? -1 : i)).filter((i) => i >= 0);
+    if (miss.length) {
+      if (!this.idb) return null;
+      const got = await this.idb.getMany(miss.map((i) => keys[i]));
+      miss.forEach((i, j) => {
+        if (got[j]) {
+          held[i] = got[j];
+          this.mem.set(keys[i], got[j]!);
+        }
+      });
+    }
+    return held.every(Boolean) ? held.map((h, i) => ({ id: qs[i].id, rows: h!.rows })) : null;
+  }
+
   /**
    * Answers queries: cached entries are sent as etags, the server computes the rest. rt / meta ride
    * along in the same request.
@@ -190,6 +208,7 @@ export function remoteBackend(token: string): Backend {
         how: `computed by the server: ${d("computed")} queries computed, ${d("same")} unchanged (from this browser's cache), ${kb(d("bytes"))} in ${d("requests")} request, ${Math.round(performance.now() - t0)} ms`,
       };
     },
+    peek: (qs) => store.peek(qs),
     async anchor(site) {
       const r = await store.query([], { site, meta: true });
       return { lastDay: r.meta?.lastDay ?? null, newest: r.meta?.newest ?? 0 };

@@ -27,6 +27,8 @@ export interface Backend {
   setToken(t: string): void;
   /** the view's queries, plus the realtime numbers (the 5 minutes before `now`, server clock if absent) */
   view(qs: Query[], o: { rt?: boolean; now?: number; quiet?: boolean }): Promise<ViewReply>;
+  /** cached results of every query of the view, if this browser holds them all (drawn before the request) */
+  peek?(qs: Query[]): Promise<{ id?: string; rows: any[] }[] | null>;
   /** test-mode anchors: the newest day with data and the newest event time (µs) */
   anchor(site: string): Promise<{ lastDay: number | null; newest: number }>;
   /** the differential's hook (window.humbleTest.browserQueries) */
