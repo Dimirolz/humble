@@ -331,7 +331,8 @@ for (const q of qs) {
 }
 writeFileSync(outf, JSON.stringify(out));
 // --v1 CASES OUT: the dashboard API v1 (src/core/v1.ts) for each case (scripts/v1-ref.mjs gen), in the object, then
-// again with the answer's etag (an overview must come back {same: true}); OUT gets [{id, answer|error}] for
+// again with the answer's etag (an overview must come back {same: true}) and with a wrong one (must get the
+// data); OUT gets [{id, answer|error}] for
 // `v1-ref.mjs compare`
 let v1NotSame = 0, v1Cases = 0;
 if (rest.includes("--v1")) {
@@ -348,6 +349,9 @@ if (rest.includes("--v1")) {
       if (c.kind === "overview") {
         const b = await sl.v1(c.site, { ...req, have: a.etag } as any, c.tz, c.now);
         if (!b.same || b.etag !== a.etag) v1NotSame++;
+        // an out-of-date etag gets the data again
+        const w = await sl.v1(c.site, { ...req, have: "0000000000000000" } as any, c.tz, c.now);
+        if (w.same || JSON.stringify(w.totals) !== JSON.stringify(a.totals)) v1NotSame++;
       }
     } catch (e: any) {
       res.push({ id: c.id, error: String(e?.message ?? e) });
@@ -355,7 +359,7 @@ if (rest.includes("--v1")) {
     v1Cases++;
   }
   writeFileSync(sarg("--v1-out", outf + ".v1.json"), JSON.stringify(res));
-  if (v1NotSame) throw new Error(`v1: ${v1NotSame} overviews asked again with their etag were not "same"`);
+  if (v1NotSame) throw new Error(`v1: ${v1NotSame} overviews asked again with their etag were not "same" (or a wrong etag was)`);
 }
 // block cache: every entry was computed from segments that are still live in its day (commit evicts)
 let fxc = { entries: 0, rows: 0, bytes: 0, orphans: 0, puts: 0, hits: 0, mem_hits: 0, evicted: 0 };

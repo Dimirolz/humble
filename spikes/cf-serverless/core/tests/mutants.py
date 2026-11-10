@@ -8,7 +8,7 @@
   - cargo test.
 A mutant is caught when any of them fails.
   HB_DATA=dir HB_ORACLE=cforacle [HB_REF_WASM=zig.wasm] [HB_WORK=dir] python3 mutants.py [name...]
-HB_DATA holds ev20k.jsonl (cforacle events -rows 20000), q320.json/exp.json (cforacle queries -n 320
+HB_DATA holds ev20k.jsonl (cforacle events -rows 20000), qv.json/expv.json (scripts/v1-ref.mjs gen/expect), q320.json/exp.json (cforacle queries -n 320
 -seed 1; cforacle oracle), qb400.json/expb.json (boundary_queries.py), qc.json/expc.json
 (coverage_queries.py), qf.json/expf.json (filter_queries.py q320.json exp.json 400 7)."""
 import json, os, shutil, subprocess, sys, time
@@ -72,6 +72,16 @@ M = [
  ("etag-ignores-segments", "src/core/serve.ts", "parts.push(r.day + \":\" + r.segs.map((g) => g.k.slice(g.k.lastIndexOf(\"/\") + 1)).join(\",\"));", "parts.push(String(r.day));"),
  ("yield-drops-last-group", "src/core/fx.ts", "  if (cur.length) groups.push(cur);\n  for (let gi", "  for (let gi"),
  ("serve-same-for-all", "src/core/serve.ts", "const todo = qs.map((_, i) => i).filter((i) => !o.have || o.have[i] !== etags[i]);", "const todo = qs.map((_, i) => i).filter((i) => !o.have);"),
+ # the dashboard API v1
+ ("v1-prev-no-clip", "src/core/v1.ts", "const prevClipUs = Math.min(fromUs, localMidnight(addDays(today, -days), tz) + elapsed);", "const prevClipUs = fromUs;"),
+ ("v1-prev-series-clipped", "src/core/v1.ts", "id: \"prevSeries\", from: r.prevFromUs, to: r.fromUs,", "id: \"prevSeries\", from: r.prevFromUs, to: r.prevClipUs,"),
+ ("v1-search-case", "src/core/v1.ts", "rs = rs.filter((r) => String(r.key).toLowerCase().includes(s));", "rs = rs.filter((r) => String(r.key).includes(search));"),
+ ("v1-event-empty-kept", "src/core/v1.ts", "let rs = dim === \"event_name\" ? rows.filter((r) => r.key !== \"\") : rows;", "let rs = rows;"),
+ ("v1-total-is-page", "src/core/v1.ts", "total: rs.length };", "total: Math.min(rs.length, limit) };"),
+ ("v1-hour-to-day", "src/core/v1.ts", "const k = String(r.key).slice(0, 13) + \":00\";", "const k = String(r.key).slice(0, 10) + \"T00:00\";"),
+ ("v1-midnight-one-pass", "src/core/v1.ts", "  t = base - offsetMs(tz, t);\n", ""),
+ ("v1-list-unfiltered", "src/core/v1.ts", "queries: [{ site, tz, filters: coreFilters(x.q),", "queries: [{ site, tz, filters: [],"),
+ ("v1-same-for-any-etag", "src/core/serve.ts", "all !== undefined && all === o.combined!.haveAll ?", "all !== undefined && !!o.combined!.haveAll ?"),
  ("per-user-never", "day.rs", "codes[r0 + 1..r1].iter().all(|&c| c == codes[r0])", "false && codes[r0 + 1..r1].iter().all(|&c| c == codes[r0])"),
 ]
 def sh(cmd, **kw):
@@ -100,6 +110,13 @@ def run_diff(spike):
             out.append(f"do {qf}{extra}: crash {r.stderr.strip().splitlines()[-1][:160] if r.stderr.strip() else ''}"); continue
         c = sh(f"{ORACLE} compare {D}/{exp}.json {W}/out.json")
         if c.returncode != 0: out.append(f"do {qf}{extra}: {c.stdout.strip().splitlines()[-1]}")
+    # the dashboard API v1: its 400 cases in the object (expected: Go v3 through scripts/v1-ref.mjs)
+    for extra in ["", "--late 300 --mid 0.3 --tail 2500 --tail-steps 3 --part 20 --merge 50 --fanout 2"]:
+        r = sh(f"cd {spike} && timeout 300 node scripts/do-diff.ts {D}/ev20k.jsonl {D}/q320.json {W}/out.json --fx do --v1 {D}/qv.json --v1-out {W}/v1.json {extra}")
+        if r.returncode != 0:
+            out.append(f"v1 {extra}: crash {r.stderr.strip().splitlines()[-1][:160] if r.stderr.strip() else ''}"); continue
+        c = sh(f"cd {spike} && node scripts/v1-ref.mjs compare {D}/qv.json {D}/expv.json {W}/v1.json")
+        if c.returncode != 0: out.append(f"v1 {extra}: {c.stdout.strip()[:200]}")
     if REF:
         r = sh(f"cd {spike} && timeout 300 node {TESTS}/dual.ts {spike} {REF} {spike}/core/hbcore.wasm {D}/ev20k.jsonl {D}/q320.json 0")
         fin = [l for l in r.stdout.splitlines() if l.startswith("final ")]

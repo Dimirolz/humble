@@ -15,7 +15,15 @@ run() {
   echo "$q $* -> $r $(tail -1 $OUT.err | python3 -c 'import json,sys; j=json.load(sys.stdin); print({k: j[k] for k in ("acked","lost","counted","restarts","crashes","flushes","alarms")})')"
   case "$*" in *--restart\ *|*--flush-crash*) ;; *) echo "$r" | grep -q '"diffs":0' || { fail=1; [ -n "$FAILFAST" ] && exit 1; };; esac
 }
+# the dashboard API v1 (src/core/v1.ts) on top of a run: $D/qv.json cases (scripts/v1-ref.mjs gen), expected expv.json
+runv1() {
+  if ! timeout 300 node scripts/do-diff.ts $D/ev20k.jsonl $D/q320.json $OUT --fx do --v1 $D/qv.json --v1-out $OUT.v1 "$@" 2>$OUT.err; then echo "CRASH v1 $*: $(tail -1 $OUT.err | cut -c1-300)"; fail=1; return; fi
+  r=$(node scripts/v1-ref.mjs compare $D/qv.json $D/expv.json $OUT.v1); echo "v1 $* -> $r"
+  echo "$r" | grep -q '"diffs":0' || fail=1
+}
 for v in A B; do
+  runv1 --variant $v "$@"
+  runv1 --variant $v --late 300 --mid 0.3 --tail 2500 --tail-steps 3 --part 20 --merge 50 --fanout 2 "$@"
   run q320 exp --variant $v "$@"
   run q320 exp --variant $v --no-rollups --part 20 --merge 50 --fanout 2 "$@"
   run qb400 expb --variant $v --tail 2500 --tail-steps 3 --part 20 --merge 50 --fanout 2 "$@"
@@ -37,5 +45,5 @@ for v in A B; do
   # lossy faults: only the counting invariant (acked = counted) must hold; the diff vs the oracle is expected
   run q320 exp --variant $v --restart 0.05 --flush-crash 0.01 --crash 0.05 --seed 5 --part 20 --merge 50 --fanout 2 "$@"
 done
-rm -f $OUT $OUT.err
+rm -f $OUT $OUT.err $OUT.v1
 [ $fail = 0 ] && echo "matrix: OK" || { echo "matrix: FAIL"; exit 1; }
