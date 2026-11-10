@@ -300,7 +300,7 @@ const source = (st: Storage) => {
     };
   return s;
 };
-let cacheDiffs = 0, notSame = 0, staleEtags = 0;
+let cacheDiffs = 0, notSame = 0, staleEtags = 0, wrongSame = 0;
 const doRun = async (q: any) => {
   const sl = get(q.site);
   const a = await sl.query(q.site, [q], { useRollups });
@@ -308,6 +308,10 @@ const doRun = async (q: any) => {
   if (JSON.stringify(a.results[0].rows) !== JSON.stringify(b.results[0].rows)) cacheDiffs++;
   const c = await sl.query(q.site, [q], { useRollups, have: [b.results[0].etag] });
   if (!c.results[0].same) notSame++;
+  // an etag that does not match the data (an old one from the replay, or none this server ever gave) must get rows
+  const old = midSeen.get(q.id)?.etag;
+  const d = await sl.query(q.site, [q], { useRollups, have: [old && old !== b.results[0].etag ? old : "0000000000000000"] });
+  if (d.results[0].same || JSON.stringify(d.results[0].rows) !== JSON.stringify(b.results[0].rows)) wrongSame++;
   const m = midSeen.get(q.id);
   if (m && m.etag === b.results[0].etag && m.rows !== JSON.stringify(b.results[0].rows)) staleEtags++;
   return { results: b.results, stats: a.stats ?? { fxDays: 0, rollupDays: 0, scanDays: 0, mergeDays: 0 } };
@@ -340,6 +344,7 @@ if (fxMode === "do") {
   }
   if (late.size && fxc.evicted === evictedBeforeLate) throw new Error("block cache: late events evicted nothing");
   if (raceQ && !raceStale) throw new Error(`block cache: --race-query ran ${raceRuns} races and none stored a stale block`);
+  if (wrongSame) throw new Error(`etags: ${wrongSame} queries sent with an etag that does not match their data were answered "same" or differ`);
   if (raceDiffs) throw new Error(`block cache: ${raceDiffs} answers after a query/compaction race differ from a cache-free answer`);
   if (cacheDiffs || notSame || fxc.orphans || staleEtags) throw new Error(`block cache: ${cacheDiffs} cold/warm diffs, ${notSame} etags not same, ${staleEtags} stale etags, ${fxc.orphans} orphan entries`);
 }
