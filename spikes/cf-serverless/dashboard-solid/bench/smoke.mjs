@@ -2,9 +2,8 @@
 // page's clock comes from ?now=). From spikes/dashboard-design (fixtures) points it at a Worker.
 //   node bench/smoke.mjs --base http://127.0.0.1:8797/_a/ --now 1744415111454299 [--data 1m|prod] [--search slug]
 //        [--site site-a] [--token test-token] [--no-shots]
-// --data 1m runs all 20 checks (the dataset needs >= 10 rows per list, a US country row, a path with --search
-// in it); prod (a small real-shaped site) runs the ones that hold for any data. Saves shots/<data>-light.png,
-// -dark.png (full page), plus a few state shots for 1m. Prints JSON checks; exit 1 on failure.
+// 20 checks on either dataset: --data 1m expects >= 10 rows per list; prod (scripts/prod-shape.mjs) >= 1; the
+// --search term must match a path. Saves shots/<data>-light.png, -dark.png (full page), plus state shots. Prints JSON checks; exit 1 on failure.
 // The empty state is a view with no data (a clock in 2030); the error state is the first overview request
 // failing (a fetch wrapper injected before the page's scripts), then the Retry button.
 import { launch, phone, goto, until, sleep } from "./cdp.mjs";
@@ -16,13 +15,19 @@ mkdirSync(OUT, { recursive: true });
 const token = arg("--token", "test-token"), now = arg("--now", ""), site = arg("--site", ""), term = arg("--search", "slug");
 const root = arg("--base", "http://127.0.0.1:8797/_a/");
 // every URL carries the token (the first load keeps it in localStorage) and the clock
-const url = (extra = "", at = now) => `${root}?${at ? "now=" + at : ""}${site ? "&site=" + site : ""}${extra}#token=${token}`;
+// (n: a new document every time; the same URL with only #token would be a same-page fragment change)
+let nav = 0;
+const url = (extra = "", at = now) => `${root}?n=${++nav}${at ? "&now=" + at : ""}${site ? "&site=" + site : ""}${extra}#token=${token}`;
 const checks = {}, fails = [];
 const b = await launch();
 const ready = `document.querySelector('.app')?.getAttribute('aria-busy') === 'false' && !!document.querySelector('[data-tile=visitors] .v')`;
 const shot = async (name, full = true) => {
   if (!shots) return;
+  // cards below the fold use content-visibility: auto (skipped until scrolled to): render them for a full-page shot
+  if (full) await b.evalJs(`(() => { const st = document.createElement("style"); st.id = "shot-cv"; st.textContent = ".lists .card { content-visibility: visible !important; }"; document.head.append(st); return 1; })()`);
+  if (full) await sleep(100);
   const s = await b.cdp("Page.captureScreenshot", { format: "png", captureBeyondViewport: full });
+  if (full) await b.evalJs(`document.getElementById("shot-cv")?.remove(), 1`);
   writeFileSync(`${OUT}/${name}.png`, Buffer.from(s.data, "base64"));
 };
 const c = async (k, expr) => (checks[k] = await b.evalJs(expr));
@@ -63,17 +68,18 @@ try {
   await c("tabKeys", `document.activeElement.textContent + ' selected=' + document.activeElement.getAttribute('aria-selected') + ' first=' + document.querySelector('.list .row')?.dataset.dim`);
   expect("tabKeys", /^Entry selected=true first=entry_page/.test(checks.tabKeys));
   await b.evalJs(`document.querySelector('.list [role=tab]').click()`);
-  if (data === "1m") {
-    // click to filter, focus kept on the clicked row
+  {
+    // click to filter (the first country row), focus kept on the clicked row
+    const cc = await b.evalJs(`document.querySelector('.list .row[data-dim=country]').dataset.key`);
     await b.evalJs(`(()=>{const r=document.querySelector('.list .row[data-dim=country]'); r.focus(); r.click();})()`);
     await settle();
     await c("chip", `[...document.querySelectorAll('.chip')].map(x=>x.getAttribute('aria-label')).join(' | ') + ' / ' + location.search`);
-    expect("chip", /Remove filter Country: .*United States/.test(checks.chip) && /f=country%3AUS/.test(checks.chip));
+    expect("chip", /Remove filter Country: /.test(checks.chip) && checks.chip.includes("f=country%3A" + cc));
     await c("afterFilter", `document.querySelector('[data-tile=visitors] .v').textContent + ' focus=' + (document.activeElement.dataset.key||document.activeElement.tagName)`);
-    expect("afterFilter", /focus=US/.test(checks.afterFilter));
-    await shot("1m-filtered-light", false);
+    expect("afterFilter", checks.afterFilter.endsWith("focus=" + cc));
+    await shot(`${data}-filtered-light`, false);
     await c("selRow", `[...document.querySelectorAll('.row.sel')].map(r=>r.dataset.key+' pressed='+r.getAttribute('aria-pressed')).join(',')`);
-    expect("selRow", checks.selRow === "US pressed=true");
+    expect("selRow", checks.selRow === cc + " pressed=true");
     await b.evalJs(`document.querySelector('.row.sel').click()`); await settle();
     await c("toggleOff", `document.querySelectorAll('.chip').length`);
     expect("toggleOff", checks.toggleOff === 0);
@@ -93,10 +99,13 @@ try {
     await c("p30", `document.querySelectorAll('.plot .bar').length`);
     expect("p30", checks.p30 === 30);
     // show more -> dialog with search
-    await b.evalJs(`(()=>{const m=document.querySelector('[data-more=path]'); m.focus(); m.click();})()`);
+    // (a list of <= 10 rows has no "Show all" link: open the sheet by its URL then)
+    const hasMore = await b.evalJs(`!!document.querySelector('[data-more=path]')`);
+    if (hasMore) await b.evalJs(`(()=>{const m=document.querySelector('[data-more=path]'); m.focus(); m.click();})()`);
+    else { await goto(b, url("&p=30d&v=path")); await settle(); }
     await until(b, `document.querySelectorAll('dialog.more .row').length > 0`);
     await c("dialog", `document.querySelector('dialog.more').open + ' rows=' + document.querySelectorAll('dialog.more .row').length + ' ' + document.querySelector('dialog.more .count').textContent + ' focus=' + document.activeElement.type`);
-    await shot("1m-more-light", false);
+    await shot(`${data}-more-light`, false);
     await b.evalJs(`(()=>{const i=document.querySelector('dialog.more input'); i.value=${JSON.stringify(term)}; i.dispatchEvent(new Event('input',{bubbles:true}));})()`);
     await sleep(400);
     await c("search", `document.querySelector('dialog.more .count').textContent + ' first=' + document.querySelector('dialog.more .row .k')?.textContent`);
@@ -107,23 +116,23 @@ try {
       await sleep(150);
     }
     await c("dialogClosed", `!document.querySelector('dialog.more') + ' focus=' + (document.activeElement.dataset.more||document.activeElement.tagName)`);
-    expect("dialogClosed", /^true focus=path/.test(checks.dialogClosed));
+    expect("dialogClosed", hasMore ? /^true focus=path/.test(checks.dialogClosed) : /^true/.test(checks.dialogClosed));
     // escaping: the XSS path renders as text
     await c("escaping", `!document.querySelector('.row img') && [...document.querySelectorAll('.row .k')].some(k=>k.textContent.includes('<img'))`);
     // empty + error states
     await goto(b, url("&p=7d", "1893456000000000")); await settle(); // 2030: nothing yet
     await c("empty", `document.querySelector('.banner')?.textContent + ' / none=' + document.querySelectorAll('.none').length + ' / deltas=' + [...document.querySelectorAll('.delta')].map(d=>d.textContent).join(',')`);
     expect("empty", /No visitors/.test(checks.empty));
-    await shot("1m-empty-light", false);
+    await shot(`${data}-empty-light`, false);
     const failing = await b.cdp("Page.addScriptToEvaluateOnNewDocument", { source: `(() => { const f = window.fetch; let n = 0;
       window.fetch = (u, o) => String(u).includes("/api/v1/overview") && n++ === 0 ? Promise.resolve(new Response("{}", { status: 503 })) : f(u, o); })()` });
     await goto(b, url()); await until(b, `!!document.querySelector('.banner.error')`);
     await b.cdp("Page.removeScriptToEvaluateOnNewDocument", { identifier: failing.identifier });
     await c("error", `document.querySelector('.banner.error').textContent`);
-    await shot("1m-error-light", false);
+    await shot(`${data}-error-light`, false);
     await b.evalJs(`document.querySelector('.banner.error .btn').click()`); await settle();
     await c("retry", `!document.querySelector('.banner.error') && document.querySelectorAll('.list .row').length`);
-    expect("retry", checks.retry >= 10);
+    expect("retry", checks.retry >= (data === "prod" ? 1 : 10));
     // ?v= opens the "Show all" sheet on load; closing it drops v from the URL
     await goto(b, url("&v=ref_host")); await settle();
     await until(b, `document.querySelectorAll('dialog.more .row').length > 0`);

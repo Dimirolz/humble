@@ -1,7 +1,8 @@
 // Builds ./public: the dashboard, the tracker (and the Wasm core for browser compute).
-//   node scripts/build-dashboard.mjs [--prefix /_a] [--ui solid|thin] [--inline] [--compute browser] [--with-browser]
+//   node scripts/build-dashboard.mjs [--prefix /_a] [--ui solid|thin] [--no-inline] [--compute browser] [--with-browser]
 // --ui solid (default, v0.4): the SolidJS dashboard in dashboard-solid/ (vite), on the API v1 (/api/v1/*,
-// src/core/v1.ts). --inline puts its JS and CSS into index.html (one request less; Slow 4G).
+// src/core/v1.ts), its JS and CSS inlined into index.html (2 requests per cold load: the page and the
+// overview; --no-inline keeps index.html + assets/*.js|css).
 // --ui thin: the v0.3 dashboard in dashboard/ (esbuild) on /api/query.
 // --compute browser builds the browser-compute dashboard (dashboard/main-browser.ts + hbcore.wasm: the
 // Wasm core runs in the page); the default is the thin one (dashboard/main.ts: the server computes, no Wasm).
@@ -29,7 +30,7 @@ if (!["server", "browser"].includes(compute)) throw new Error(`bad --compute ${c
 const ui = process.argv.includes("--ui") ? process.argv[process.argv.indexOf("--ui") + 1] : compute === "browser" ? "thin" : "solid";
 if (!["solid", "thin"].includes(ui)) throw new Error(`bad --ui ${ui}`);
 if (ui === "solid" && compute === "browser") throw new Error("--compute browser needs --ui thin");
-const inline = process.argv.includes("--inline");
+const inline = ui === "solid" && !process.argv.includes("--no-inline"); // Slow 4G cold 1.22 s inlined vs 1.40 s split
 const top = join(root, "public");
 const pub = prefix ? join(top, prefix) : top;
 rmSync(top, { recursive: true, force: true }); // only what this script builds gets uploaded as assets
