@@ -147,6 +147,8 @@ const lateN = arg("--late", 0);
 const late = new Set<number>();
 while (late.size < Math.min(lateN, cut)) late.add(Math.floor(rand() * cut));
 let evictedBeforeLate = 0;
+const raceQ = arg("--race-query", 0);
+let raceRuns = 0, raceStale = 0, raceDiffs = 0;
 for (let i = 0; i < cut; ) {
   const n = 1 + Math.floor(rand() * 300);
   await feed(lines.slice(i, Math.min(cut, i + n)).filter((_, j) => !late.has(i + j)));
@@ -165,9 +167,57 @@ if (late.size) {
   for (const sl of logs.values()) await sl.advanceTo(Math.floor((lines[cut - 1]?.ts ?? 0) / 1000) + 3 * 3_600_000);
   for (const q of qs0) if (logs.has(q.site)) await get(q.site).query(q.site, [q], { useRollups }).then((r) => midSeen.set(q.id, { etag: r.results[0].etag, rows: JSON.stringify(r.results[0].rows) })).catch(() => {});
   for (const sl of logs.values()) evictedBeforeLate += sl.st.meter.fxc_evicted;
-  await feed([...late].sort((a, b) => a - b).map((i) => lines[i]));
+  const lateEvs = [...late].sort((a, b) => a - b).map((i) => lines[i]);
+  if (!raceQ) await feed(lateEvs);
+  // --race-query P: a cold query and a compaction interleave at the query's yield points. The query takes
+  // its snapshot with a day sealed; while it yields between block groups, late events for that day arrive
+  // and forced steps cut a part and re-seal it (the commits evict the day's entries), then the query
+  // stores the blocks it computed from the old segments. Those entries must never be served: the same
+  // query is asked again (cache on) and compared with a cache-free answer.
+  else for (let i = 0; i < lateEvs.length; i += 10) {
+    let j = i + 1;
+    while (j < Math.min(lateEvs.length, i + 10) && siteOf(lateEvs[j]) === siteOf(lateEvs[i])) j++;
+    const evs = lateEvs.slice(i, j); // a same-site run
+    i = j - 10;
+    const site = siteOf(evs[0]);
+    const cands = qs0.filter((q: any) => q.site === site && q.from <= evs[0].ts && evs[0].ts < q.to);
+    if (!logs.has(site) || !cands.length || rand() >= raceQ) {
+      await feed(evs);
+      continue;
+    }
+    const q = cands[Math.floor(rand() * cands.length)];
+    const sl = get(site);
+    (sl.st as any).sql.exec("DELETE FROM fxc");
+    sl.st.dropCache();
+    let bg: Promise<unknown> = Promise.resolve();
+    setTimeout(() => (bg = (async () => { await feed(evs); await sl.compact(undefined, 8, true, false); })()), 0);
+    await sl.query(site, [q], { useRollups }).catch(() => {});
+    await new Promise((r) => setTimeout(r, 0));
+    await bg;
+    raceRuns++;
+    const days = await sl.st.getDays(site, -1e9, 1e9);
+    for (const e of (sl.st as any).sql.exec("SELECT day, segs FROM fxc WHERE idx = 0").toArray()) {
+      const r = days.find((x) => x.day === e.day);
+      if (!r || !String(e.segs).split(",").every((k) => r.segs.some((g) => g.k === k))) raceStale++;
+    }
+    try {
+      const a = await sl.query(site, [q], { useRollups });
+      sl.st.fxcOn = false;
+      sl.st.dropCache();
+      const b = await sl.query(site, [q], { useRollups });
+      if (JSON.stringify(a.results[0].rows) !== JSON.stringify(b.results[0].rows)) raceDiffs++;
+    } catch (e: any) {
+      if (!/core|query|filter|group|bad|unknown/i.test(String(e?.message))) throw e;
+    } finally {
+      sl.st.fxcOn = fxcOn;
+    }
+    // the daily sweep: the stale entries go (the final orphan check expects none)
+    await sl.st.maintain(days);
+  }
 }
 let end = Math.floor((lines[cut - 1]?.ts ?? 0) / 1000) + flushMs + 1;
+// late events arrive at the virtual clock (hours after the last main event): the liveness deadlines count from there
+if (late.size) for (const sl of logs.values()) end = Math.max(end, sl.stats().vnow + flushMs + 1);
 for (const sl of logs.values()) await sl.advanceTo(end);
 faults = false;
 // liveness, with alarms alone (before the owner's forced drain below, which would hide it): T after the
@@ -289,6 +339,8 @@ if (fxMode === "do") {
     }
   }
   if (late.size && fxc.evicted === evictedBeforeLate) throw new Error("block cache: late events evicted nothing");
+  if (raceQ && !raceStale) throw new Error(`block cache: --race-query ran ${raceRuns} races and none stored a stale block`);
+  if (raceDiffs) throw new Error(`block cache: ${raceDiffs} answers after a query/compaction race differ from a cache-free answer`);
   if (cacheDiffs || notSame || fxc.orphans || staleEtags) throw new Error(`block cache: ${cacheDiffs} cold/warm diffs, ${notSame} etags not same, ${staleEtags} stale etags, ${fxc.orphans} orphan entries`);
 }
 const tot: any = { requests: 0, alarms: 0, flushes: 0, set_alarms: 0, wakes: 0, rows_written: 0 };
@@ -296,4 +348,4 @@ for (const sl of logs.values()) {
   const s = sl.stats();
   tot.requests += s.requests; tot.alarms += s.alarms; tot.flushes += s.flushes; tot.set_alarms += s.set_alarms; tot.wakes += s.wakes; tot.rows_written += s.sql.rows_written;
 }
-console.error(JSON.stringify({ variant, lossless, ...(fxMode === "do" ? { fxc, midRuns } : {}), submitted, acked, lost, lost_by_restart: lostByRestart, flush_errors: flushErrors, counted, restarts, crashes, steps: acts, ...tot, ...paths, ingest_compact_ms: Math.round(t1 - t0) }));
+console.error(JSON.stringify({ variant, lossless, ...(fxMode === "do" ? { fxc, midRuns, ...(raceQ ? { raceRuns, raceStale, raceDiffs } : {}) } : {}), submitted, acked, lost, lost_by_restart: lostByRestart, flush_errors: flushErrors, counted, restarts, crashes, steps: acts, ...tot, ...paths, ingest_compact_ms: Math.round(t1 - t0) }));

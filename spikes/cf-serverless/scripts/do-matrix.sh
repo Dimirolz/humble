@@ -28,6 +28,7 @@ for v in A B; do
   run q320 exp --variant $v --fx do --mid 0.2 --fxc-max-bytes 300000 "$@"
   run q320 exp --variant $v --fx do --no-rollups --part 20 --merge 50 --fanout 2 "$@"
   run qb400 expb --variant $v --fx do --late 300 --tail 2500 --tail-steps 3 --part 20 --merge 50 --fanout 2 "$@"
+  run qb400 expb --variant $v --fx do --late 300 --race-query 0.5 --yield-events 1 --tail 2500 --tail-steps 3 --part 20 --merge 50 --fanout 2 "$@"
   run qc expc --variant $v --fx do --late 200 --tail 2500 --tail-steps 5 --chunk 4096 --part 7 --merge 30 --fanout 3 "$@"
   run qf expf --variant $v --fx do --late 200 --mid 0.2 --tail 2500 --tail-steps 5 --chunk 4096 --part 7 --merge 30 --fanout 3 "$@"
   run qf expf --variant $v --fx do --no-prefer --tail 2500 --tail-steps 3 --part 20 --merge 50 --fanout 2 "$@"

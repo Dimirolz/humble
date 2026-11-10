@@ -92,7 +92,9 @@ def run_diff(spike):
         if c.returncode != 0: out.append(f"{qf}{extra}: {last}")
     # the DO query path: SiteLog.query over node:sqlite, the block cache, etags
     for qf, exp, extra in [("qf", "expf", "--late 200 --mid 0.3 --yield-events 300 --tail 2500 --tail-steps 5 --chunk 4096 --part 7 --merge 30 --fanout 3"),
-                           ("q320", "exp", "--mid 0.3 --late 200 --tail 300 --part 20 --merge 50 --fanout 2")]:
+                           ("q320", "exp", "--mid 0.3 --late 200 --tail 300 --part 20 --merge 50 --fanout 2"),
+                           # a cold query yields while late events re-seal its days: the stale blocks it stores must never be served
+                           ("qb400", "expb", "--late 300 --race-query 0.5 --yield-events 1 --tail 2500 --tail-steps 3 --part 20 --merge 50 --fanout 2")]:
         r = sh(f"cd {spike} && timeout 300 node scripts/do-diff.ts {D}/ev20k.jsonl {D}/{qf}.json {W}/out.json --fx do {extra}")
         if r.returncode != 0:
             out.append(f"do {qf}{extra}: crash {r.stderr.strip().splitlines()[-1][:160] if r.stderr.strip() else ''}"); continue
