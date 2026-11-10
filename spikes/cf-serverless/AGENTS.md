@@ -38,8 +38,14 @@ store tokens.
   `scripts/worker-diff.sh` runs the Worker + Chrome differential from a frozen copy
 - `src/adapters/cloudflare/`: D1 (log, manifest m_state/m_days, salts) + R2 (segments) storage, worker entry
   (per-minute cron = one compaction step; `/api/o/` Range reads via the Cache API); `migrations/`: D1 schema
-- `dashboard/`: SPA; `store.ts` is the normalized client cache (IndexedDB chunks, decoded-chunk LRU, result cache,
-  sync by manifest version + tail diff); every view runs the Wasm in the browser unless "compute on the Worker"
+- Queries in the DO (napkin/DOCOMPUTE.md): `src/core/serve.ts` (`serveQueries`: etags, `have` ->
+  `{same}`, rt/meta in one request) runs in `SiteLog.query`; the Worker forwards `/api/query` and `/api/realtime`
+  over RPC. Block cache: table `fxc` in `src/adapters/do/storage.ts` (evicted in `commit`, swept in `maintain`,
+  ≤ FX_CACHE_PER_DAY puts a day). `scripts/do-diff.ts --fx do [--mid P --late N]` is its differential
+- `dashboard/`: SPA. Default build (`scripts/build-dashboard.mjs`, Cloudflare): thin, no Wasm (`main.ts` +
+  `remote.ts`: results by etag in IndexedDB). `--compute browser` (`main-browser.ts` + `local.ts` + `store.ts`, the
+  normalized chunk cache running the Wasm in the browser) is kept for targets without a DO; `--with-browser`
+  ships it as `browser.html` too (the differential uses it)
 - `tracker/script.js`: the tracker (~0.6 KB gz); `demo-blog/`: fake blog for the local proof
 - `oracle/`: Go v3 reference + generator + differential (`cforacle`); `scripts/local-proof.sh`: end-to-end check;
   `scripts/worker-load.ts`: event-clock replay into a test-mode Worker; `scripts/browser-diff.mjs`: Chrome differential

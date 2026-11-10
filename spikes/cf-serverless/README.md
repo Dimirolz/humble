@@ -235,6 +235,27 @@ Checks: 0 diffs vs Go v3 in Node, `do-matrix` (both variants), Worker and Chrome
 filter-heavy qf400 set; 39/44 mutants caught; local e2e 9 / 3 / 3 / 1, with a filtered view through
 `/api/fx` matching the v0.3 path.
 
+## All queries in the DO (not deployed)
+The site's Durable Object computes every view and agent query (`POST /api/query`, `src/core/serve.ts`):
+filter-set blocks first (unfiltered too), a block cache for sealed days in the DO's SQLite (evicted when a
+day's segments change, ≤ 2,000 puts a day), and per-query etags so a reload gets `{same: true}`. The
+Cloudflare dashboard is thin: **12.3 KB / 5.2 KB gz, no Wasm** (was 25.9 KB + 345.6 KB Wasm, ~146 KB gz);
+it keeps results in IndexedDB. The browser-compute dashboard stays buildable (`--compute browser`).
+Details: [napkin/DOCOMPUTE.md](napkin/DOCOMPUTE.md).
+
+| 1M pv/month, cold 30-day view | v0.3 | filter blocks | DO compute |
+|---|---|---|---|
+| default: bytes / requests | 2.88 MB / 41 | 2.39 MB / 5 | 4.9 KB / 1 |
+| default: unthrottled / Slow 4G | 1.54 / 22.3 s | 1.06 / 18.0 s | 1.00 / 3.30 s |
+| country = DE: bytes / requests | 12.8 MB / 386 | 0.99 MB / 4 | 4.3 KB / 1 |
+| country = DE: unthrottled / Slow 4G | 8.8 / 94 s | 1.4 / 10.7 s | 0.62 / 3.13 s |
+| warm reload, Slow 4G | ~4 s | ~4.5 s | 2.35 s (cached drawn at 1.7 s) |
+| DO wall per view: first cold / second browser / warm | 0 | ~0.2 s (filtered) | 0.66 s / 0.10 s / 7 ms |
+
+At 10M (7 days) the first cold view costs the DO ~2 s, a second browser ~0.3 s. Free ceiling with views:
+N ≈ (100,000 − Q) / 41.2k × 1M pv/month for Q dashboard + agent requests a day (Q = 1,000: 2.40M);
+DO GB-s and rows written (cache ≤ ~4.1k rows a day) stay far below their limits.
+
 ## Free plan ceiling (v0.2, D1)
 **N ≈ 1.2M pageviews/month; D1 rows written hit 100k/day first.** Each event costs two writes: the log
 insert and its trim. Next is Worker requests (100k/day, one per event) at ~2.4M. D1 reads, R2 operations,
