@@ -42,7 +42,11 @@ store tokens.
   `{same}`, rt/meta in one request) runs in `SiteLog.query`; the Worker forwards `/api/query` and `/api/realtime`
   over RPC. Block cache: table `fxc` in `src/adapters/do/storage.ts` (evicted in `commit`, swept in `maintain`,
   ≤ FX_CACHE_PER_DAY puts a day). `scripts/do-diff.ts --fx do [--mid P --late N]` is its differential
-- `dashboard/`: SPA. Default build (`scripts/build-dashboard.mjs`, Cloudflare): thin, no Wasm (`main.ts` +
+- `dashboard-solid/`: the v0.4 dashboard (SolidJS, vite), the default Cloudflare build (inlined into
+  `public/_a/index.html`). API v1: `src/core/v1.ts` (`SiteLog.v1`, routes in `src/adapters/cloudflare/do.ts`), contract
+  `dashboard-solid/CONTRACT.md`; checks: `scripts/v1-ref.mjs` (reference) + `do-diff --v1`, `v1-http.mjs`, `v1-browser.mjs`,
+  `dashboard-solid/bench/smoke.mjs --base URL --now µs`; measurement `scripts/v04-measure.mjs`; cutover `docs/CUTOVER-v04.md`
+- `dashboard/`: the v0.3 SPA (`--ui thin`). Its build (`scripts/build-dashboard.mjs`, Cloudflare): thin, no Wasm (`main.ts` +
   `remote.ts`: results by etag in IndexedDB). `--compute browser` (`main-browser.ts` + `local.ts` + `store.ts`, the
   normalized chunk cache running the Wasm in the browser) is kept for targets without a DO; `--with-browser`
   ships it as `browser.html` too (the differential uses it)

@@ -1,7 +1,9 @@
 # humble dashboard design (SolidJS)
 
 This is the real dashboard. Pirsch, Umami and Fathom shaped what it shows; Cloudflare's Kumo shaped how it looks (see NOTICE).
-It is mobile first and runs on fixtures, behind a small adapter so it can be wired to the DO API later.
+It is mobile first. Now (branch spikes/cf-v04) it is the Cloudflare build of humble, wired to the
+API v1 in the site's Durable Object (`src/data/adapter.ts`; `scripts/build-dashboard.mjs` builds it into `public/_a/`).
+Smoke checks against a running Worker: `node bench/smoke.mjs --base http://127.0.0.1:8797/_a/ --now <µs> --data 1m|prod`.
 - Research: `RESEARCH.md`; screenshots of the three demos and of the current live dashboard are in `research/`.
 - Data contract for the DO: `CONTRACT.md` and `src/data/contract.ts`.
 

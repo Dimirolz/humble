@@ -5,13 +5,15 @@
 # layout (wrangler.jsonc, DO log; assets under /_a/; --with-browser adds the browser-compute build the
 # filtered-view check compares with):
 #   npm run build:prod -- --with-browser && node napkin/build.mjs --prefix /_a
+# v0.4: the dashboard at /_a/ is the Solid one on the API v1 (checked against /api/query here);
+# the filtered-view check below still runs the older measurement page (napkin.html: the DO and the browser build).
 # v0.2 D1 mode (wrangler.d1.jsonc; assets at the root): PREFIX= sh scripts/local-proof.sh after
 #   npm run build:dashboard && node napkin/build.mjs
 # Drives headless Chrome (agent-browser) on desktop and phone viewports through the fake blog with
 # referrers, UTMs, SPA navigations, back button and a custom event; checks bot filtering and the site
 # allow-list; runs the cron and the compaction steps (part, seal, R2 object); prints what the API reports,
-# loads the dashboard's default view in headless Chrome (one POST /api/query, computed in the site's DO;
-# warm: etags from IndexedDB), a filtered view both ways (the DO, and the browser-compute Store + Wasm),
+# loads the dashboard in headless Chrome (cold: the page + one POST /api/v1/overview; warm: etag `same`), checks
+# the API v1 against /api/query, a filtered view both ways (the DO, and the browser-compute Store + Wasm),
 # and takes a phone-width dashboard screenshot.
 set -e
 TOKEN=${TOKEN:-test-token}
@@ -86,9 +88,13 @@ curl -s -X POST $W/api/query -H "authorization: Bearer $TOKEN" --data "{\"querie
 
 TODAY=$(TZ=$(curl -s "$W/api/config" -H "authorization: Bearer $TOKEN" | node -pe 'JSON.parse(require("fs").readFileSync(0)).tz') date +%F)
 show() { node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{for(const l of s.trim().split("\n")){const x=JSON.parse(l);const m=x.meter??{};console.log(x.phase.padEnd(5),x.error??"",JSON.stringify({pv:x.totals?.pageviews,vis:x.totals?.visitors,ses:x.totals?.sessions,ev:x.totals?.events,bytes:m.bytes,requests:m.requests,computed:m.computed,same:m.same,ranges:m.rangeRequests,fx:m.fxRequests}))}})'; }
-echo "== the dashboard's default view: one POST /api/query computed in the site's DO (warm: etags from IndexedDB)"
+echo "== the dashboard (Solid, API v1): cold = the page + one POST /api/v1/overview (config and realtime ride along); warm: etag same"
 budget
-node napkin/run.mjs "$CHROME" "$W$P" '[{"q":"path=do&days=1&end='"$TODAY"'&site=dimailin.com","net":"none","cpu":1,"warm":1}]' 1 | show
+node scripts/v04-measure.mjs "$CHROME" "$W$P" '[{"q":"p=today","net":"none","warm":1}]' 1 | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{for(const l of s.trim().split("\n")){const x=JSON.parse(l);console.log(x.phase.padEnd(5),x.error??"",JSON.stringify({drawn_ms:x.drawn_ms,held_ms:x.held_ms,bytes:x.bytes,requests:x.requests,urls:x.urls}))}})'
+echo "== API v1 = /api/query (today, 7d, 30d overviews, lists, realtime; the server's clock) and 400s"
+node -e 'const now=Date.now()*1000, tz=process.argv[1], site="dimailin.com"; const c=[]; for (const p of ["today","7d","30d"]) { c.push({id:"o"+p,site,tz,now,kind:"overview",body:{period:p,filters:[]}}); c.push({id:"l"+p,site,tz,now,kind:"list",body:{period:p,filters:[],dim:"path",limit:200,search:""}}); } c.push({id:"rt",site,tz,now,kind:"realtime",body:{}}); require("fs").writeFileSync(process.argv[2], JSON.stringify(c));' \
+  "$(curl -s "$W/api/v1/config" -H "authorization: Bearer $TOKEN" | node -pe 'JSON.parse(require("fs").readFileSync(0)).tz')" $TMP/v1cases.json
+node scripts/v1-http.mjs "$W" $TMP/v1cases.json $TMP/v1out.json --token "$TOKEN" --query-check
 echo "== a filtered view (path = /): computed in the DO, and in the browser (Store + Wasm: blocks from /api/fx)"
 budget
 node napkin/run.mjs "$CHROME" "$W$P" '[{"q":"path=do&days=7&end='"$TODAY"'&site=dimailin.com&f=path:/","net":"none","cpu":1,"warm":0}]' 1 | show
@@ -96,5 +102,5 @@ budget
 node napkin/run.mjs "$CHROME" "$W$P" '[{"q":"path=browser&days=7&end='"$TODAY"'&site=dimailin.com&f=path:/","net":"none","cpu":1,"warm":0}]' 1 | show
 echo "== phone-width dashboard screenshot -> docs/dashboard-phone.png"
 budget
-node scripts/cdp-phone.mjs "$CHROME" "[[\"goto\",\"$W/#token=$TOKEN\"],[\"wait\",3000]]" "$PWD/docs/dashboard-phone.png"
+node scripts/cdp-phone.mjs "$CHROME" "[[\"goto\",\"$W$P/?p=7d#token=$TOKEN\"],[\"wait\",3000]]" "$PWD/docs/dashboard-phone.png"
 rm -rf $TMP

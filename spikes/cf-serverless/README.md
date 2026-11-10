@@ -266,6 +266,52 @@ DO GB-s and rows written (cache ≤ ~4.1k rows a day) stay far below their limit
 Checks: 0 diffs vs Go v3 in Node (`do-matrix`, 36/36, with query/compaction races around the cache), Worker
 and Chrome (43/43, thin and browser-compute builds); 47/52 mutants caught (all 8 new); local e2e 9 / 3 / 3 / 1.
 
+## v0.4 candidate: the Solid dashboard on the API v1 (not deployed)
+Branch `spikes/cf-v04`. The Cloudflare build (`npm run build:prod`) is now the SolidJS dashboard
+(`dashboard-solid/`, from spikes/dashboard-design), with its JS and CSS inlined into `public/_a/index.html`. The
+old thin dashboard is `--ui thin` (and `thin.html` with `--with-browser`); browser compute is
+`--compute browser`.
+
+API v1 (`src/core/v1.ts`, contract `dashboard-solid/CONTRACT.md`):
+- `GET /api/v1/config`, `POST /api/v1/overview`, `POST /api/v1/list`, `GET /api/v1/realtime`;
+- each call is 1 Worker + 1 DO request; config is answered in the Worker. The Worker validates (400 before any
+  DO request), and the DO plans the call into `/api/query` queries through `serveQueries` (day blocks, the
+  block cache, etags), so v1 and `/api/query` cannot disagree;
+- the overview = tiles, both series, 10 top lists (+ distinct-key counts), with config and realtime riding
+  along, one combined etag (`have` -> `{same: true}`);
+- `index.html` starts the overview request before the JS runs. The browser keeps the last 24 overviews in
+  localStorage, draws the kept copy at once and revalidates it by etag;
+- realtime polls every 30 s while the tab is visible, every 5 min after 10 min without input.
+
+| 1M, 30-day view, Tbilisi (same machine and state) | thin dashboard | v0.4 Solid (inlined) | v0.4 split JS/CSS |
+|---|---|---|---|
+| cold: requests / bytes | 6 / 16.1 KB (+ config) | **2 / 29.0 KB** (page 25.8 + overview 3.2) | 5 / 30.0 KB |
+| cold drawn: none / Fast 4G / Slow 4G | 0.38 / 1.17 / 3.32 s | **0.15 / 0.39 / 1.22 s** | 0.18 / 0.46 / 1.40 s |
+| warm: requests / bytes | 4 / 2.3 KB | **2 / 0.8 KB** | 4 / 1.3 KB |
+| warm drawn: none / Fast 4G / Slow 4G | 0.09 / 0.72 / 2.36 s | 0.12 / 0.38 / 1.18 s | 0.12 / 0.44 / 1.26 s |
+| warm: kept copy on screen, Slow 4G | 1.75 s | **0.67 s** | 1.20 s |
+| DO wall per view: first cold / 2nd browser / warm | 658 / 100 / 7 ms | 713 / 60 / 3 ms | same |
+| DE / path / today, cold Slow 4G | 3.13 / 3.27 / 3.16 s (before) | 1.38 / 1.39 / 1.40 s (split build) | |
+
+Free budget: dashboard use costs Q Worker requests a day (and as many DO requests). The ceiling is
+N ≈ (100,000 − Q) / 41.2k × 1M pv/month (Worker requests bind; the DO's ingest share is 38.1k per 1M).
+- a dashboard visit = 1 request (the overview) + 1 per period/filter change + 1 per "Show all" search;
+- a tab left visible and idle all day: ~306 polls (20 in the first 10 min, then 12/h); the thin dashboard: 2,880;
+- a tab actively watched for an hour: 120 polls.
+
+| Q a day | 0 | 1,000 (owner, a few visits) | 3,000 (10 idle tabs open all day) | 10,000 | 30,000 |
+|---|---|---|---|---|---|
+| ceiling | 2.43M | 2.40M | 2.35M | 2.18M | 1.70M |
+
+Gate: v1 vs Go v3 through an independent reference (`scripts/v1-ref.mjs`):
+- Node (`do-diff --v1`, in do-matrix), the Worker (`scripts/v1-http.mjs`, also vs `/api/query`, etags, 400s)
+  and Chrome through the dashboard's adapter (`scripts/v1-browser.mjs`): 0 diffs;
+- 9 v1 mutants in `core/tests/mutants.py`;
+- the 20 smoke checks (`dashboard-solid/bench/smoke.mjs`) on the 1M site and on a copy of production's shape
+  (`scripts/prod-shape.mjs`); `scripts/local-proof.sh`.
+
+Cutover runbook: `docs/CUTOVER-v04.md`. Phone shots: `docs/v04/`.
+
 ## Free plan ceiling (v0.2, D1)
 **N ≈ 1.2M pageviews/month; D1 rows written hit 100k/day first.** Each event costs two writes: the log
 insert and its trim. Next is Worker requests (100k/day, one per event) at ~2.4M. D1 reads, R2 operations,
