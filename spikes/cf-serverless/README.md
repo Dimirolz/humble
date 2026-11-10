@@ -146,6 +146,8 @@ sealed and every multi-shard closed day has a current day rollup.
 Mutation check (`core/tests/mutants.py`, 34 mutants in the core, the engine and the storage): **30 caught**.
 With the filter-set block mutants it is 44 mutants, **39 caught**; `fx-open-tail-other-days`
 (the core's own day filter on an open day's tail) is equivalent too, since both hosts pass only that day's records.
+With the DO-compute mutants (block cache, etags, yields) it is 52 mutants, **47 caught**; the
+5 survivors are the equivalent ones listed here.
 The 4 v0.3 survivors are equivalent under the host contract:
 - `slot-bucket-split-unchecked`: the offset check already covers it on 15-minute zones;
 - `merge-ignores-day`: the engine only sends one day's events to a merge;
@@ -260,6 +262,9 @@ Details: [napkin/DOCOMPUTE.md](napkin/DOCOMPUTE.md).
 At 10M (7 days) the first cold view costs the DO ~2 s, a second browser ~0.3 s. Free ceiling with views:
 N ≈ (100,000 − Q) / 41.2k × 1M pv/month for Q dashboard + agent requests a day (Q = 1,000: 2.40M);
 DO GB-s and rows written (cache ≤ ~4.1k rows a day) stay far below their limits.
+
+Checks: 0 diffs vs Go v3 in Node (`do-matrix`, 36/36, with query/compaction races around the cache), Worker
+and Chrome (43/43, thin and browser-compute builds); 47/52 mutants caught (all 8 new); local e2e 9 / 3 / 3 / 1.
 
 ## Free plan ceiling (v0.2, D1)
 **N ≈ 1.2M pageviews/month; D1 rows written hit 100k/day first.** Each event costs two writes: the log
