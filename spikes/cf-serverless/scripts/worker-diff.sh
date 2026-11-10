@@ -8,7 +8,9 @@
 #   3. the Worker's /api/query (cforacle worker): every query set, rollups on/off;
 #   4. headless Chrome (scripts/browser-diff.mjs): the thin dashboard (the DO computes; cold, then rows
 #      from IndexedDB by etag), and the browser-compute build (browser.html: Store + Wasm, batched reads
-#      and filter-set blocks, and the v0.3 path with --no-batch).
+#      and filter-set blocks, and the v0.3 path with --no-batch);
+#   5. the API v1 (scripts/v1-http.mjs): vs Go v3, vs /api/query, etags, 400s; and in Chrome
+#      (scripts/v1-browser.mjs): the Solid dashboard's adapter, cold, then warm from its etag cache.
 #   D=dir O=cforacle W=workdir [VARIANT=B] [CHROME=bin] sh scripts/worker-diff.sh
 set -e
 SPIKE=$(cd "$(dirname "$0")/.." && pwd)
@@ -20,7 +22,7 @@ mkdir -p "$W"
 rm -rf "$W/spike" "$W/state"
 mkdir -p "$W/spike"
 (cd "$SPIKE" && tar cf - --exclude=node_modules --exclude=.wrangler --exclude=core/target --exclude=public . ) | (cd "$W/spike" && tar xf -)
-ln -s "$SPIKE/node_modules" "$W/spike/node_modules"
+ln -s "$SPIKE/node_modules" "$W/spike/node_modules"; ln -s "$SPIKE/dashboard-solid/node_modules" "$W/spike/dashboard-solid/node_modules"
 cd "$W/spike"
 node scripts/build-dashboard.mjs --prefix /_a --with-browser >/dev/null
 setsid npx wrangler dev -c wrangler.do.jsonc --local --port "$PORT" --ip 127.0.0.1 --persist-to "$W/state" \
@@ -42,6 +44,15 @@ for spec in "q320 exp" "q320 exp -rollups=false" "qb400 expb" "qc expc" "qc expc
   r=$($O compare "$D/$e.json" "$W/w.json" | tail -1); echo "worker $q $*: $r"
   echo "$r" | grep -q '"diffs":0' || fail=1
 done
+# the dashboard API v1: 400 cases in the Worker's TZ (UTC), expected from Go v3 through scripts/v1-ref.mjs,
+# plus the same answers assembled from /api/query, etag `same` and 400s (scripts/v1-http.mjs)
+node scripts/v1-ref.mjs gen "$W/qvw.json" "$W/qvw-core.json" 400 17 "$D/ev20k.jsonl" UTC >/dev/null
+$O oracle -rows 20000 -queries "$W/qvw-core.json" -out "$W/qvw-core-exp.json" >/dev/null
+node scripts/v1-ref.mjs expect "$W/qvw.json" "$W/qvw-core-exp.json" "$W/expvw.json"
+r=$(node scripts/v1-http.mjs "$U" "$W/qvw.json" "$W/v1w.json" --query-check) || fail=1; echo "worker v1: $r"
+r=$(node scripts/v1-ref.mjs compare "$W/qvw.json" "$W/expvw.json" "$W/v1w.json") || fail=1; echo "worker v1 vs Go v3: $r"
+node scripts/v1-browser.mjs "$CHROME" "$U" "$W/qvw.json" "$W/v1b" || fail=1
+for p in cold warm; do r=$(node scripts/v1-ref.mjs compare "$W/qvw.json" "$W/expvw.json" "$W/v1b.$p.json") || fail=1; echo "chrome v1 $p vs Go v3: $r"; done
 for spec in "q320 exp" "q320 exp --no-rollups" "qb400 expb" "qc expc" "qf expf" "q320 exp --page browser.html" "qf expf --page browser.html" "qf expf --page browser.html --no-batch" "q320 exp --page browser.html --no-batch"; do
   set -- $spec; q=$1; e=$2; shift 2
   node scripts/browser-diff.mjs "$CHROME" "$U" "$D/$q.json" "$W/b" "$@" 2>&1 | grep '"pass"' | cut -c1-400

@@ -2,13 +2,29 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>humble · analytics</title>
 <meta name="color-scheme" content="light dark">
+<meta name="robots" content="noindex">
 <script>/* theme before first paint: saved choice, else the OS setting */
 document.documentElement.dataset.mode = localStorage.getItem("humble-theme") || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");</script>
-<script>/* Start the first data request now, in parallel with the JS download: one round trip less on a cold load.
-The fixture only has the default view precomputed; with the real API this is the overview POST for the URL's query
-(or the Worker embeds that JSON in this page). The adapter takes window.__boot if its query matches. ?noboot=1 turns it off. */
-(function () { var u = new URLSearchParams(location.search), skip = ["p", "f", "state", "fail", "noboot"].some(function (k) { return u.has(k); });
-  if (!skip && u.get("data") !== "real") window.__boot = { key: "7d|", data: fetch("./fixtures/1m/initial.json").then(function (r) { return r.json(); }) }; })();</script>
-<script type="module" src="./fake/api.js" vite-ignore></script>
+<script>/* Start the overview request for this URL's view now, in parallel with the JS download (one round trip less on a
+cold load). Same request as src/data/adapter.ts: the view, the etag of this browser's copy (warm: the answer is
+{same: true}), rt (the first realtime numbers ride along). The adapter takes window.__boot when its key matches. */
+(function () {
+  try {
+    var u = new URLSearchParams(location.search), h = new URLSearchParams(location.hash.slice(1));
+    if (u.has("noboot")) return;
+    var period = u.get("p") === "today" || u.get("p") === "30d" ? u.get("p") : "7d";
+    var filters = u.getAll("f").map(function (s) { var i = s.indexOf(":"); return { dim: s.slice(0, i), value: s.slice(i + 1) }; });
+    var key = JSON.stringify([u.get("site") || "", period, filters.map(function (f) { return [f.dim, f.value]; })]);
+    var held = JSON.parse(localStorage.getItem("humble-ov:" + key) || "null");
+    var token = h.get("token") || localStorage.getItem("humble-token");
+    var headers = { "content-type": "application/json" };
+    if (token) headers.authorization = "Bearer " + token;
+    var body = { period: period, filters: filters, rt: true, have: held ? held.etag : null };
+    if (u.get("site")) body.site = u.get("site");
+    if (u.get("now")) body.now = +u.get("now");
+    window.__boot = { key: key, data: fetch("./api/v1/overview", { method: "POST", headers: headers, body: JSON.stringify(body) })
+      .then(function (r) { return r.ok ? r.json() : { status: r.status }; }) };
+  } catch (e) {}
+})();</script>
 <script type="module" src="./src/main.tsx"></script>
 </head><body><div id="app"></div></body></html>

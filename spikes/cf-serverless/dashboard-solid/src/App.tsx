@@ -63,10 +63,14 @@ export function App() {
   async function load() {
     const my = ++seq, query = q();
     setBusy(true);
+    // first paint from this browser's copy of the same view (if any); the request below revalidates it by etag
+    const wasEmpty = !ov.v;
+    const held = wasEmpty ? api.peek?.(query) : null;
+    if (held) setOv("v", reconcile(held, { key: "key", merge: false }));
     try {
       const o = await api.overview(query);
       if (my !== seq) return; // a newer request started: drop this answer
-      const first = !ov.v;
+      const first = wasEmpty;
       // rows keep their DOM nodes (reconcile by key), so FLIP can slide the ones that changed rank, and cards slide
       // when a card above grows or shrinks
       flip(".lists .card", () => batch(() => { setOv("v", reconcile(o, { key: "key", merge: false })); setError(undefined); setBusy(false); }), "li");

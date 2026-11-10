@@ -2,7 +2,8 @@
 // date math (Intl parts, a 15-minute search for local midnight), its own buckets and list rules, straight from
 // dashboard-solid/CONTRACT.md. It turns v1 cases into core queries (answered by Go v3 or by /api/query) and
 // assembles the expected v1 answers from those rows.
-//   node scripts/v1-ref.mjs gen CASES.json QUERIES.json n seed [EVENTS.jsonl]  cases + their core queries
+//   node scripts/v1-ref.mjs gen CASES.json QUERIES.json n seed [EVENTS.jsonl] [ZONE,ZONE]  cases + their core
+//     queries (zones: default 5; a Worker has one configured TZ, so its case set uses that one)
 //   node scripts/v1-ref.mjs expect CASES.json ROWS.json EXPECTED.json      rows = [{id, rows|error}] (cforacle oracle)
 //   node scripts/v1-ref.mjs compare CASES.json EXPECTED.json ACTUAL.json   actual = [{id, answer|error}]
 import { readFileSync, writeFileSync } from "node:fs";
@@ -42,11 +43,11 @@ function rng(seed) {
   let s = seed >>> 0 || 1;
   return () => ((s = (Math.imul(s, 1103515245) + 12345) >>> 0) / 2 ** 32);
 }
-export function genCases(n = 400, seed = 7, evTs = []) {
+export function genCases(n = 400, seed = 7, evTs = [], zones = ZONES) {
   const r = rng(seed), pick = (a) => a[Math.floor(r() * a.length)];
   const cases = [];
   for (let i = 0; i < n; i++) {
-    const site = pick(SITES), tz = pick(ZONES), now = pick(NOWS) - Math.floor(r() * 3) * 7_200_000_000;
+    const site = pick(SITES), tz = pick(zones), now = pick(NOWS) - Math.floor(r() * 3) * 7_200_000_000;
     const period = pick(["today", "7d", "30d"]);
     const filters = [];
     const kind = i % 10 < 6 ? "overview" : i % 10 < 9 ? "list" : "realtime";
@@ -163,7 +164,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   const rd = (f) => JSON.parse(readFileSync(f, "utf8"));
   if (cmd === "gen") {
     const ev = process.argv[7] ? readFileSync(process.argv[7], "utf8").split("\n").filter(Boolean).map((l) => { const j = JSON.parse(l); return { ts: j.ts, site: JSON.parse(j.body).d }; }) : [];
-    const cases = genCases(c ? +c : 400, d ? +d : 7, ev);
+    const cases = genCases(c ? +c : 400, d ? +d : 7, ev, process.argv[8] ? process.argv[8].split(",") : ZONES);
     writeFileSync(a, JSON.stringify(cases));
     writeFileSync(b, JSON.stringify(cases.flatMap(queriesOf)));
     console.log(JSON.stringify({ cases: cases.length, queries: cases.flatMap(queriesOf).length }));

@@ -1,22 +1,112 @@
 import type { Adapter, Dim, ListPage, Overview, Query, Realtime, Config } from "./contract.ts";
 
-/** The adapter in use: the fixture one when public/fake/api.js loaded it, else HTTP against the DO API. */
-export function adapter(): Adapter {
+/** The adapter in use: the fixture one when a fixture script set it (spikes/dashboard-design), else the HTTP API. */
+export function adapter(): Adapter & { peek?(q: Query): Overview | null } {
   const fx = (window as unknown as { humbleFixture?: Adapter }).humbleFixture;
-  return fx ?? http(new URL("./api/v1/", location.href).href);
+  const a = fx ?? http(new URL("./api/v1/", location.href).href);
+  (window as unknown as { humbleApi: Adapter }).humbleApi = a; // the differential drives it (scripts/v1-browser.mjs)
+  return a;
 }
 
-/** HTTP adapter for the proposed endpoints (see CONTRACT.md). Not wired yet: the DO API is being built. */
-export function http(base: string): Adapter {
-  const post = async <T>(path: string, body: unknown): Promise<T> => {
-    const r = await fetch(base + path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
-    if (!r.ok) throw new Error(`The analytics API answered HTTP ${r.status}.`);
+/** the cache key of an overview: the site (?site=, "" = the Worker's first) and the query; index.html computes
+ * the same string for the early request */
+export const keyOf = (q: Query, site = "") => JSON.stringify([site, q.period, q.filters.map((f) => [f.dim, f.value])]);
+
+type Answer = Overview & { etag?: string; same?: boolean; config?: Config; realtime?: Realtime };
+interface Boot { key: string; data: Promise<Answer | { status: number }> }
+
+const STORE = "humble-ov:";
+const MAX_KEPT = 24;
+
+/**
+ * HTTP adapter for the API v1 (CONTRACT.md; src/core/v1.ts on the server). Each overview is kept in localStorage
+ * with its etag; the next request for the same view sends the etag, and the server answers {same: true} when
+ * nothing it reads changed (one small request on a warm load). The overview also carries the config and the
+ * first realtime numbers, so a cold load is one request; index.html starts that request before the JS runs.
+ */
+export function http(base: string): Adapter & { peek(q: Query): Overview | null; load(q: Query): Promise<Overview> } {
+  const u = new URLSearchParams(location.search);
+  const hash = new URLSearchParams(location.hash.slice(1));
+  if (hash.get("token")) {
+    localStorage.setItem("humble-token", hash.get("token")!);
+    history.replaceState(null, "", location.pathname + location.search);
+  }
+  const token = localStorage.getItem("humble-token");
+  const now = u.get("now") ? +u.get("now")! : undefined; // test mode: the server's clock for this page
+  const site = u.get("site") || undefined; // a Worker with several sites (SITES); default: the first one
+  const headers: Record<string, string> = { "content-type": "application/json", ...(token ? { authorization: "Bearer " + token } : {}) };
+  const fail = (status: number) => new Error(status === 401 ? "This dashboard needs a token (open it with #token=…)." : `The analytics API answered HTTP ${status}.`);
+  const req = async <T>(path: string, body?: unknown): Promise<T> => {
+    const qs = new URLSearchParams();
+    if (body === undefined && site) qs.set("site", site);
+    if (body === undefined && now !== undefined) qs.set("now", String(now));
+    const r = await fetch(base + path + (qs.size ? "?" + qs : ""), body === undefined ? { headers } : { method: "POST", headers, body: JSON.stringify({ ...(body as object), site, now }) });
+    if (!r.ok) throw fail(r.status);
     return r.json();
   };
+
+  let config: Config | undefined;
+  let waitConfig: ((c: Config) => void) | null = null;
+  const configP = new Promise<Config>((res) => (waitConfig = res));
+  let rider: { rt: Realtime; at: number } | null = null;
+  const take = (a: Answer) => {
+    if (a.config && !config) { config = a.config; waitConfig?.(a.config); }
+    if (a.realtime) rider = { rt: a.realtime, at: Date.now() };
+  };
+
+  const read = (k: string): { etag: string; data: Overview } | null => {
+    try { return JSON.parse(localStorage.getItem(STORE + k) || "null"); } catch { return null; }
+  };
+  const write = (k: string, etag: string, data: Overview) => {
+    try {
+      localStorage.setItem(STORE + k, JSON.stringify({ etag, data, t: Date.now() }));
+      const keys = Object.keys(localStorage).filter((x) => x.startsWith(STORE));
+      if (keys.length > MAX_KEPT) {
+        const old = keys.map((x) => [x, JSON.parse(localStorage.getItem(x)!).t as number] as const).sort((a, b) => a[1] - b[1]);
+        for (const [x] of old.slice(0, keys.length - MAX_KEPT)) localStorage.removeItem(x);
+      }
+    } catch { /* full or private mode: no cache */ }
+  };
+  const strip = (a: Answer): Overview => {
+    const { etag: _e, same: _s, config: _c, realtime: _r, stats: _st, ...o } = a as Answer & { stats?: unknown };
+    return o as Overview;
+  };
+  let first = true;
+  let firstDone: Promise<unknown> | null = null; // realtime() waits for the first overview's rider instead of a request
+
   return {
-    config: async () => (await fetch(base + "config")).json() as Promise<Config>,
-    overview: (q: Query) => post<Overview>("overview", q),
-    list: (q: Query, dim: Dim, opts) => post<ListPage>("list", { ...q, dim, ...opts }),
-    realtime: async () => (await fetch(base + "realtime")).json() as Promise<Realtime>,
+    config: async () => config ?? (first ? configP : req<Config>("config")),
+    peek: (q) => read(keyOf(q, site))?.data ?? null,
+    overview(q: Query) {
+      const p = this.load(q);
+      if (first && !firstDone) firstDone = p.catch(() => {});
+      return p;
+    },
+    async load(q: Query): Promise<Overview> {
+      const k = keyOf(q, site), held = read(k);
+      const boot = (window as unknown as { __boot?: Boot }).__boot;
+      let a: Answer;
+      if (boot && boot.key === k) {
+        (window as unknown as { __boot?: Boot }).__boot = undefined;
+        const b = await boot.data;
+        if ("status" in b && !("range" in b) && !("same" in b)) throw fail(b.status);
+        a = b as Answer;
+      } else a = await req<Answer>("overview", { period: q.period, filters: q.filters, rt: first, have: held?.etag ?? null });
+      first = false;
+      take(a);
+      if (!config) req<Config>("config").then((c) => { config = c; waitConfig?.(c); }, () => {});
+      if (a.same && held) return held.data;
+      if (a.same) return this.load(q); // the cache entry vanished meanwhile: ask again without the etag
+      const o = strip(a);
+      if (a.etag) write(k, a.etag, o);
+      return o;
+    },
+    list: (q: Query, dim: Dim, opts) => req<ListPage>("list", { period: q.period, filters: q.filters, dim, limit: opts.limit, search: opts.search ?? "" }),
+    async realtime() {
+      if (firstDone) { await firstDone; firstDone = null; }
+      if (rider && Date.now() - rider.at < 10_000) { const r = rider.rt; rider = null; return r; }
+      rider = null;
+      return req<Realtime>("realtime");
+    },
   };
 }
