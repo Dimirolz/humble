@@ -32,6 +32,11 @@ export interface ServeOpts {
   fx?: boolean;
   /** block misses are computed in groups of this many stored events, yielding in between (0: one go) */
   yieldEvents?: number;
+  /**
+   * one etag for the whole answer (the v1 dashboard API): hashOf(per-query etags) is returned as `etag`, and
+   * when it equals `haveAll` nothing is computed (every result `same`)
+   */
+  combined?: { hashOf: (etags: string[]) => string; haveAll?: string | null };
 }
 
 export interface ServedResult {
@@ -46,6 +51,8 @@ export interface ServeReply {
   stats: QueryStats | null;
   rt?: { totals: any; pages: any[]; now: number };
   meta?: { firstDay: number | null; lastDay: number | null; newest: number };
+  /** the combined etag (ServeOpts.combined) */
+  etag?: string;
 }
 
 /** FNV-1a, two 32-bit lanes (64 bits): an identity, not a security boundary */
@@ -94,8 +101,10 @@ export async function serveQueries(core: Core, st: Storage, site: string, qs: Qu
     };
   }
   const etags = qs.map((q) => queryEtag(q, useRollups, rows, tail));
-  const todo = qs.map((_, i) => i).filter((i) => !o.have || o.have[i] !== etags[i]);
+  const all = o.combined ? o.combined.hashOf(etags) : undefined;
+  const todo = all !== undefined && all === o.combined!.haveAll ? [] : qs.map((_, i) => i).filter((i) => !o.have || o.have[i] !== etags[i]);
   const out: ServeReply = { results: qs.map((q, i) => ({ id: q.id, etag: etags[i], same: true as const })), stats: null };
+  if (all !== undefined) out.etag = all;
   if (todo.length) {
     const r = await runQueries(core, src, todo.map((i) => qs[i]), { useRollups, fxPrefer: o.prefer, rows: { rows, logPos }, tail });
     todo.forEach((i, j) => (out.results[i] = { id: qs[i].id, etag: etags[i], rows: r.results[j].rows }));

@@ -7,6 +7,7 @@
 //   read endpoints    one RPC `session` per HTTP request (an RpcTarget: every call on it belongs to the
 //                     same billed request), the shared handlers run in the Worker over it;
 //   /api/o/<key>      variant A: R2 range stream (+ edge cache), no DO; variant B: one DO request.
+import { parseOverview, parseList, configOf, V1Error, type V1Req } from "../../core/v1.ts";
 import { DurableObject, RpcTarget } from "cloudflare:workers";
 import wasm from "../../../core/hbcore.wasm";
 import { Core, OP, CoreError } from "../../core/wasm.ts";
@@ -119,6 +120,17 @@ export class SiteLogDO extends DurableObject<Env> {
       return await sl.query(site, qs, o);
     } catch (e) {
       // the error class does not survive RPC: say it is the request's fault (400, not 500)
+      if (e instanceof CoreError && !/out of memory/.test(e.message)) return { badRequest: e.message };
+      throw e;
+    }
+  }
+
+  /** the dashboard API v1 (src/core/v1.ts): one DO request per call */
+  async v1(site: string, req: V1Req, tz: string, nowUs: number) {
+    const sl = await this.#log(site);
+    try {
+      return await sl.v1(site, req, tz, nowUs);
+    } catch (e) {
       if (e instanceof CoreError && !/out of memory/.test(e.message)) return { badRequest: e.message };
       throw e;
     }
@@ -384,7 +396,7 @@ async function siteOf(req: Request, url: URL, cfg: Config): Promise<string> {
       if (b.queries?.[0]?.site) return b.queries[0].site;
     } catch {}
   }
-  if ((url.pathname === "/api/fx" || url.pathname === "/api/read") && req.method === "POST") {
+  if ((url.pathname === "/api/fx" || url.pathname === "/api/read" || url.pathname.startsWith("/api/v1/")) && req.method === "POST") {
     try {
       const b = (await req.clone().json()) as { site?: string };
       if (typeof b.site === "string") return b.site;
@@ -451,7 +463,7 @@ export async function handleDo(req: Request, orig: Request, env: Env, ctx: Execu
   }
   if (path === "/api/health") return json({ ok: true, mode: "do", objects: env.OBJECTS === "do" ? "do" : "r2", core: core.call(OP.info, {}).json, testMode: cfg.testMode });
 
-  const READ_ONLY = new Set(["/api/config", "/api/realtime", "/api/query", "/api/bundle", "/api/manifest", "/api/fx", "/api/read"]);
+  const READ_ONLY = new Set(["/api/v1/config", "/api/v1/overview", "/api/v1/list", "/api/v1/realtime", "/api/config", "/api/realtime", "/api/query", "/api/bundle", "/api/manifest", "/api/fx", "/api/read"]);
   const isObject = path.startsWith("/api/o/");
   if (!(cfg.publicDashboard && (READ_ONLY.has(path) || isObject)) && !authed(req, cfg.ownerToken)) return json({ error: "unauthorized" }, 401);
   const site = await siteOf(req, url, cfg);
@@ -514,6 +526,28 @@ export async function handleDo(req: Request, orig: Request, env: Env, ctx: Execu
 
   // queries are computed in the site's object (the Worker stays light: parse, forward, answer)
   try {
+    // the dashboard API v1 (src/core/v1.ts, dashboard-solid/CONTRACT.md): validated here, computed in the DO
+    if (path.startsWith("/api/v1/")) {
+      const nocache = { "cache-control": "no-store" };
+      const clock = (v: number | null) => v ?? Date.now() * 1000;
+      if (path === "/api/v1/config" && req.method === "GET") return json(configOf(site, cfg.tz, clock(cfg.testMode && url.searchParams.has("now") ? +url.searchParams.get("now")! : null)), 200, nocache);
+      let r: V1Req;
+      try {
+        if (path === "/api/v1/overview" && req.method === "POST") r = parseOverview(await req.json(), cfg.testMode);
+        else if (path === "/api/v1/list" && req.method === "POST") r = parseList(await req.json(), cfg.testMode);
+        else if (path === "/api/v1/realtime" && req.method === "GET") {
+          const n = url.searchParams.get("now");
+          r = { kind: "realtime", now: cfg.testMode && n !== null && Number.isFinite(+n) ? +n : null };
+        } else return json({ error: "not found" }, 404);
+      } catch (e) {
+        if (e instanceof V1Error || e instanceof SyntaxError) return json({ error: (e as Error).message }, 400);
+        throw e;
+      }
+      const x = (await (stub(site) as any).v1(site, r, cfg.tz, clock(r.now))) as any;
+      if (x.badRequest) throw new BadRequest(x.badRequest);
+      if (!cfg.testMode) delete x.stats;
+      return json(x, 200, { ...nocache, "x-meter": JSON.stringify({ do_requests: 1 }) });
+    }
     if (path === "/api/query" && req.method === "POST") {
       const b = parseQueryBody(await req.json().catch(() => null), cfg);
       const t0 = Date.now();

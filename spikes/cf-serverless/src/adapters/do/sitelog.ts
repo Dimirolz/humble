@@ -16,6 +16,7 @@
 // hibernation happen at the virtual instants the real object would see, the SQL runs for real (so the
 // rows-read/written counters are the runtime's), and the billed duration is accounted from the request
 // lifetimes the policy implies (see Acct).
+import { planOverview, planList, realtimeOf, configOf, combinedEtag, type V1Req } from "../../core/v1.ts";
 import { Core, OP, CoreError } from "../../core/wasm.ts";
 import { Engine, type Facts, type StepStats } from "../../core/engine.ts";
 import type { Config, LogRecord, State } from "../../core/interfaces.ts";
@@ -342,7 +343,7 @@ export class SiteLog {
    * Dashboard and agent queries, computed here over the object's own storage (src/core/serve.ts): one
    * snapshot, filter-set blocks through the block cache (memory, then SQLite for sealed days).
    */
-  async query(site: string, qs: Query[], o: Pick<ServeOpts, "useRollups" | "have" | "rt" | "meta"> = {}): Promise<ServeReply> {
+  async query(site: string, qs: Query[], o: Pick<ServeOpts, "useRollups" | "have" | "rt" | "meta" | "combined"> = {}): Promise<ServeReply> {
     this.acct.requests++;
     this.acct.read_requests++;
     this.acct.query_requests++;
@@ -363,6 +364,28 @@ export class SiteLog {
       this.acct.query_wall_ms_max = Math.max(this.acct.query_wall_ms_max, wall);
       this.addActive(t0, this.o.virtual ? t0 + wall : this.now());
     }
+  }
+
+  /**
+   * The dashboard API v1 (src/core/v1.ts): the request is planned as queries and run by query() above, in one
+   * DO request. overview also carries the config and (rt) the realtime numbers, so a cold dashboard load is one
+   * request; with `have` = the etag of the answer the client holds, an unchanged overview is {same: true}.
+   */
+  async v1(site: string, req: V1Req, tz: string, nowUs: number): Promise<any> {
+    if (req.kind === "realtime") {
+      const r = await this.query(site, [], { rt: { now: nowUs } });
+      return realtimeOf(r.rt!);
+    }
+    if (req.kind === "list") {
+      const plan = planList(site, tz, nowUs, req);
+      const r = await this.query(site, plan.queries);
+      return { ...plan.assemble(r.results.map((x) => x.rows ?? [])), stats: r.stats };
+    }
+    const plan = planOverview(site, tz, nowUs, req.q);
+    const r = await this.query(site, plan.queries, { rt: req.rt ? { now: nowUs } : undefined, combined: { hashOf: combinedEtag, haveAll: req.have } });
+    const head = { etag: r.etag, config: configOf(site, tz, nowUs), ...(r.rt ? { realtime: realtimeOf(r.rt) } : {}), stats: r.stats };
+    if (r.etag === req.have) return { ...head, same: true };
+    return { ...head, ...plan.assemble(r.results.map((x) => x.rows ?? [])) };
   }
 
   // ---------------------------------------------------------------- virtual-time replay (test mode)

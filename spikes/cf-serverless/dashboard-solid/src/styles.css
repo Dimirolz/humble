@@ -1,0 +1,246 @@
+/* humble dashboard. Tokens follow Cloudflare Kumo's semantic scale (MIT, see NOTICE): canvas / base / recessed /
+   tint / fill surfaces, line + hairline rings, default / strong / subtle text, 8px cards, 6px controls, xs/sm
+   shadows, 12/13/14/16 px type. The accent is our own calm teal, not Kumo's blue or Cloudflare orange. */
+:root {
+  color-scheme: light;
+  --canvas: oklch(98.75% 0 0);
+  --base: #fff;
+  --recessed: oklch(96% 0 0);
+  --tint: oklch(97% 0 0);
+  --fill: oklch(92.2% 0 0);
+  --line: oklch(14.5% 0 0 / 0.1);
+  --hairline: oklch(93.5% 0 0);
+  --text: oklch(21% 0.006 285.9);
+  --strong: oklch(14.5% 0 0);
+  --subtle: oklch(50% 0 0);
+  --accent: oklch(50% 0.09 185);          /* text, focus, active: 5.6:1 on white */
+  --accent-bar: oklch(60% 0.1 185);       /* chart bars: 3.4:1 on white */
+  --accent-soft: oklch(60% 0.1 185 / 0.14); /* list bars */
+  --accent-tint: oklch(95% 0.03 185);
+  --good: oklch(43.2% 0.095 166.9);       /* emerald-800 */
+  --good-tint: oklch(96.2% 0.043 156.7 / 0.7);
+  --bad: oklch(50.5% 0.213 27.5);         /* red-700 */
+  --bad-tint: oklch(93.6% 0.032 17.7 / 0.6);
+  --prev: oklch(55% 0 0);
+  --shadow-xs: 0 1px 2px oklch(0% 0 0 / 0.06);
+  --shadow-sm: 0 1px 3px oklch(0% 0 0 / 0.08), 0 1px 2px oklch(0% 0 0 / 0.05);
+  --r-card: 8px;
+  --r-ctl: 6px;
+  --font: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  /* motion (see src/motion.ts): one easing, short durations; --t-move drops to 0 for reduced motion */
+  --ease: cubic-bezier(0.25, 1, 0.5, 1);
+  --t-fast: 120ms;
+  --t: 200ms;
+  --t-move: var(--t);
+  view-transition-name: none; /* only the row -> chip morph is captured; the rest of the page stays live */
+}
+:root[data-mode="dark"] {
+  color-scheme: dark;
+  --canvas: oklch(13% 0 0);
+  --base: oklch(18% 0 0);
+  --recessed: oklch(15% 0 0);
+  --tint: oklch(24% 0 0);
+  --fill: oklch(26.9% 0 0);
+  --line: oklch(32% 0 0);
+  --hairline: oklch(25% 0 0);
+  --text: oklch(97% 0 0);
+  --strong: oklch(98.5% 0 0);
+  --subtle: oklch(72% 0 0);
+  --accent: oklch(80% 0.11 182);
+  --accent-bar: oklch(70% 0.11 183);
+  --accent-soft: oklch(70% 0.11 183 / 0.2);
+  --accent-tint: oklch(30% 0.05 185);
+  --good: oklch(84% 0.12 164);
+  --good-tint: oklch(39.3% 0.096 152.3 / 0.3);
+  --bad: oklch(76% 0.15 22);
+  --bad-tint: oklch(42.9% 0.176 28.7 / 0.3);
+  --prev: oklch(68% 0 0);
+  --shadow-xs: 0 1px 2px oklch(0% 0 0 / 0.4);
+  --shadow-sm: 0 1px 3px oklch(0% 0 0 / 0.5);
+}
+
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body { margin: 0; background: var(--canvas); color: var(--text); font: 14px/1.5 var(--font); }
+button, select, input { font: inherit; color: inherit; }
+button { cursor: pointer; -webkit-tap-highlight-color: transparent; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.muted { color: var(--subtle); }
+.num { font-variant-numeric: tabular-nums; }
+
+/* layout */
+.app { max-width: 1120px; margin: 0 auto; padding: 0 12px 32px; }
+.top { position: sticky; top: 0; z-index: 5; margin: 0 -12px; padding: 8px 12px; background: color-mix(in oklch, var(--canvas) 88%, transparent);
+  backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); border-bottom: 1px solid var(--hairline); }
+.top .row1, .top .row2 { display: flex; align-items: center; gap: 8px; min-height: 32px; }
+.top .row2 { margin-top: 6px; }
+.brand { font-weight: 600; color: var(--strong); display: flex; align-items: center; gap: 6px; }
+.brand .logo { width: 18px; height: 18px; border-radius: 5px; background: var(--accent); display: inline-block; }
+.site { color: var(--subtle); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.grow { flex: 1; }
+@media (min-width: 720px) {
+  .top { display: flex; flex-wrap: wrap; align-items: center; gap: 0 16px; }
+  .top .filters { flex-basis: 100%; }
+  .top .row1 { flex: 1; }
+  .top .row2 { margin-top: 0; }
+}
+
+/* segmented control (Kumo Tabs "segmented": recessed track, raised active pill) */
+.seg { position: relative; display: inline-flex; background: var(--recessed); border-radius: 8px; padding: 2px; box-shadow: inset 0 0 0 1px var(--hairline); }
+.seg button { position: relative; border: 0; background: transparent; border-radius: var(--r-ctl); padding: 0 12px; height: 30px; color: var(--subtle); white-space: nowrap;
+  transition: color var(--t-fast) var(--ease); }
+/* the sliding pill (motion.ts pill()); until it is placed, the selected button draws its own background */
+.seg .pill { position: absolute; left: 0; top: 2px; bottom: 2px; width: 0; transform-origin: 0 0; border-radius: var(--r-ctl); background: var(--base);
+  box-shadow: var(--shadow-sm), 0 0 0 1px var(--line); visibility: hidden; }
+.seg.has-pill .pill { visibility: visible; }
+.seg.has-pill button[aria-pressed="true"], .seg.has-pill button[aria-selected="true"] { background: transparent; box-shadow: none; }
+.seg button:hover { color: var(--text); }
+.seg button[aria-pressed="true"], .seg button[aria-selected="true"] { background: var(--base); color: var(--strong); font-weight: 500; box-shadow: var(--shadow-sm), 0 0 0 1px var(--line); }
+
+.btn { border: 0; background: var(--base); border-radius: var(--r-ctl); height: 30px; padding: 0 10px; box-shadow: var(--shadow-xs), 0 0 0 1px var(--line);
+  transition: background-color var(--t-fast) var(--ease), transform var(--t-fast) var(--ease); }
+/* press feedback for touch (no hover there): a small give, back in 120 ms */
+.btn:active, .tile:active, .chip:active, .live:active { transform: scale(0.97); }
+.btn:hover { background: var(--tint); }
+.btn.icon { width: 32px; padding: 0; display: inline-grid; place-items: center; }
+.link { border: 0; background: none; padding: 0; color: var(--accent); text-decoration: underline; text-underline-offset: 2px; }
+
+/* realtime pill (Kumo Badge, subtle) */
+.live { display: inline-flex; align-items: center; gap: 6px; border: 0; border-radius: 999px; padding: 2px 10px; background: var(--base);
+  box-shadow: 0 0 0 1px var(--hairline); font-size: 13px; white-space: nowrap; transition: transform var(--t-fast) var(--ease); }
+.live .dot { position: relative; width: 7px; height: 7px; border-radius: 50%; background: var(--accent-bar); }
+.live .dot i { position: absolute; inset: 0; border-radius: 50%; background: var(--accent-bar); opacity: 0; }
+.live .dot.on { box-shadow: 0 0 0 3px var(--accent-soft); }
+.livepanel { transition: opacity var(--t-fast) var(--ease), transform var(--t-fast) var(--ease); position: absolute; right: 12px; top: 44px; width: min(320px, calc(100vw - 24px)); padding: 10px 12px; background: var(--base);
+  border-radius: var(--r-card); box-shadow: var(--shadow-sm), 0 0 0 1px var(--line); font-size: 13px; }
+.livepanel ol { margin: 6px 0 0; padding: 0; list-style: none; }
+.livepanel li { display: flex; gap: 8px; padding: 2px 0; }
+.livepanel li span:first-child { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* filter chips (Kumo Badge outline + remove) */
+.filters { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 8px 0 0; }
+.filters:empty { display: none; }
+.chip { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; border: 0; border-radius: 999px; padding: 3px 6px 3px 10px; font-size: 13px;
+  background: var(--accent-tint); color: var(--text); box-shadow: 0 0 0 1px var(--line); transition: transform var(--t-fast) var(--ease); }
+.chip b { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chip .x { transition: background-color var(--t-fast) var(--ease); display: inline-grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; color: var(--subtle); }
+.chip:hover .x { background: var(--fill); color: var(--text); }
+
+/* banners (Kumo Banner) */
+.banner { margin-top: 12px; padding: 10px 12px; border-radius: var(--r-card); display: flex; gap: 10px; align-items: center; flex-wrap: wrap;
+  background: var(--base); box-shadow: 0 0 0 1px var(--line); }
+.banner.error { background: var(--bad-tint); }
+.banner .grow { min-width: 12em; }
+
+/* tiles = chart metric switch */
+.tiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-top: 12px; }
+@media (min-width: 720px) { .tiles { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+.tile { text-align: left; border: 0; background: var(--base); border-radius: var(--r-card); padding: 10px 12px; min-height: 84px;
+  box-shadow: var(--shadow-xs), 0 0 0 1px var(--hairline); display: flex; flex-direction: column; gap: 2px;
+  transition: box-shadow var(--t-fast) var(--ease), transform var(--t-fast) var(--ease); }
+.tile:hover { box-shadow: var(--shadow-xs), 0 0 0 1px var(--line); }
+.tile[aria-pressed="true"] { box-shadow: 0 0 0 2px var(--accent); }
+.tile .l { font-size: 13px; color: var(--subtle); }
+.tile .v { font-size: 24px; line-height: 1.2; font-weight: 600; color: var(--strong); font-variant-numeric: tabular-nums; }
+.delta { display: inline-flex; align-items: center; gap: 2px; width: fit-content; border-radius: 999px; padding: 0 7px; font-size: 12px; font-weight: 500;
+  line-height: 20px; background: var(--tint); color: var(--subtle); font-variant-numeric: tabular-nums; }
+.delta.good { background: var(--good-tint); color: var(--good); }
+.delta.bad { background: var(--bad-tint); color: var(--bad); }
+
+/* cards (Kumo LayerCard/Surface) */
+.card { background: var(--base); border-radius: var(--r-card); box-shadow: var(--shadow-xs), 0 0 0 1px var(--hairline); margin-top: 12px; min-width: 0; }
+/* off-screen top-list cards skip style, layout and paint (and their transitions) until scrolled near */
+.lists .card { content-visibility: auto; contain-intrinsic-size: auto 420px; }
+.card > header { display: flex; align-items: center; gap: 8px; padding: 10px 12px 0; min-height: 40px; }
+.card h2 { margin: 0; font-size: 14px; font-weight: 600; color: var(--strong); }
+
+/* chart */
+.chart .legend { font-size: 12px; color: var(--subtle); display: flex; gap: 12px; flex-wrap: wrap; }
+.chart .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; background: var(--accent-bar); margin-right: 4px; vertical-align: -1px; }
+.chart .legend i.p { height: 0; border-top: 2px dashed var(--prev); background: none; border-radius: 0; vertical-align: 3px; }
+.plot { position: relative; margin: 8px 12px 0 44px; height: 168px; touch-action: pan-y; }
+.plot:focus-visible { outline-offset: 4px; }
+.plot svg { position: absolute; inset: 0; display: block; width: 100%; height: 100%; overflow: visible; }
+.plot .bars { position: absolute; inset: 0; transform-origin: 50% 100%; }
+.plot .bar { position: absolute; top: 0; bottom: 0; background: var(--accent-bar); transform-origin: 50% 100%; transition: transform var(--t-move) var(--ease); }
+.plot .bar.on { background: var(--accent); }
+.plot .bar.part { opacity: 0.5; }
+.plot .prevline { transition: opacity var(--t) var(--ease); fill: none; stroke: var(--prev); stroke-width: 1.5; stroke-dasharray: 4 3; vector-effect: non-scaling-stroke; }
+.plot .grid { stroke: var(--hairline); stroke-width: 1; vector-effect: non-scaling-stroke; }
+.ylab { position: absolute; left: -44px; width: 38px; text-align: right; font-size: 11px; color: var(--subtle); transform: translateY(-50%); font-variant-numeric: tabular-nums; }
+.xlab { display: flex; justify-content: space-between; margin: 4px 12px 10px 44px; font-size: 11px; color: var(--subtle); }
+.tip { position: absolute; top: -6px; transform: translate(-50%, -100%); pointer-events: none; z-index: 2; white-space: nowrap; padding: 6px 10px;
+  background: var(--base); border-radius: var(--r-ctl); box-shadow: var(--shadow-sm), 0 0 0 1px var(--line); font-size: 12px; line-height: 1.4; }
+.tip b { font-size: 13px; color: var(--strong); }
+
+/* top lists */
+.lists { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0 12px; }
+@media (min-width: 900px) { .lists { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.list .tabs { overflow-x: auto; scrollbar-width: none; max-width: 100%; }
+.list .colh { margin-left: auto; font-size: 12px; color: var(--subtle); white-space: nowrap; }
+.list ol { list-style: none; margin: 6px 0 0; padding: 0 6px; }
+.row { position: relative; display: flex; align-items: center; gap: 8px; width: 100%; border: 0; background: none; text-align: left; padding: 0 6px;
+  min-height: 32px; border-radius: 4px; overflow: hidden; transition: background-color var(--t-fast) var(--ease), box-shadow var(--t-fast) var(--ease); }
+.row:active { background: var(--fill); }
+.row:hover { background: var(--tint); }
+.row.sel { box-shadow: inset 0 0 0 1.5px var(--accent); font-weight: 500; }
+/* share bars do not animate: ~50 animated bars cost a style recalc each, every frame, at 4x CPU (the rows slide instead) */
+.row .bar { position: absolute; left: 0; top: 3px; bottom: 3px; background: var(--accent-soft); border-radius: 4px; }
+.lists li { transition: opacity var(--t) var(--ease); }
+/* things that appear after the first paint (html.motion): new rows fade in and their bars grow, new chart bars rise
+   from the axis, the dashed line fades in, the realtime panel drops in */
+@starting-style {
+  .motion .lists li { opacity: 0; }
+  .motion .plot .prevline { opacity: 0; }
+  .motion .livepanel { opacity: 0; transform: translateY(-6px); }
+}
+.row .k { position: relative; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.row .cc { display: inline-block; min-width: 2.4em; margin-right: 6px; padding: 0 4px; border-radius: 3px; background: var(--fill); color: var(--subtle);
+  font: 500 11px/18px var(--mono); text-align: center; vertical-align: 1px; }
+.row .n { position: relative; font-variant-numeric: tabular-nums; color: var(--strong); }
+.row .s { position: relative; width: 3.2em; text-align: right; font-size: 12px; color: var(--subtle); font-variant-numeric: tabular-nums; }
+.list .foot { display: flex; padding: 0 12px 10px; align-items: center; }
+.list .foot:not(:empty) { padding-top: 4px; min-height: 36px; }
+.list ol { margin-bottom: 4px; }
+.none { padding: 18px 12px 22px; color: var(--subtle); text-align: center; font-size: 13px; }
+
+/* "show more" dialog: full-screen sheet on phones */
+dialog.more { border: 0; padding: 0; width: min(640px, 100vw); max-width: 100vw; height: min(720px, 100dvh); max-height: 100dvh; border-radius: var(--r-card);
+  background: var(--base); color: var(--text); box-shadow: var(--shadow-sm), 0 0 0 1px var(--line); }
+@media (max-width: 640px) { dialog.more { border-radius: 0; height: 100dvh; } }
+dialog.more::backdrop { background: oklch(0% 0 0 / 0.4); }
+.motion dialog.more[open] { animation: sheet-in var(--t) var(--ease); }
+.motion dialog.more[open]::backdrop { animation: fade-in var(--t) var(--ease); }
+@keyframes sheet-in { from { opacity: 0; transform: translateY(16px); } }
+@keyframes fade-in { from { opacity: 0; } }
+dialog.more .in { display: flex; flex-direction: column; height: 100%; }
+dialog.more header { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-bottom: 1px solid var(--hairline); }
+dialog.more input { width: 100%; height: 34px; border-radius: var(--r-ctl); border: 0; padding: 0 10px; background: var(--base); box-shadow: 0 0 0 1px var(--line); }
+dialog.more .body { overflow: auto; flex: 1; padding-bottom: 12px; }
+dialog.more .count { padding: 6px 12px 0; font-size: 12px; }
+
+/* loading */
+/* loading: a 2px bar slides under the top edge (Pirsch's loader), shown only if the load takes over 150 ms */
+.busy-bar { position: fixed; left: 0; right: 0; top: 0; height: 2px; z-index: 9; overflow: hidden; opacity: 0; animation: show var(--t) var(--ease) 150ms forwards; }
+@keyframes show { to { opacity: 1; } }
+.busy-bar::before { content: ""; position: absolute; inset: 0; width: 40%; background: linear-gradient(90deg, transparent, var(--accent), transparent);
+  animation: busy 1s linear infinite; }
+@keyframes busy { from { transform: translateX(-100%); } to { transform: translateX(250%); } }
+.dim { opacity: 0.55; transition: opacity 0.2s 0.25s; }
+.sk { display: block; border-radius: 4px; background: var(--fill); animation: pulse 1.4s ease-in-out infinite; }
+@keyframes pulse { 50% { opacity: 0.5; } }
+@media (prefers-reduced-motion: reduce) {
+  :root { --t-move: 0s; }
+  .sk, .busy-bar::before { animation: none; }
+  .busy-bar::before { width: 100%; opacity: 0.6; }
+  .dim { transition: none; }
+  .btn:active, .tile:active, .chip:active, .live:active { transform: none; }
+  .motion dialog.more[open] { animation-name: fade-in; }
+  @starting-style { .motion .livepanel { transform: none; } }
+}
+::view-transition { pointer-events: none; }
+::view-transition-group(pick) { animation-duration: 250ms; animation-timing-function: var(--ease); z-index: 10; }
+
+footer.status { margin-top: 18px; font-size: 12px; color: var(--subtle); display: flex; gap: 6px 14px; flex-wrap: wrap; }

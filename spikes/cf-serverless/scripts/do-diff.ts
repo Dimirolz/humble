@@ -11,6 +11,7 @@
 // both are lossless, so the differential must stay at 0. --restart (also with a batch pending) and
 // --flush-crash (the WAL write fails) lose the pending requests: then only the counting invariant is
 // checked, i.e. events counted = events acknowledged (none lost after an ack, none counted twice).
+import { parseOverview, parseList } from "../src/core/v1.ts";
 import { readFileSync, writeFileSync } from "node:fs";
 import { Core } from "../src/core/wasm.ts";
 import { runQueries, storageSource, currentDayRollup } from "../src/core/engine.ts";
@@ -329,6 +330,33 @@ for (const q of qs) {
   }
 }
 writeFileSync(outf, JSON.stringify(out));
+// --v1 CASES OUT: the dashboard API v1 (src/core/v1.ts) for each case (scripts/v1-ref.mjs gen), in the object, then
+// again with the answer's etag (an overview must come back {same: true}); OUT gets [{id, answer|error}] for
+// `v1-ref.mjs compare`
+let v1NotSame = 0, v1Cases = 0;
+if (rest.includes("--v1")) {
+  const cases = JSON.parse(readFileSync(sarg("--v1", ""), "utf8"));
+  const res: any[] = [];
+  for (const c of cases) {
+    if (!logs.has(c.site)) get(c.site);
+    const sl = get(c.site);
+    try {
+      const req = c.kind === "overview" ? parseOverview({ ...c.body, now: c.now }, true) : c.kind === "list" ? parseList({ ...c.body, now: c.now }, true) : ({ kind: "realtime", now: c.now } as const);
+      const a = await sl.v1(c.site, req, c.tz, c.now);
+      if (a.badRequest) throw new Error(a.badRequest);
+      res.push({ id: c.id, answer: a });
+      if (c.kind === "overview") {
+        const b = await sl.v1(c.site, { ...req, have: a.etag } as any, c.tz, c.now);
+        if (!b.same || b.etag !== a.etag) v1NotSame++;
+      }
+    } catch (e: any) {
+      res.push({ id: c.id, error: String(e?.message ?? e) });
+    }
+    v1Cases++;
+  }
+  writeFileSync(sarg("--v1-out", outf + ".v1.json"), JSON.stringify(res));
+  if (v1NotSame) throw new Error(`v1: ${v1NotSame} overviews asked again with their etag were not "same"`);
+}
 // block cache: every entry was computed from segments that are still live in its day (commit evicts)
 let fxc = { entries: 0, rows: 0, bytes: 0, orphans: 0, puts: 0, hits: 0, mem_hits: 0, evicted: 0 };
 if (fxMode === "do") {

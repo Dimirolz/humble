@@ -1,0 +1,14 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>humble · analytics</title>
+<meta name="color-scheme" content="light dark">
+<script>/* theme before first paint: saved choice, else the OS setting */
+document.documentElement.dataset.mode = localStorage.getItem("humble-theme") || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");</script>
+<script>/* Start the first data request now, in parallel with the JS download: one round trip less on a cold load.
+The fixture only has the default view precomputed; with the real API this is the overview POST for the URL's query
+(or the Worker embeds that JSON in this page). The adapter takes window.__boot if its query matches. ?noboot=1 turns it off. */
+(function () { var u = new URLSearchParams(location.search), skip = ["p", "f", "state", "fail", "noboot"].some(function (k) { return u.has(k); });
+  if (!skip && u.get("data") !== "real") window.__boot = { key: "7d|", data: fetch("./fixtures/1m/initial.json").then(function (r) { return r.json(); }) }; })();</script>
+<script type="module" src="./fake/api.js" vite-ignore></script>
+<script type="module" src="./src/main.tsx"></script>
+</head><body><div id="app"></div></body></html>
