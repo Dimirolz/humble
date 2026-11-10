@@ -306,7 +306,7 @@ N ≈ (100,000 − Q) / 41.2k × 1M pv/month (Worker requests bind; the DO's ing
 Gate: v1 vs Go v3 through an independent reference (`scripts/v1-ref.mjs`):
 - Node (`do-diff --v1`, in do-matrix), the Worker (`scripts/v1-http.mjs`, also vs `/api/query`, etags, 400s)
   and Chrome through the dashboard's adapter (`scripts/v1-browser.mjs`): 0 diffs;
-- 9 v1 mutants in `core/tests/mutants.py`;
+- `core/tests/mutants.py`: 56 of 61 caught, including all 9 new v1 mutants; the 5 survivors are the known equivalent ones;
 - the 20 smoke checks (`dashboard-solid/bench/smoke.mjs`) on the 1M site and on a copy of production's shape
   (`scripts/prod-shape.mjs`); `scripts/local-proof.sh`.
 

@@ -71,7 +71,7 @@ M = [
  ("etag-ignores-tail", "src/core/serve.ts", "  parts.push(`t${n}:${last}`);", "  parts.push(`t`);"),
  ("etag-ignores-segments", "src/core/serve.ts", "parts.push(r.day + \":\" + r.segs.map((g) => g.k.slice(g.k.lastIndexOf(\"/\") + 1)).join(\",\"));", "parts.push(String(r.day));"),
  ("yield-drops-last-group", "src/core/fx.ts", "  if (cur.length) groups.push(cur);\n  for (let gi", "  for (let gi"),
- ("serve-same-for-all", "src/core/serve.ts", "const todo = qs.map((_, i) => i).filter((i) => !o.have || o.have[i] !== etags[i]);", "const todo = qs.map((_, i) => i).filter((i) => !o.have);"),
+ ("serve-same-for-all", "src/core/serve.ts", ".filter((i) => !o.have || o.have[i] !== etags[i]);", ".filter((i) => !o.have);"),
  # the dashboard API v1
  ("v1-prev-no-clip", "src/core/v1.ts", "const prevClipUs = Math.min(fromUs, localMidnight(addDays(today, -days), tz) + elapsed);", "const prevClipUs = fromUs;"),
  ("v1-prev-series-clipped", "src/core/v1.ts", "id: \"prevSeries\", from: r.prevFromUs, to: r.fromUs,", "id: \"prevSeries\", from: r.prevFromUs, to: r.prevClipUs,"),
@@ -125,6 +125,12 @@ def run_diff(spike):
     if "test result: ok" not in r.stdout or "FAILED" in r.stdout: out.append("cargo-test: fail")
     return out
 only = sys.argv[1:]
+# every pattern must still match exactly once before hours of builds start (a stale one used to stop the run midway)
+for name, f, a, b in M:
+    if only and name not in only: continue
+    p = f"{SPIKE}/{f}" if "/" in f else f"{SPIKE}/core/hbcore/src/{f}"
+    n = open(p).read().count(a)
+    if n != 1: sys.exit(f"mutant {name}: its pattern occurs {n} times in {f}")
 res = []
 for name, f, a, b in [("baseline", None, None, None)] + M:
     if only and name not in only: continue
