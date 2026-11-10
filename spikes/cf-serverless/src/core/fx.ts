@@ -184,15 +184,34 @@ export function fxCacheKey(it: FxItem): { key: string; segs: string; sealed: boo
 }
 
 /** fxBlocks through a cache: hits first, the misses computed in one fxBlocks call, then stored. */
-export async function cachedBlocks(core: Core, st: Pick<Storage, "getObject">, site: string, items: FxItem[], codec: number, cache: BlockCache | null): Promise<Uint8Array[] | null> {
+export async function cachedBlocks(core: Core, st: Pick<Storage, "getObject">, site: string, items: FxItem[], codec: number, cache: BlockCache | null, yieldEvents = 0): Promise<Uint8Array[] | null> {
   if (!cache) return fxBlocks(core, st, site, items, codec);
   const ks = items.map(fxCacheKey);
   const out: (Uint8Array | null)[] = items.map((it, i) => cache.get(it.day, ks[i].key, ks[i].segs, ks[i].sealed));
   const miss = out.map((b, i) => (b ? -1 : i)).filter((i) => i >= 0);
-  if (miss.length) {
-    const got = await fxBlocks(core, st, site, miss.map((i) => items[i]), codec);
+  // misses in groups of about yieldEvents stored events, yielding to the event loop between groups: in a
+  // Durable Object other requests (ingest) run in between, so a long cold view delays them by one group
+  // (~50 ms), not by the whole view. Safe: the blocks are of the reader's snapshot (segments are
+  // immutable and stay readable through the trash grace; open days carry their own tail records).
+  const groups: number[][] = [];
+  let cur: number[] = [], ev = 0;
+  for (const i of miss) {
+    const n = items[i].segs.reduce((a, g) => a + g.n, 0) + (items[i].open?.tail.length ?? 0);
+    if (cur.length && yieldEvents > 0 && ev + n > yieldEvents) {
+      groups.push(cur);
+      cur = [];
+      ev = 0;
+    }
+    cur.push(i);
+    ev += n;
+  }
+  if (cur.length) groups.push(cur);
+  for (let gi = 0; gi < groups.length; gi++) {
+    if (gi > 0) await new Promise((r) => setTimeout(r, 0));
+    const g = groups[gi];
+    const got = await fxBlocks(core, st, site, g.map((i) => items[i]), codec);
     if (!got) return null;
-    miss.forEach((i, j) => {
+    g.forEach((i, j) => {
       out[i] = got[j];
       cache.put(items[i].day, ks[i].key, ks[i].segs, ks[i].sealed, got[j]);
     });

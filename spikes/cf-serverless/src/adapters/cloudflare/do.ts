@@ -101,6 +101,7 @@ export class SiteLogDO extends DurableObject<Env> {
     sl.fxOn = env.FX_QUERY !== "0";
     sl.st.fxcOn = env.FX_CACHE !== "0";
     if (env.FX_CACHE_PER_DAY) sl.st.fxcPerDay = +env.FX_CACHE_PER_DAY;
+    if (env.FX_CACHE_MAX_MB) sl.st.fxcMaxBytes = +env.FX_CACHE_MAX_MB * 1048576;
     if (!this.#virtual) sl.alarmAt = await ctx.storage.getAlarm();
     this.#sl = sl;
     return sl;

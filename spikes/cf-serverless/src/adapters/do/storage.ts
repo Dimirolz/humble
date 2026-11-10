@@ -362,8 +362,9 @@ export class DoStorage implements Storage {
   fxMemMax = 16 << 20;
   /** SQLite entries stored per UTC day at most (each = 1+ rows written, and 1+ more when evicted) */
   fxcPerDay = 2000;
-  /** entries kept at most (the daily sweep drops the oldest beyond it) */
+  /** entries and bytes kept at most (the daily sweep drops the oldest beyond either) */
   fxcMax = 20_000;
+  fxcMaxBytes = 200 << 20;
   /** off: blocks are cached in memory only (measurements) */
   fxcOn = true;
   private fxcBudget: { day: number; n: number; dirty: boolean } | null = null;
@@ -448,8 +449,8 @@ export class DoStorage implements Storage {
   async maintain(rows: DayRow[]) {
     const live = new Map<number, Set<string>>();
     for (const r of rows) if (r.site === this.site) live.set(r.day, new Set(r.segs.map((g) => g.k)));
-    const all = this.q("SELECT day, key, segs, t FROM fxc WHERE idx = 0");
-    const keep: { day: number; key: string; t: number }[] = [];
+    const all = this.q("SELECT day, key, segs, t, (SELECT sum(length(data)) FROM fxc f2 WHERE f2.day = fxc.day AND f2.key = fxc.key) AS b FROM fxc WHERE idx = 0");
+    const keep: { day: number; key: string; t: number; b: number }[] = [];
     for (const r of all) {
       const l = live.get(r.day);
       if (l && (r.segs as string).split(",").every((k) => l.has(k))) keep.push(r);
@@ -458,12 +459,12 @@ export class DoStorage implements Storage {
         this.meter.fxc_evicted++;
       }
     }
-    if (keep.length > this.fxcMax) {
-      keep.sort((a, b) => a.t - b.t);
-      for (const r of keep.slice(0, keep.length - this.fxcMax)) {
-        this.q("DELETE FROM fxc WHERE day = ? AND key = ?", r.day, r.key);
-        this.meter.fxc_evicted++;
-      }
+    let bytes = keep.reduce((a, r) => a + r.b, 0);
+    keep.sort((a, b) => a.t - b.t);
+    for (let i = 0, n = keep.length; i < keep.length && (n > this.fxcMax || bytes > this.fxcMaxBytes); i++, n--) {
+      this.q("DELETE FROM fxc WHERE day = ? AND key = ?", keep[i].day, keep[i].key);
+      this.meter.fxc_evicted++;
+      bytes -= keep[i].b;
     }
   }
 

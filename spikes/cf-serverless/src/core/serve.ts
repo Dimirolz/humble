@@ -30,6 +30,8 @@ export interface ServeOpts {
   prefer?: boolean;
   /** filter-set blocks at all (off: the v0.3 plan, rollups and scans) */
   fx?: boolean;
+  /** block misses are computed in groups of this many stored events, yielding in between (0: one go) */
+  yieldEvents?: number;
 }
 
 export interface ServedResult {
@@ -86,7 +88,7 @@ export async function serveQueries(core: Core, st: Storage, site: string, qs: Qu
   if (o.fx !== false) {
     src.fxOpen = true;
     src.fx = async (s, items) => {
-      const r = await cachedBlocks(core, st, s, items, o.codec ?? 1, o.cache ?? null);
+      const r = await cachedBlocks(core, st, s, items, o.codec ?? 1, o.cache ?? null, o.yieldEvents ?? 0);
       if (!r) throw new Error("fx: a segment is gone");
       return r;
     };
@@ -121,5 +123,5 @@ export function readQueryBody(b: any): { queries: Query[]; use_rollups?: boolean
   if (!qs.length && !b.rt && !b.meta) return "queries: 1-64 query objects";
   if (b.have !== undefined && (!Array.isArray(b.have) || b.have.length !== qs.length || !b.have.every((h: unknown) => h === null || (typeof h === "string" && h.length <= 64)))) return "have: one etag (or null) per query";
   if (b.site !== undefined && typeof b.site !== "string") return "site: a string";
-  return b;
+  return { ...b, queries: qs };
 }

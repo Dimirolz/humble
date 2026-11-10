@@ -63,7 +63,15 @@ M = [
  ("fx-pm-tag-swapped", "fx.rs", "        0 => PM { w, p: [w, z] },\n        1 => PM { w, p: [z, w] },", "        0 => PM { w, p: [z, w] },\n        1 => PM { w, p: [w, z] },"),
  ("fx-open-tail-other-days", "api.rs", ".filter(|e| e.site == c.site && event::day_of(e.ts) == dayn)", ".filter(|e| e.site == c.site)"),
  ("fx-open-no-tail", "api.rs", "        if !tevs.is_empty() {\n            ds.push(day::build(c.site, dayn, &tevs)?);", "        if false {\n            ds.push(day::build(c.site, dayn, &tevs)?);"),
- ("fx-open-skips-merge-queries", "api.rs", "            if mq.is_empty() {\n                continue;", "            if true {\n                continue;"),
+ ("fx-open-skips-merge-queries", "api.rs", "            if mq.is_empty() {\n                continue;", "            if true {\n                continue;"): queries in the DO (src/core/serve.ts), the DO's block cache (fxc), etags
+ ("fxc-no-segs-check", "src/adapters/do/storage.ts", "if (rows.length && rows[0].segs === segs) {", "if (rows.length) {"),
+ ("fxc-no-evict", "src/adapters/do/storage.ts", "        if (site === this.site) this.fxcEvict(day, new Set(d.segs.map((g) => g.k)));\n", ""),
+ ("fxc-key-no-k", "src/core/fx.ts", "const f = it.k + \"|\" + JSON.stringify(it.filters);", "const f = JSON.stringify(it.filters);"),
+ ("fxc-open-stored", "src/core/fx.ts", "return { key: `o${it.open.logPos}:${it.open.upTo ?? \"\"}|${f}`, segs, sealed: false };", "return { key: f, segs, sealed: true };"),
+ ("etag-ignores-tail", "src/core/serve.ts", "  parts.push(`t${n}:${last}`);", "  parts.push(`t`);"),
+ ("etag-ignores-segments", "src/core/serve.ts", "parts.push(r.day + \":\" + r.segs.map((g) => g.k.slice(g.k.lastIndexOf(\"/\") + 1)).join(\",\"));", "parts.push(String(r.day));"),
+ ("yield-drops-last-group", "src/core/fx.ts", "  if (cur.length) groups.push(cur);\n  for (let gi", "  for (let gi"),
+ ("serve-same-for-all", "src/core/serve.ts", "const todo = qs.map((_, i) => i).filter((i) => !o.have || o.have[i] !== etags[i]);", "const todo = qs.map((_, i) => i).filter((i) => !o.have);"),
  ("per-user-never", "day.rs", "codes[r0 + 1..r1].iter().all(|&c| c == codes[r0])", "false && codes[r0 + 1..r1].iter().all(|&c| c == codes[r0])"),
 ]
 def sh(cmd, **kw):
@@ -82,6 +90,14 @@ def run_diff(spike):
         c = sh(f"{ORACLE} compare {D}/{exp}.json {W}/out.json")
         last = c.stdout.strip().splitlines()[-1]
         if c.returncode != 0: out.append(f"{qf}{extra}: {last}")
+    # the DO query path: SiteLog.query over node:sqlite, the block cache, etags
+    for qf, exp, extra in [("qf", "expf", "--late 200 --mid 0.3 --yield-events 300 --tail 2500 --tail-steps 5 --chunk 4096 --part 7 --merge 30 --fanout 3"),
+                           ("q320", "exp", "--mid 0.3 --late 200 --tail 300 --part 20 --merge 50 --fanout 2")]:
+        r = sh(f"cd {spike} && timeout 300 node scripts/do-diff.ts {D}/ev20k.jsonl {D}/{qf}.json {W}/out.json --fx do {extra}")
+        if r.returncode != 0:
+            out.append(f"do {qf}{extra}: crash {r.stderr.strip().splitlines()[-1][:160] if r.stderr.strip() else ''}"); continue
+        c = sh(f"{ORACLE} compare {D}/{exp}.json {W}/out.json")
+        if c.returncode != 0: out.append(f"do {qf}{extra}: {c.stdout.strip().splitlines()[-1]}")
     if REF:
         r = sh(f"cd {spike} && timeout 300 node {TESTS}/dual.ts {spike} {REF} {spike}/core/hbcore.wasm {D}/ev20k.jsonl {D}/q320.json 0")
         fin = [l for l in r.stdout.splitlines() if l.startswith("final ")]

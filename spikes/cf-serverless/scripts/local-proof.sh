@@ -2,15 +2,17 @@
 # Local end-to-end proof of v0.2 (no Cloudflare account): wrangler dev must be running on :8787 with the
 # production vars (no TEST_MODE) and DASHBOARD_TOKEN=$TOKEN in .dev.vars; the demo blog is served on :4321.
 # Build the assets BEFORE starting wrangler dev (it does not pick up new files in public/). v0.3 production
-# layout (wrangler.jsonc, DO log; assets under /_a/):
-#   npm run build:prod && node napkin/build.mjs --prefix /_a
+# layout (wrangler.jsonc, DO log; assets under /_a/; --with-browser adds the browser-compute build the
+# filtered-view check compares with):
+#   npm run build:prod -- --with-browser && node napkin/build.mjs --prefix /_a
 # v0.2 D1 mode (wrangler.d1.jsonc; assets at the root): PREFIX= sh scripts/local-proof.sh after
 #   npm run build:dashboard && node napkin/build.mjs
 # Drives headless Chrome (agent-browser) on desktop and phone viewports through the fake blog with
 # referrers, UTMs, SPA navigations, back button and a custom event; checks bot filtering and the site
 # allow-list; runs the cron and the compaction steps (part, seal, R2 object); prints what the API reports,
-# computes the dashboard's default view in headless Chrome (Store + Wasm over /api/bundle and /api/o/) and
-# takes a phone-width dashboard screenshot.
+# loads the dashboard's default view in headless Chrome (one POST /api/query, computed in the site's DO;
+# warm: etags from IndexedDB), a filtered view both ways (the DO, and the browser-compute Store + Wasm),
+# and takes a phone-width dashboard screenshot.
 set -e
 TOKEN=${TOKEN:-test-token}
 W=http://127.0.0.1:8787
@@ -82,11 +84,16 @@ curl -s -X POST $W/api/query -H "authorization: Bearer $TOKEN" --data "{\"querie
  {\"id\":\"events\",\"site\":\"dimailin.com\",\"from\":$((NOW-86400000000)),\"to\":$((NOW+60000000)),\"group_by\":\"event_name\",\"order_by\":\"events\"}]}" \
  | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{for(const r of JSON.parse(s).results)console.log(r.id.padEnd(8),JSON.stringify(r.rows.map(x=>r.id==="totals"?{pv:x.pageviews,vis:x.visitors,ses:x.sessions,bounces:x.bounces,ev:x.events}:[x.key,x.pageviews,x.visitors,x.events])))})'
 
-echo "== the dashboard's default view, computed in the browser (Store over /api/bundle + /api/o/ Ranges)"
+TODAY=$(TZ=$(curl -s "$W/api/config" -H "authorization: Bearer $TOKEN" | node -pe 'JSON.parse(require("fs").readFileSync(0)).tz') date +%F)
+show() { node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{for(const l of s.trim().split("\n")){const x=JSON.parse(l);const m=x.meter??{};console.log(x.phase.padEnd(5),x.error??"",JSON.stringify({pv:x.totals?.pageviews,vis:x.totals?.visitors,ses:x.totals?.sessions,ev:x.totals?.events,bytes:m.bytes,requests:m.requests,computed:m.computed,same:m.same,ranges:m.rangeRequests,fx:m.fxRequests}))}})'; }
+echo "== the dashboard's default view: one POST /api/query computed in the site's DO (warm: etags from IndexedDB)"
 budget
-node napkin/run.mjs "$CHROME" "$W$P" '[{"q":"path=browser&days=1&end='"$(TZ=$(curl -s "$W/api/config" -H "authorization: Bearer $TOKEN" | node -pe 'JSON.parse(require("fs").readFileSync(0)).tz') date +%F)"'&site=dimailin.com","net":"none","cpu":1,"warm":1}]' 1 \
- | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{for(const l of s.trim().split("\n")){const x=JSON.parse(l);console.log(x.phase,x.error??"",JSON.stringify({pv:x.totals?.pageviews,vis:x.totals?.visitors,ses:x.totals?.sessions,ev:x.totals?.events,bytes:x.meter?.bytes,ranges:x.meter?.rangeRequests,idb:x.meter?.idbBytes}))}})'
-
+node napkin/run.mjs "$CHROME" "$W$P" '[{"q":"path=do&days=1&end='"$TODAY"'&site=dimailin.com","net":"none","cpu":1,"warm":1}]' 1 | show
+echo "== a filtered view (path = /): computed in the DO, and in the browser (Store + Wasm: blocks from /api/fx)"
+budget
+node napkin/run.mjs "$CHROME" "$W$P" '[{"q":"path=do&days=7&end='"$TODAY"'&site=dimailin.com&f=path:/","net":"none","cpu":1,"warm":0}]' 1 | show
+budget
+node napkin/run.mjs "$CHROME" "$W$P" '[{"q":"path=browser&days=7&end='"$TODAY"'&site=dimailin.com&f=path:/","net":"none","cpu":1,"warm":0}]' 1 | show
 echo "== phone-width dashboard screenshot -> docs/dashboard-phone.png"
 budget
 node scripts/cdp-phone.mjs "$CHROME" "[[\"goto\",\"$W/#token=$TOKEN\"],[\"wait\",3000]]" "$PWD/docs/dashboard-phone.png"

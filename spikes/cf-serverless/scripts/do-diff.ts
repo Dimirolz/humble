@@ -68,6 +68,8 @@ function make(site: string): SiteLog {
   sl.prefer = prefer;
   sl.st.fxcOn = fxcOn;
   sl.st.fxcPerDay = arg("--fxc-per-day", 1e9);
+  sl.yieldEvents = arg("--yield-events", 400_000);
+  sl.st.fxcMaxBytes = arg("--fxc-max-bytes", 200 << 20);
   sl.eng.hook = (pt) => faults && maybe(P.crash, pt);
   sl.st.hook = (pt) => faults && pt.startsWith("commit") && maybe(P.crash, "do-" + pt);
   sl.hook = (pt) => faults && pt === "flush" && maybe(P.flushCrash, "flush");
@@ -123,6 +125,8 @@ function restartMaybe() {
 const midP = arg("--mid", 0);
 let midQs: any[] = [];
 let midRuns = 0;
+// etags seen during the replay: a final result with the same etag must have the same rows
+const midSeen = new Map<string, { etag: string; rows: string }>();
 const prefer = !rest.includes("--no-prefer");
 const fxcOn = !rest.includes("--no-fxc");
 async function midQueries() {
@@ -131,7 +135,7 @@ async function midQueries() {
   for (let j = 0; j < 6; j++) {
     const q = midQs[Math.floor(rand() * midQs.length)];
     if (!logs.has(q.site)) continue;
-    await get(q.site).query(q.site, [q]).then((r) => { if (process.env.DBG) console.error("mid", q.id, r.stats?.fxDays, get(q.site).st.meter.fxc_puts); }).catch((e) => { if (process.env.DBG) console.error("miderr", String(e?.message).slice(0, 100)); if (!/core|query|filter|group|bad|unknown/i.test(String(e?.message))) throw e; });
+    await get(q.site).query(q.site, [q], { useRollups }).then((r) => { midSeen.set(q.id, { etag: r.results[0].etag, rows: JSON.stringify(r.results[0].rows) }); if (process.env.DBG) console.error("mid", q.id, r.stats?.fxDays, get(q.site).st.meter.fxc_puts); }).catch((e) => { if (process.env.DBG) console.error("miderr", String(e?.message).slice(0, 100)); if (!/core|query|filter|group|bad|unknown/i.test(String(e?.message))) throw e; });
     midRuns++;
   }
 }
@@ -159,7 +163,7 @@ for (let i = 0; i < cut; ) {
 if (late.size) {
   const qs0 = JSON.parse(readFileSync(qf, "utf8"));
   for (const sl of logs.values()) await sl.advanceTo(Math.floor((lines[cut - 1]?.ts ?? 0) / 1000) + 3 * 3_600_000);
-  for (const q of qs0) if (logs.has(q.site)) await get(q.site).query(q.site, [q]).catch(() => {});
+  for (const q of qs0) if (logs.has(q.site)) await get(q.site).query(q.site, [q], { useRollups }).then((r) => midSeen.set(q.id, { etag: r.results[0].etag, rows: JSON.stringify(r.results[0].rows) })).catch(() => {});
   for (const sl of logs.values()) evictedBeforeLate += sl.st.meter.fxc_evicted;
   await feed([...late].sort((a, b) => a - b).map((i) => lines[i]));
 }
@@ -246,7 +250,7 @@ const source = (st: Storage) => {
     };
   return s;
 };
-let cacheDiffs = 0, notSame = 0;
+let cacheDiffs = 0, notSame = 0, staleEtags = 0;
 const doRun = async (q: any) => {
   const sl = get(q.site);
   const a = await sl.query(q.site, [q], { useRollups });
@@ -254,6 +258,8 @@ const doRun = async (q: any) => {
   if (JSON.stringify(a.results[0].rows) !== JSON.stringify(b.results[0].rows)) cacheDiffs++;
   const c = await sl.query(q.site, [q], { useRollups, have: [b.results[0].etag] });
   if (!c.results[0].same) notSame++;
+  const m = midSeen.get(q.id);
+  if (m && m.etag === b.results[0].etag && m.rows !== JSON.stringify(b.results[0].rows)) staleEtags++;
   return { results: b.results, stats: a.stats ?? { fxDays: 0, rollupDays: 0, scanDays: 0, mergeDays: 0 } };
 };
 for (const q of qs) {
@@ -283,7 +289,7 @@ if (fxMode === "do") {
     }
   }
   if (late.size && fxc.evicted === evictedBeforeLate) throw new Error("block cache: late events evicted nothing");
-  if (cacheDiffs || notSame || fxc.orphans) throw new Error(`block cache: ${cacheDiffs} cold/warm diffs, ${notSame} etags not same, ${fxc.orphans} orphan entries`);
+  if (cacheDiffs || notSame || fxc.orphans || staleEtags) throw new Error(`block cache: ${cacheDiffs} cold/warm diffs, ${notSame} etags not same, ${staleEtags} stale etags, ${fxc.orphans} orphan entries`);
 }
 const tot: any = { requests: 0, alarms: 0, flushes: 0, set_alarms: 0, wakes: 0, rows_written: 0 };
 for (const sl of logs.values()) {

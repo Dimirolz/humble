@@ -15,6 +15,7 @@ export interface Env {
   STORAGE?: string; // "do": DO log mode (no D1); default: v0.2 (D1 + R2)
   FX_CACHE?: string; // DO mode: "0" = no block cache in the DO's SQLite (memory only)
   FX_CACHE_PER_DAY?: string; // DO mode: block cache entries stored per UTC day at most (default 2000)
+  FX_CACHE_MAX_MB?: string; // DO mode: block cache size cap (default 200 MB; the daily sweep drops the oldest)
   FX_PREFER?: string; // DO mode: "0" = rollups before blocks for unfiltered days (the plan before the block cache)
   FX_QUERY?: string; // DO mode: "0" = no filter-set blocks in DO queries (rollups and scans)
   OBJECTS?: string; // DO mode: "r2" (variant A, default) or "do" (variant B: segment objects in the DO's SQLite)

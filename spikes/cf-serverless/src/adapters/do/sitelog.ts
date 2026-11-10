@@ -335,6 +335,8 @@ export class SiteLog {
   prefer = true;
   /** filter-set blocks at all (off: rollups and scans only) */
   fxOn = true;
+  /** cold block computations yield to other requests (ingest) every this many stored events */
+  yieldEvents = 400_000;
 
   /**
    * Dashboard and agent queries, computed here over the object's own storage (src/core/serve.ts): one
@@ -350,7 +352,7 @@ export class SiteLog {
     const st = this.st;
     try {
       return await serveQueries(this.core, st, site, qs, {
-        ...o, codec: this.cfg.codec, prefer: this.prefer, fx: this.fxOn,
+        ...o, codec: this.cfg.codec, prefer: this.prefer, fx: this.fxOn, yieldEvents: this.yieldEvents,
         cache: { get: (d, k, g, s) => st.fxcGet(d, k, g, s), put: (d, k, g, s, b) => st.fxcPut(d, k, g, s, b) },
       });
     } finally {
