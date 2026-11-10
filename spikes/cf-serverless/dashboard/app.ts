@@ -1,21 +1,17 @@
-// The dashboard SPA. Every view runs here, in the same Wasm core as the Worker, over the normalized
-// cache (store.ts): one bundle request syncs the manifest diff and log tail, then only missing column
-// chunks are fetched (HTTP Range on immutable objects). "Compute on the Worker" sends the same queries
-// to POST /api/query instead (comparison; what agents use).
-import { Core } from "../src/core/wasm.ts";
+// The dashboard SPA: views, filters, rendering. Where the numbers come from is the backend
+// (dashboard/backend.ts): the server (remote.ts, the Cloudflare default: the site's Durable Object
+// computes, this page renders and caches results by etag), or this browser (local.ts: the Wasm core over
+// the chunk cache, `--compute browser`). Entry points: main.ts, main-browser.ts.
 import { type Query } from "../src/core/engine.ts";
-import { Store } from "./store.ts";
+import type { Backend } from "./backend.ts";
 
 const $ = (id: string) => document.getElementById(id)!;
-const DAY = 86_400_000_000;
 type Filter = { dim: string; op: string; values: string[] };
-const state: { site: string; days: number; tz: string; filters: Filter[]; server: boolean; testMode: boolean } = {
-  site: "", days: 7, tz: "UTC", filters: [], server: false, testMode: false,
+const state: { site: string; days: number; tz: string; filters: Filter[]; testMode: boolean } = {
+  site: "", days: 7, tz: "UTC", filters: [], testMode: false,
 };
-let token = new URLSearchParams(location.hash.slice(1)).get("token") ?? localStorage.getItem("humble-token") ?? "";
+export let token = new URLSearchParams(location.hash.slice(1)).get("token") ?? localStorage.getItem("humble-token") ?? "";
 if (location.hash.includes("token=")) { localStorage.setItem("humble-token", token); history.replaceState(null, "", location.pathname + location.search); }
-let corePromise: Promise<Core> | null = null;
-const loadCore = () => (corePromise ??= WebAssembly.compileStreaming(fetch("hbcore.wasm")).then((m) => Core.load(m)));
 
 const LISTS: [string, string][] = [
   ["path", "Pages"], ["entry_page", "Entry pages"], ["exit_page", "Exit pages"], ["ref_host", "Referrers"],
@@ -126,10 +122,12 @@ function renderChart(rows: any[]) {
   $("chart").querySelector("svg")!.addEventListener("pointerleave", () => (tip.hidden = true));
 }
 
-let store = new Store(".", token);
+let be: Backend & { server?: boolean };
+let newest = 0; // test mode: the newest event (realtime's "now")
 
-/** "syncing…" overlay while a view downloads more than 1 MB or 10 ranges (first open, a long range) */
-function watchSync(s: Store) {
+/** "syncing…" overlay while a browser-compute view downloads more than 1 MB or 10 ranges */
+export function watchSync(s: { progress: { done: number; total: number; requests: number }; onProgress: ((p: { done: number; total: number; requests: number }) => void) | null } | null) {
+  if (!s) return void ($("sync").hidden = true);
   s.progress = { done: 0, total: 0, requests: 0 };
   s.onProgress = (p) => {
     const big = p.total > 1 << 20 || p.requests > 10;
@@ -138,43 +136,11 @@ function watchSync(s: Store) {
   };
 }
 
-/** the browser path; also the test hook for the differential (window.humbleTest) */
-async function browserQueries(qs: Query[], opts: { useRollups?: boolean; cache?: boolean; cold?: boolean; results?: boolean; batch?: boolean } = {}) {
-  const core = await loadCore();
-  const s = opts.cache === false ? new Store(".", token, { persist: false, core }) : store;
-  if (opts.batch !== undefined) s.setBatch(opts.batch);
-  if (opts.cold) await s.reset();
-  const m0 = { ...s.meter };
-  const out: any[] = [];
-  const t0 = performance.now();
-  const bySite = new Map<string, Query[]>();
-  for (const q of qs) (bySite.get(q.site) ?? bySite.set(q.site, []).get(q.site)!).push(q);
-  const stats: any[] = [];
-  for (const [site, group] of bySite) {
-    await s.sync(site, Math.floor(Math.min(...group.map((q) => q.from)) / DAY));
-    const r = await s.query(core, group, { useRollups: opts.useRollups ?? true, results: opts.results });
-    out.push(...r.results);
-    stats.push(r.stats);
-  }
-  const meter = Object.fromEntries(Object.entries(s.meter).map(([k, v]) => [k, v - (m0 as any)[k]]));
-  return { results: qs.map((q) => out.find((r) => r.id === q.id)), meter, ms: performance.now() - t0, stats };
-}
-(window as any).humbleTest = { browserQueries, token: (t: string) => { token = t; store = new Store(".", token); } };
-
 async function refresh() {
   const qs = queries();
-  const t0 = performance.now();
   try {
-    if (state.server) {
-      const r = await api("/api/query", { queries: qs });
-      render(r.json.results, `computed by the Worker: ${Math.round(performance.now() - t0)} ms`);
-    } else {
-      watchSync(store);
-      const r = await browserQueries(qs);
-      $("sync").hidden = true;
-      const kb = (n: number) => (n / 1024).toFixed(0) + " KiB";
-      render(r.results, `computed in this browser: ${kb(r.meter.bytes)} downloaded in ${r.meter.requests} requests, ${kb(r.meter.idbBytes)} from IndexedDB, ${kb(r.meter.memBytes)} from memory, ${r.meter.resultHits}/${qs.length} cached results, ${Math.round(r.ms)} ms`);
-    }
+    const r = await be.view(qs, {});
+    render(r.results, r.how);
   } catch (e: any) {
     $("sync").hidden = true;
     if (String(e.message).includes("unauthorized") || String(e.message).includes(" 401")) return showLogin();
@@ -191,7 +157,7 @@ function showLogin() {
   $("go").onclick = () => {
     token = ($("token") as HTMLInputElement).value.trim();
     localStorage.setItem("humble-token", token);
-    store = new Store(".", token);
+    be.setToken(token);
     $("login").hidden = true;
     start();
   };
@@ -215,47 +181,47 @@ async function start() {
   sel.hidden = c.sites.length < 2;
   if (state.testMode) await pickAnchor();
   rtTimer = 0;
+  if (be.mode === "remote") return realtime(true); // one request: the view and realtime
   await refresh();
   realtime();
 }
 
 let rtTimer = 0;
-/** every 30 s: a diff sync (usually just the tail), realtime computed here, the view redrawn if data changed */
-async function realtime() {
+/**
+ * Every 30 s, and once at start: the realtime numbers. Remote: one request carries the view's queries
+ * (with the etags this browser holds) and the realtime ones; the view is redrawn if a result changed.
+ * Browser: a diff sync, realtime computed here, the view recomputed if data changed.
+ */
+async function realtime(first = false) {
   clearTimeout(rtTimer);
   try {
-    const core = await loadCore();
-    const changed = await store.sync(state.site, Math.floor(queries()[0].from / DAY));
-    // test data lives in the past: "now" is its newest event there
-    const now = state.testMode ? newestEvent() : Date.now() * 1000;
-    const base = { site: state.site, from: now - 300_000_000, to: now + 60_000_000, tz: "UTC" };
-    const r = await store.query(core, [{ ...base, id: "totals" }, { ...base, id: "pages", group_by: "path", limit: 5 }], { window: true });
-    const t = r.results[0].rows[0], pages = r.results[1].rows as any[];
+    const qs = queries();
+    const r = await be.view(qs, { rt: true, now: state.testMode ? newest : undefined, quiet: be.mode === "browser" });
+    const t = r.rt!.totals, pages = r.rt!.pages as any[];
     $("rt").innerHTML = `<span class="dot"></span><b>${t.visitors}</b> ${t.visitors === 1 ? "visitor" : "visitors"} in the last 5 min` +
       (pages.length ? ` <span class="muted">· ${pages.slice(0, 3).map((p: any) => esc(p.key)).join(", ")}</span>` : "");
-    if (changed && rtTimer) refresh();
-  } catch {
+    if (be.mode === "remote" && (first || r.changed)) render(r.results, r.how);
+    else if (be.mode === "browser" && r.changed && rtTimer) refresh();
+  } catch (e: any) {
+    if (first) {
+      if (String(e.message).includes("unauthorized")) return showLogin();
+      $("status").textContent = "error: " + e.message;
+    }
     $("rt").textContent = "";
   }
   rtTimer = setTimeout(realtime, 30_000) as unknown as number;
 }
 
-function newestEvent(): number {
-  let t = 0;
-  for (const r of store.rowsOf(state.site)) for (const g of r.segs) t = Math.max(t, g.tmax);
-  return t;
-}
-
 async function pickAnchor() {
-  await store.sync(state.site, -1e6);
-  const days = store.rowsOf(state.site).map((r) => r.day);
-  dataEnd = days.length ? new Date(Math.max(...days) * 86_400_000) : null;
+  const a = await be.anchor(state.site);
+  dataEnd = a.lastDay !== null ? new Date(a.lastDay * 86_400_000) : null;
+  newest = a.newest;
 }
 
 $("logout").onclick = () => { localStorage.removeItem("humble-token"); token = ""; location.reload(); };
 $("range").onchange = (e) => { state.days = +(e.target as HTMLSelectElement).value; refresh(); };
-$("site").onchange = async (e) => { state.site = (e.target as HTMLSelectElement).value; state.filters = []; renderFilters(); if (state.testMode) await pickAnchor(); refresh(); realtime(); };
-$("server").onchange = (e) => { state.server = (e.target as HTMLInputElement).checked; refresh(); };
+$("site").onchange = async (e) => { state.site = (e.target as HTMLSelectElement).value; state.filters = []; renderFilters(); if (state.testMode) await pickAnchor(); if (be.mode === "remote") return realtime(true); refresh(); realtime(); };
+$("server").onchange = (e) => { be.server = (e.target as HTMLInputElement).checked; refresh(); };
 $("lists").onclick = (e) => {
   const td = (e.target as Element).closest("td.k") as HTMLElement | null;
   if (!td) return;
@@ -270,4 +236,10 @@ $("filters").onclick = (e) => {
   renderFilters();
   refresh();
 };
-start();
+
+export function run(b: Backend & { server?: boolean }) {
+  be = b;
+  ($("server").parentElement as HTMLElement).hidden = b.mode !== "browser";
+  (window as any).humbleTest = { browserQueries: (qs: Query[], o: any) => be.test(qs, o), token: (t: string) => { token = t; be.setToken(t); } };
+  start();
+}

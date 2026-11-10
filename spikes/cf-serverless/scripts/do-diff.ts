@@ -26,7 +26,11 @@ const arg = (k: string, d: number) => (rest.includes(k) ? +rest[rest.indexOf(k) 
 const sarg = (k: string, d: string) => (rest.includes(k) ? rest[rest.indexOf(k) + 1] : d);
 const useRollups = !rest.includes("--no-rollups");
 // filter-set blocks: "wire" = as the browser gets them (serveFx in the object: segment keys + log position,
-// resolved against the object's own manifest and WAL), "local" = computed by the reader, "off"
+// resolved against the object's own manifest and WAL), "local" = computed by the reader, "off";
+// "do" = the queries answered by the object itself (SiteLog.query: blocks first, block cache in SQLite),
+// each query twice (the second from the cache, and with its etag: must come back "same"); --mid P runs
+// random queries during the replay with probability P per batch, so cached blocks of days that late
+// events re-seal must be evicted or never hit; --no-prefer: rollups before blocks; --no-fxc: no SQLite cache
 const fxMode = sarg("--fx", "wire");
 const tailN = arg("--tail", 0);
 const variant = sarg("--variant", "B");
@@ -61,6 +65,9 @@ function make(site: string): SiteLog {
     { flushMs, stepGapMs: 1000, virtual: true }, { nowMs: () => 0, setAlarm: () => {}, timer: () => {} });
   sl.tolerate = (e) => e instanceof Crash;
   sl.paused = tailPhase;
+  sl.prefer = prefer;
+  sl.st.fxcOn = fxcOn;
+  sl.st.fxcPerDay = arg("--fxc-per-day", 1e9);
   sl.eng.hook = (pt) => faults && maybe(P.crash, pt);
   sl.st.hook = (pt) => faults && pt.startsWith("commit") && maybe(P.crash, "do-" + pt);
   sl.hook = (pt) => faults && pt === "flush" && maybe(P.flushCrash, "flush");
@@ -113,11 +120,34 @@ function restartMaybe() {
     }
   }
 }
+const midP = arg("--mid", 0);
+let midQs: any[] = [];
+let midRuns = 0;
+const prefer = !rest.includes("--no-prefer");
+const fxcOn = !rest.includes("--no-fxc");
+async function midQueries() {
+  if (fxMode !== "do" || !midP || rand() >= midP) return;
+  if (!midQs.length) midQs = JSON.parse(readFileSync(qf, "utf8"));
+  for (let j = 0; j < 6; j++) {
+    const q = midQs[Math.floor(rand() * midQs.length)];
+    if (!logs.has(q.site)) continue;
+    await get(q.site).query(q.site, [q]).then((r) => { if (process.env.DBG) console.error("mid", q.id, r.stats?.fxDays, get(q.site).st.meter.fxc_puts); }).catch((e) => { if (process.env.DBG) console.error("miderr", String(e?.message).slice(0, 100)); if (!/core|query|filter|group|bad|unknown/i.test(String(e?.message))) throw e; });
+    midRuns++;
+  }
+}
 const cut = lines.length - tailN;
+// --late N (do mode): N random events of the main part are held back, every query runs once (caching
+// blocks of sealed days), then the held-back events arrive late: their days re-open and re-seal, so the
+// cached blocks of those days must be evicted (and never hit)
+const lateN = arg("--late", 0);
+const late = new Set<number>();
+while (late.size < Math.min(lateN, cut)) late.add(Math.floor(rand() * cut));
+let evictedBeforeLate = 0;
 for (let i = 0; i < cut; ) {
   const n = 1 + Math.floor(rand() * 300);
-  await feed(lines.slice(i, Math.min(cut, i + n)));
+  await feed(lines.slice(i, Math.min(cut, i + n)).filter((_, j) => !late.has(i + j)));
   i += n;
+  await midQueries();
   restartMaybe();
   // --race P: two compaction steps of one object interleave (an owner /api/compact while the alarm runs):
   // the manifest compare-and-set must make the loser a no-op
@@ -125,6 +155,13 @@ for (let i = 0; i < cut; ) {
     const t = Math.floor((lines[Math.min(cut, i) - 1]?.ts ?? 0) / 1000) * 1000;
     for (const sl of logs.values()) await Promise.all([sl.compact(t, 1, false, false), sl.compact(t, 1, false, false)]).catch((e) => { if (!(e instanceof Crash)) throw e; });
   }
+}
+if (late.size) {
+  const qs0 = JSON.parse(readFileSync(qf, "utf8"));
+  for (const sl of logs.values()) await sl.advanceTo(Math.floor((lines[cut - 1]?.ts ?? 0) / 1000) + 3 * 3_600_000);
+  for (const q of qs0) if (logs.has(q.site)) await get(q.site).query(q.site, [q]).catch(() => {});
+  for (const sl of logs.values()) evictedBeforeLate += sl.st.meter.fxc_evicted;
+  await feed([...late].sort((a, b) => a - b).map((i) => lines[i]));
 }
 let end = Math.floor((lines[cut - 1]?.ts ?? 0) / 1000) + flushMs + 1;
 for (const sl of logs.values()) await sl.advanceTo(end);
@@ -209,9 +246,19 @@ const source = (st: Storage) => {
     };
   return s;
 };
+let cacheDiffs = 0, notSame = 0;
+const doRun = async (q: any) => {
+  const sl = get(q.site);
+  const a = await sl.query(q.site, [q], { useRollups });
+  const b = await sl.query(q.site, [q], { useRollups });
+  if (JSON.stringify(a.results[0].rows) !== JSON.stringify(b.results[0].rows)) cacheDiffs++;
+  const c = await sl.query(q.site, [q], { useRollups, have: [b.results[0].etag] });
+  if (!c.results[0].same) notSame++;
+  return { results: b.results, stats: a.stats ?? { fxDays: 0, rollupDays: 0, scanDays: 0, mergeDays: 0 } };
+};
 for (const q of qs) {
   try {
-    const r = await runQueries(core, source(get(q.site).st), [q], { useRollups });
+    const r = fxMode === "do" ? await doRun(q) : await runQueries(core, source(get(q.site).st), [q], { useRollups });
     paths.fxDays += r.stats.fxDays;
     out.push({ id: q.id, rows: r.results[0].rows });
     paths.rollupDays += r.stats.rollupDays;
@@ -222,9 +269,25 @@ for (const q of qs) {
   }
 }
 writeFileSync(outf, JSON.stringify(out));
+// block cache: every entry was computed from segments that are still live in its day (commit evicts)
+let fxc = { entries: 0, rows: 0, bytes: 0, orphans: 0, puts: 0, hits: 0, mem_hits: 0, evicted: 0 };
+if (fxMode === "do") {
+  for (const [site, sl] of logs) {
+    const z = sl.st.fxcSize();
+    fxc.entries += z.entries; fxc.rows += z.rows; fxc.bytes += z.bytes;
+    fxc.puts += sl.st.meter.fxc_puts; fxc.hits += sl.st.meter.fxc_hits; fxc.mem_hits += sl.st.meter.fxc_mem_hits; fxc.evicted += sl.st.meter.fxc_evicted;
+    const rows = await sl.st.getDays(site, -1e9, 1e9);
+    for (const e of (sl.st as any).sql.exec("SELECT day, segs FROM fxc WHERE idx = 0").toArray()) {
+      const r = rows.find((x) => x.day === e.day);
+      if (!r || !String(e.segs).split(",").every((k) => r.segs.some((g) => g.k === k))) fxc.orphans++;
+    }
+  }
+  if (late.size && fxc.evicted === evictedBeforeLate) throw new Error("block cache: late events evicted nothing");
+  if (cacheDiffs || notSame || fxc.orphans) throw new Error(`block cache: ${cacheDiffs} cold/warm diffs, ${notSame} etags not same, ${fxc.orphans} orphan entries`);
+}
 const tot: any = { requests: 0, alarms: 0, flushes: 0, set_alarms: 0, wakes: 0, rows_written: 0 };
 for (const sl of logs.values()) {
   const s = sl.stats();
   tot.requests += s.requests; tot.alarms += s.alarms; tot.flushes += s.flushes; tot.set_alarms += s.set_alarms; tot.wakes += s.wakes; tot.rows_written += s.sql.rows_written;
 }
-console.error(JSON.stringify({ variant, lossless, submitted, acked, lost, lost_by_restart: lostByRestart, flush_errors: flushErrors, counted, restarts, crashes, steps: acts, ...tot, ...paths, ingest_compact_ms: Math.round(t1 - t0) }));
+console.error(JSON.stringify({ variant, lossless, ...(fxMode === "do" ? { fxc, midRuns } : {}), submitted, acked, lost, lost_by_restart: lostByRestart, flush_errors: flushErrors, counted, restarts, crashes, steps: acts, ...tot, ...paths, ingest_compact_ms: Math.round(t1 - t0) }));

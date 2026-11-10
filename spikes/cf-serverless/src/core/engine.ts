@@ -412,6 +412,7 @@ export class Engine {
       if (await this.st.commit(s.version, next, [])) {
         let n = 0;
         for (const site of new Set(rows.map((r) => r.site))) n += await this.gc(site, Math.floor(now / 1000));
+        await this.st.maintain?.(rows);
         out = { gc: n, requeued: add.length };
       }
     }
@@ -604,7 +605,7 @@ export function storageSource(st: Storage, core?: Core, codec = 1): ReadSource {
  * the core. `window`: drop segments outside the queries' time range (exact for visitors, pageviews and
  * events; not for session metrics, whose sessions may reach outside it). Realtime uses it.
  */
-export async function runQueries(core: Core, src: ReadSource, qs: Query[], opts: { useRollups?: boolean; window?: boolean; fx?: boolean; fxOpen?: boolean; rows?: { rows: DayRow[]; logPos: LogPos }; tail?: LogRecord[] } = {}) {
+export async function runQueries(core: Core, src: ReadSource, qs: Query[], opts: { useRollups?: boolean; window?: boolean; fx?: boolean; fxOpen?: boolean; fxPrefer?: boolean; rows?: { rows: DayRow[]; logPos: LogPos }; tail?: LogRecord[] } = {}) {
   const st: QueryStats = { coreMs: 0, bytes: 0, fetches: 0, fxBlocks: 0, fxBytes: 0, fxDays: 0, chunks: 0, rollupDays: 0, scanDays: 0, mergeDays: 0 };
   if (qs.length === 0) return { results: [], stats: st };
   const site = qs[0].site;
@@ -640,7 +641,9 @@ export async function runQueries(core: Core, src: ReadSource, qs: Query[], opts:
   const useRollups = opts.useRollups ?? true;
   const fxOn = !!src.fx && opts.fx !== false && !opts.window;
   const fxOpen = fxOn && !!src.fxOpen && opts.fxOpen !== false;
-  const plan = core.call(OP.plan, { queries, days, use_rollups: useRollups, fx: fxOn, fx_open: fxOpen }).json.days as { day: number; tail: boolean; segs: { sealed: boolean; rollup_only?: boolean; chunks: number[] }[]; fx: { filters: any[]; k: number; open?: boolean }[] }[];
+  // blocks before rollups too (a host that caches blocks: the DO); needs fxOpen
+  const fxPrefer = fxOpen && !!opts.fxPrefer;
+  const plan = core.call(OP.plan, { queries, days, use_rollups: useRollups, fx: fxOn, fx_open: fxOpen, fx_prefer: fxPrefer }).json.days as { day: number; tail: boolean; segs: { sealed: boolean; rollup_only?: boolean; chunks: number[] }[]; fx: { filters: any[]; k: number; open?: boolean }[] }[];
   // filter-set blocks of every day, in one request
   const fxItems: FxItem[] = [];
   for (const p of plan)
@@ -667,7 +670,7 @@ export async function runQueries(core: Core, src: ReadSource, qs: Query[], opts:
     for (let i = 0; i < (p.fx ?? []).length; i++) out.push(blocks[fi++]);
     return out;
   });
-  const r = core.call(OP.execute, { queries, days: plan, use_rollups: useRollups, fx: fxOn, fx_open: fxOpen }, parts.flat());
+  const r = core.call(OP.execute, { queries, days: plan, use_rollups: useRollups, fx: fxOn, fx_open: fxOpen, fx_prefer: fxPrefer }, parts.flat());
   st.coreMs = core.coreMs - cm0;
   st.fetches = (src.reads ?? 0) - r0;
   const results = (r.json.results as any[]).map((x, i) => ({ id: qs[i].id, rows: x.rows, stats: x.stats }));

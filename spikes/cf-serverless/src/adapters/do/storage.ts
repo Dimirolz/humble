@@ -25,13 +25,19 @@ export interface Sql {
 export interface DoMeter {
   rows_read: number;
   rows_written: number;
+  fxc_hits: number; // block cache: hits from SQLite
+  fxc_mem_hits: number; // ... from memory
+  fxc_misses: number;
+  fxc_puts: number; // entries stored (rows written: one per 1.9 MB)
+  fxc_skipped: number; // not stored: the day's write budget was used up
+  fxc_evicted: number; // entries deleted (their segments died, or the size cap)
   queries: number;
   r2_a: number; // R2 class A (put, list)
   r2_b: number; // R2 class B (get)
   obj_bytes_written: number;
 }
 
-export const newMeter = (): DoMeter => ({ rows_read: 0, rows_written: 0, queries: 0, r2_a: 0, r2_b: 0, obj_bytes_written: 0 });
+export const newMeter = (): DoMeter => ({ rows_read: 0, rows_written: 0, fxc_hits: 0, fxc_mem_hits: 0, fxc_misses: 0, fxc_puts: 0, fxc_skipped: 0, fxc_evicted: 0, queries: 0, r2_a: 0, r2_b: 0, obj_bytes_written: 0 });
 
 export interface DoStorageOptions {
   r2?: R2Bucket; // variant A: objects in R2; absent: variant B, objects in the obj table
@@ -48,7 +54,13 @@ export const SCHEMA = [
   "CREATE TABLE IF NOT EXISTS obj (key TEXT NOT NULL, idx INTEGER NOT NULL, t INTEGER NOT NULL, data BLOB NOT NULL, PRIMARY KEY (key, idx)) WITHOUT ROWID",
   "CREATE TABLE IF NOT EXISTS salts (day INTEGER PRIMARY KEY, salt BLOB NOT NULL)",
   "CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT NOT NULL) WITHOUT ROWID",
+  // filter-set blocks of sealed days: computed once, read by every later view. Keyed by
+  // the day, then k|filters; segs = the day's segment keys the block was computed from (a hit needs the
+  // same keys). Blocks over 1.9 MB are split into idx rows (a DO SQLite value is at most 2 MB).
+  "CREATE TABLE IF NOT EXISTS fxc (day INTEGER NOT NULL, key TEXT NOT NULL, idx INTEGER NOT NULL, segs TEXT NOT NULL, t INTEGER NOT NULL, data BLOB NOT NULL, PRIMARY KEY (day, key, idx)) WITHOUT ROWID",
 ];
+
+const FXC_CHUNK = 1_900_000;
 
 const u8 = (x: any): Uint8Array => (x instanceof Uint8Array ? x : new Uint8Array(x as ArrayBuffer));
 
@@ -113,6 +125,9 @@ export class DoStorage implements Storage {
   /** Forget everything cached in memory (what a hibernation or restart of the DO does). */
   dropCache() {
     this.head = null;
+    this.fxMem.clear();
+    this.fxMemSize = 0;
+    this.fxcBudget = null;
   }
 
   private loadHead() {
@@ -331,11 +346,131 @@ export class DoStorage implements Storage {
       for (const d of days) {
         const { site, day, ver: _v, ...rest } = d;
         this.q("INSERT INTO m_days (site, day, ver, body) VALUES (?, ?, ?, ?) ON CONFLICT (site, day) DO UPDATE SET ver = excluded.ver, body = excluded.body", site, day, expected + 1, JSON.stringify(rest));
+        if (site === this.site) this.fxcEvict(day, new Set(d.segs.map((g) => g.k)));
       }
       return true;
     });
     this.hit("commit-after");
     return ok;
+  }
+
+  // ------------------------------------------------------------ block cache (fxc)
+
+  /** in-memory blocks (sealed and open), LRU by bytes; dropped on hibernation like every other cache */
+  private fxMem = new Map<string, Uint8Array>();
+  private fxMemSize = 0;
+  fxMemMax = 16 << 20;
+  /** SQLite entries stored per UTC day at most (each = 1+ rows written, and 1+ more when evicted) */
+  fxcPerDay = 2000;
+  /** entries kept at most (the daily sweep drops the oldest beyond it) */
+  fxcMax = 20_000;
+  /** off: blocks are cached in memory only (measurements) */
+  fxcOn = true;
+  private fxcBudget: { day: number; n: number; dirty: boolean } | null = null;
+
+  private fxMemPut(k: string, b: Uint8Array) {
+    if (this.fxMem.has(k) || b.length > this.fxMemMax / 4) return;
+    this.fxMem.set(k, b);
+    this.fxMemSize += b.length;
+    for (const [old, v] of this.fxMem) {
+      if (this.fxMemSize <= this.fxMemMax) break;
+      this.fxMem.delete(old);
+      this.fxMemSize -= v.length;
+    }
+  }
+
+  /** BlockCache.get (src/core/fx.ts) */
+  fxcGet(day: number, key: string, segs: string, sealed: boolean): Uint8Array | null {
+    const mk = `${day}|${key}|${segs}`;
+    const m = this.fxMem.get(mk);
+    if (m) {
+      this.fxMem.delete(mk);
+      this.fxMem.set(mk, m);
+      this.meter.fxc_mem_hits++;
+      return m;
+    }
+    if (sealed && this.fxcOn) {
+      const rows = this.q("SELECT segs, data FROM fxc WHERE day = ? AND key = ? ORDER BY idx", day, key);
+      if (rows.length && rows[0].segs === segs) {
+        const b = rows.length === 1 ? u8(rows[0].data).slice() : concat(rows.map((r) => u8(r.data)));
+        this.meter.fxc_hits++;
+        this.fxMemPut(mk, b);
+        return b;
+      }
+    }
+    this.meter.fxc_misses++;
+    return null;
+  }
+
+  /** BlockCache.put: memory always; SQLite for sealed days within the day's write budget */
+  fxcPut(day: number, key: string, segs: string, sealed: boolean, b: Uint8Array) {
+    this.fxMemPut(`${day}|${key}|${segs}`, b);
+    if (!sealed || !this.fxcOn) return;
+    const today = Math.floor(Date.now() / 86_400_000);
+    if (!this.fxcBudget || this.fxcBudget.day !== today) {
+      const v = this.getMeta("fxc_budget")?.split(":").map(Number);
+      this.fxcBudget = { day: today, n: v && v[0] === today ? v[1] : 0, dirty: false };
+    }
+    const n = Math.max(1, Math.ceil(b.length / FXC_CHUNK));
+    if (this.fxcBudget.n + n > this.fxcPerDay) {
+      this.meter.fxc_skipped++;
+      return;
+    }
+    this.fxcBudget.n += n;
+    this.fxcBudget.dirty = true;
+    const t = Date.now();
+    this.o.transaction(() => {
+      this.q("DELETE FROM fxc WHERE day = ? AND key = ?", day, key); // an entry of older segments (rare: a miss on a live key)
+      for (let i = 0; i < n; i++) this.q("INSERT INTO fxc (day, key, idx, segs, t, data) VALUES (?, ?, ?, ?, ?, ?)", day, key, i, segs, t, b.subarray(i * FXC_CHUNK, (i + 1) * FXC_CHUNK));
+    });
+    this.meter.fxc_puts++;
+  }
+
+  /** after a request that stored blocks: the day's budget counter (one row written per request) */
+  fxcFlush() {
+    if (this.fxcBudget?.dirty) {
+      this.setMeta("fxc_budget", `${this.fxcBudget.day}:${this.fxcBudget.n}`);
+      this.fxcBudget.dirty = false;
+    }
+  }
+
+  /** entries of the day whose segments are not all live any more */
+  private fxcEvict(day: number, live: Set<string>) {
+    const rows = this.q("SELECT key, segs FROM fxc WHERE day = ? AND idx = 0", day);
+    for (const r of rows) {
+      if ((r.segs as string).split(",").every((k) => live.has(k))) continue;
+      this.q("DELETE FROM fxc WHERE day = ? AND key = ?", day, r.key);
+      this.meter.fxc_evicted++;
+    }
+  }
+
+  /** daily sweep (Engine.maintenance): orphans (days gone, or a missed eviction) and the size cap */
+  async maintain(rows: DayRow[]) {
+    const live = new Map<number, Set<string>>();
+    for (const r of rows) if (r.site === this.site) live.set(r.day, new Set(r.segs.map((g) => g.k)));
+    const all = this.q("SELECT day, key, segs, t FROM fxc WHERE idx = 0");
+    const keep: { day: number; key: string; t: number }[] = [];
+    for (const r of all) {
+      const l = live.get(r.day);
+      if (l && (r.segs as string).split(",").every((k) => l.has(k))) keep.push(r);
+      else {
+        this.q("DELETE FROM fxc WHERE day = ? AND key = ?", r.day, r.key);
+        this.meter.fxc_evicted++;
+      }
+    }
+    if (keep.length > this.fxcMax) {
+      keep.sort((a, b) => a.t - b.t);
+      for (const r of keep.slice(0, keep.length - this.fxcMax)) {
+        this.q("DELETE FROM fxc WHERE day = ? AND key = ?", r.day, r.key);
+        this.meter.fxc_evicted++;
+      }
+    }
+  }
+
+  /** test/measurement: entries and bytes of the block cache */
+  fxcSize(): { entries: number; rows: number; bytes: number } {
+    const r = this.q("SELECT count(DISTINCT day || '|' || key) AS e, count(*) AS n, coalesce(sum(length(data)), 0) AS b FROM fxc")[0];
+    return { entries: r.e, rows: r.n, bytes: r.b };
   }
 
   // ------------------------------------------------------------ salts and meta

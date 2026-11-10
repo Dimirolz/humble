@@ -2,7 +2,10 @@
 // over the local Worker, in three passes per query file: cold (empty cache), reload (chunks from
 // IndexedDB) and again in the same page (decoded chunks and results from memory). One Chrome, killed at
 // the end. Writes OUT.cold.json, OUT.idb.json, OUT.mem.json, OUT.results.json (compare each with cforacle compare).
-//   node scripts/browser-diff.mjs CHROME_BIN BASE_URL QUERIES.json OUT [--no-rollups] [--no-batch] [--token test-token]
+//   node scripts/browser-diff.mjs CHROME_BIN BASE_URL QUERIES.json OUT [--no-rollups] [--no-batch] [--token test-token] [--page browser.html]
+// --page: the dashboard page (default: index, the thin dashboard: the server computes, results cached by
+// etag, so "idb" = rows from IndexedDB after the server said "same"; browser.html: the browser-compute
+// build of scripts/build-dashboard.mjs --with-browser)
 // --no-batch: the v0.3 read path (a GET per range, filtered days scanned in the browser); default: POST
 // /api/read batches and filter-set blocks from POST /api/fx
 import { spawn } from "node:child_process";
@@ -13,6 +16,7 @@ import { join } from "node:path";
 const [bin, base, qf, out, ...rest] = process.argv.slice(2);
 const useRollups = !rest.includes("--no-rollups");
 const batchOn = !rest.includes("--no-batch");
+const pageName = rest.includes("--page") ? rest[rest.indexOf("--page") + 1] : "";
 const token = rest.includes("--token") ? rest[rest.indexOf("--token") + 1] : "test-token";
 const qs = JSON.parse(readFileSync(qf, "utf8"));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -43,7 +47,7 @@ try {
   const open = async () => {
     await cdp("Page.navigate", { url: "about:blank" });
     await sleep(200);
-    await cdp("Page.navigate", { url: `${base}/?n=${++nav}#token=${token}` });
+    await cdp("Page.navigate", { url: `${base}/${pageName}?n=${++nav}#token=${token}` });
     for (let i = 0; i < 300; i++) { await sleep(100); if (await evalJs("!!window.humbleTest").catch(() => false)) return; }
     throw new Error("dashboard did not load");
   };

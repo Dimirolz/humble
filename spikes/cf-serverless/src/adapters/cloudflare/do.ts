@@ -11,7 +11,9 @@ import { DurableObject, RpcTarget } from "cloudflare:workers";
 import wasm from "../../../core/hbcore.wasm";
 import { Core, OP, CoreError } from "../../core/wasm.ts";
 import { Engine, type Facts } from "../../core/engine.ts";
-import { handle, OBJECT_HEADERS, parseRange, type Platform } from "../../core/http.ts";
+import { handle, OBJECT_HEADERS, parseRange, parseQueryBody, queryBySite, BadRequest, clientError, type Platform } from "../../core/http.ts";
+import type { Query } from "../../core/engine.ts";
+import type { ServeOpts } from "../../core/serve.ts";
 import type { Storage, LogRecord, State, DayRow, Versioned, LogPos } from "../../core/interfaces.ts";
 import { systemClock, type Config } from "../../core/interfaces.ts";
 import { SiteLog } from "../do/sitelog.ts";
@@ -95,6 +97,10 @@ export class SiteLogDO extends DurableObject<Env> {
       timer: (ms, fn) => void setTimeout(fn, ms),
     });
     sl.paused = sl.st.getMeta("paused") === "1";
+    sl.prefer = env.FX_PREFER !== "0";
+    sl.fxOn = env.FX_QUERY !== "0";
+    sl.st.fxcOn = env.FX_CACHE !== "0";
+    if (env.FX_CACHE_PER_DAY) sl.st.fxcPerDay = +env.FX_CACHE_PER_DAY;
     if (!this.#virtual) sl.alarmAt = await ctx.storage.getAlarm();
     this.#sl = sl;
     return sl;
@@ -103,6 +109,18 @@ export class SiteLogDO extends DurableObject<Env> {
   async ingest(site: string, f: Facts, tsUs?: number) {
     const sl = await this.#log(site);
     return { ...(await sl.ingest(f, tsUs)), born: this.#born };
+  }
+
+  /** POST /api/query and /api/realtime: computed here (src/core/serve.ts), one DO request per site */
+  async query(site: string, qs: Query[], o: Pick<ServeOpts, "useRollups" | "have" | "rt" | "meta">) {
+    const sl = await this.#log(site);
+    try {
+      return await sl.query(site, qs, o);
+    } catch (e) {
+      // the error class does not survive RPC: say it is the request's fault (400, not 500)
+      if (e instanceof CoreError && !/out of memory/.test(e.message)) return { badRequest: e.message };
+      throw e;
+    }
   }
 
   async session(site: string) {
@@ -138,7 +156,7 @@ export class SiteLogDO extends DurableObject<Env> {
   /** test mode: counters (not a billed request in the accounting); reset starts a new measuring window */
   async stats(site: string, reset = false, gates?: number[]) {
     const sl = await this.#log(site);
-    const s = { ...sl.stats(gates), born: this.#born, db_bytes: this.ctx.storage.sql.databaseSize };
+    const s = { ...sl.stats(gates), born: this.#born, db_bytes: this.ctx.storage.sql.databaseSize, fxc: sl.st.fxcSize() };
     if (reset) sl.resetStats();
     return s;
   }
@@ -149,6 +167,14 @@ export class SiteLogDO extends DurableObject<Env> {
     sl.paused = on;
     sl.st.setMeta("paused", on ? "1" : null); // survives eviction (a new instance would compact the tail)
     if (!on) await sl.schedule();
+  }
+
+  /** test mode: empties the block cache (SQLite and memory): the next view is a first cold view */
+  async fxClear(site: string) {
+    if (this.env.TEST_MODE !== "1") throw new Error("test mode is off");
+    const sl = await this.#log(site);
+    this.ctx.storage.sql.exec("DELETE FROM fxc");
+    sl.wake();
   }
 
   /** test mode: what a hibernation does to the in-memory state (virtual replays call it themselves) */
@@ -352,7 +378,8 @@ async function siteOf(req: Request, url: URL, cfg: Config): Promise<string> {
   if (url.pathname.startsWith("/api/o/")) return decodeURIComponent(decodeURIComponent(url.pathname.slice(7)).split("/")[0]);
   if (url.pathname === "/api/query" && req.method === "POST") {
     try {
-      const b = (await req.clone().json()) as { queries?: { site?: string }[] };
+      const b = (await req.clone().json()) as { site?: string; queries?: { site?: string }[] };
+      if (typeof b.site === "string") return b.site;
       if (b.queries?.[0]?.site) return b.queries[0].site;
     } catch {}
   }
@@ -474,10 +501,42 @@ export async function handleDo(req: Request, orig: Request, env: Env, ctx: Execu
       await stub(site).pause(site, url.searchParams.get("on") === "1");
       return json({ ok: true });
     }
+    if (path === "/api/test/fxclear") {
+      await stub(site).fxClear(site);
+      return json({ ok: true });
+    }
     if (path === "/api/test/drop") {
       await stub(site).drop(site);
       return json({ ok: true });
     }
+  }
+
+  // queries are computed in the site's object (the Worker stays light: parse, forward, answer)
+  try {
+    if (path === "/api/query" && req.method === "POST") {
+      const b = parseQueryBody(await req.json().catch(() => null), cfg);
+      const t0 = Date.now();
+      let n = 0;
+      const r = await queryBySite(b, cfg, Date.now() * 1000, async (s, qs, o) => {
+        n++;
+        const x = (await stub(s).query(s, qs, o)) as any;
+        if (x.badRequest) throw new BadRequest(x.badRequest);
+        return x;
+      });
+      return json({ ...r, wall_ms: Date.now() - t0 }, 200, { "cache-control": "no-store", "x-meter": JSON.stringify({ do_requests: n, core_ms: 0 }) });
+    }
+    if (path === "/api/realtime") {
+      let now = Date.now() * 1000;
+      if (cfg.testMode && url.searchParams.has("now")) now = +url.searchParams.get("now")!;
+      if (!Number.isFinite(now)) throw new BadRequest("bad now");
+      const r = (await stub(site).query(site, [], { rt: { now } })) as any;
+      if (r.badRequest) throw new BadRequest(r.badRequest);
+      return json({ ...r.rt, stats: r.stats }, 200, { "cache-control": "no-store", "x-meter": JSON.stringify({ do_requests: 1 }) });
+    }
+  } catch (e) {
+    const r = clientError(e);
+    if (r) return r;
+    throw e;
   }
 
   const st = new DoReadStorage(env, site);

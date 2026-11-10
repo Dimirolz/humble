@@ -6,8 +6,9 @@
 #   2. real HTTP ingest of $D/ev20k.jsonl (scripts/do-http.ts: 32 clients, owner compaction per day, the
 #      last 2,500 events left in the DO WAL);
 #   3. the Worker's /api/query (cforacle worker): every query set, rollups on/off;
-#   4. the dashboard Store + Wasm in headless Chrome (scripts/browser-diff.mjs), batched reads and
-#      filter-set blocks (default) and the v0.3 path (--no-batch).
+#   4. headless Chrome (scripts/browser-diff.mjs): the thin dashboard (the DO computes; cold, then rows
+#      from IndexedDB by etag), and the browser-compute build (browser.html: Store + Wasm, batched reads
+#      and filter-set blocks, and the v0.3 path with --no-batch).
 #   D=dir O=cforacle W=workdir [VARIANT=B] [CHROME=bin] sh scripts/worker-diff.sh
 set -e
 SPIKE=$(cd "$(dirname "$0")/.." && pwd)
@@ -21,7 +22,7 @@ mkdir -p "$W/spike"
 (cd "$SPIKE" && tar cf - --exclude=node_modules --exclude=.wrangler --exclude=core/target --exclude=public . ) | (cd "$W/spike" && tar xf -)
 ln -s "$SPIKE/node_modules" "$W/spike/node_modules"
 cd "$W/spike"
-node scripts/build-dashboard.mjs --prefix /_a >/dev/null
+node scripts/build-dashboard.mjs --prefix /_a --with-browser >/dev/null
 setsid npx wrangler dev -c wrangler.do.jsonc --local --port "$PORT" --ip 127.0.0.1 --persist-to "$W/state" \
   --var OBJECTS:$OBJ --var TEST_MODE:1 --var SITES:site-a,site-b,site-c,site-d --var TZ:UTC --var PUBLIC_DASHBOARD:false \
   --var PART_EVENTS:20 --var PART_AGE_MIN:15 --var MERGE_EVENTS:50 --var FLUSH_MS:100 --var DASHBOARD_TOKEN:test-token \
@@ -41,7 +42,7 @@ for spec in "q320 exp" "q320 exp -rollups=false" "qb400 expb" "qc expc" "qc expc
   r=$($O compare "$D/$e.json" "$W/w.json" | tail -1); echo "worker $q $*: $r"
   echo "$r" | grep -q '"diffs":0' || fail=1
 done
-for spec in "q320 exp" "q320 exp --no-rollups" "qb400 expb" "qc expc" "qf expf" "qf expf --no-batch" "q320 exp --no-batch"; do
+for spec in "q320 exp" "q320 exp --no-rollups" "qb400 expb" "qc expc" "qf expf" "q320 exp --page browser.html" "qf expf --page browser.html" "qf expf --page browser.html --no-batch" "q320 exp --page browser.html --no-batch"; do
   set -- $spec; q=$1; e=$2; shift 2
   node scripts/browser-diff.mjs "$CHROME" "$U" "$D/$q.json" "$W/b" "$@" 2>&1 | grep '"pass"' | cut -c1-400
   for p in cold idb mem results; do

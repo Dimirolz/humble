@@ -165,3 +165,37 @@ export async function readMany(st: Pick<Storage, "getObject">, reads: [string, n
   );
   return ok ? out : null;
 }
+
+/**
+ * A host-side block cache (the DO: memory LRU + SQLite for sealed days). `sealed` items are keyed by the
+ * day, the segment keys, k and the filter set: their block never changes. Open items (parts + tail) are
+ * keyed with the log position and the last tail id as well, and are only kept in memory.
+ */
+export interface BlockCache {
+  get(day: number, key: string, segs: string, sealed: boolean): Uint8Array | null;
+  put(day: number, key: string, segs: string, sealed: boolean, b: Uint8Array): void;
+}
+
+export function fxCacheKey(it: FxItem): { key: string; segs: string; sealed: boolean } {
+  const f = it.k + "|" + JSON.stringify(it.filters);
+  const segs = it.segs.map((g) => g.k).join(",");
+  if (it.open) return { key: `o${it.open.logPos}:${it.open.upTo ?? ""}|${f}`, segs, sealed: false };
+  return { key: f, segs, sealed: true };
+}
+
+/** fxBlocks through a cache: hits first, the misses computed in one fxBlocks call, then stored. */
+export async function cachedBlocks(core: Core, st: Pick<Storage, "getObject">, site: string, items: FxItem[], codec: number, cache: BlockCache | null): Promise<Uint8Array[] | null> {
+  if (!cache) return fxBlocks(core, st, site, items, codec);
+  const ks = items.map(fxCacheKey);
+  const out: (Uint8Array | null)[] = items.map((it, i) => cache.get(it.day, ks[i].key, ks[i].segs, ks[i].sealed));
+  const miss = out.map((b, i) => (b ? -1 : i)).filter((i) => i >= 0);
+  if (miss.length) {
+    const got = await fxBlocks(core, st, site, miss.map((i) => items[i]), codec);
+    if (!got) return null;
+    miss.forEach((i, j) => {
+      out[i] = got[j];
+      cache.put(items[i].day, ks[i].key, ks[i].segs, ks[i].sealed, got[j]);
+    });
+  }
+  return out as Uint8Array[];
+}

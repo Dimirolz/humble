@@ -21,7 +21,9 @@ import { Engine, type Facts, type StepStats } from "../../core/engine.ts";
 import type { Config, LogRecord, State } from "../../core/interfaces.ts";
 import { DAY_US } from "../../core/interfaces.ts";
 import { TRASH_GRACE_US } from "../../core/engine.ts";
-import { DoStorage, type Sql, type DoStorageOptions } from "./storage.ts";
+import { DoStorage, newMeter, type Sql, type DoStorageOptions } from "./storage.ts";
+import { serveQueries, type ServeOpts, type ServeReply } from "../../core/serve.ts";
+import type { Query } from "../../core/engine.ts";
 
 export const HIBERNATE_IDLE_MS = 10_000; // lifecycle doc: hibernatable objects are hibernated after 10 s idle
 
@@ -60,11 +62,15 @@ export interface Acct {
   acked: number; // events whose request got ok (durable)
   lost: number; // events whose flush failed or whose object restarted before the flush (request failed)
   fx_core_ms: number; // core time spent on filter-set blocks (POST /api/fx)
+  query_requests: number; // POST /api/query and /api/realtime answered in the object
+  query_core_ms: number;
+  query_wall_ms: number;
+  query_wall_ms_max: number;
 }
 
 export const newAcct = (): Acct => ({
   requests: 0, ingest_requests: 0, read_requests: 0, other_requests: 0, alarms: 0, set_alarms: 0, flushes: 0, immediate_flushes: 0,
-  flushed_events: 0, max_batch: 0, wakes: 0, steps: {}, alarm_wall_ms: 0, alarm_core_ms_max: 0, alarm_core_ms: [], rejected: 0, acked: 0, lost: 0, fx_core_ms: 0,
+  flushed_events: 0, max_batch: 0, wakes: 0, steps: {}, alarm_wall_ms: 0, alarm_core_ms_max: 0, alarm_core_ms: [], rejected: 0, acked: 0, lost: 0, fx_core_ms: 0, query_requests: 0, query_core_ms: 0, query_wall_ms: 0, query_wall_ms_max: 0,
 });
 
 interface Pending {
@@ -325,6 +331,38 @@ export class SiteLog {
     return step;
   }
 
+  /** blocks before rollups (the block cache makes them the cheap path); off: the plan before the block cache */
+  prefer = true;
+  /** filter-set blocks at all (off: rollups and scans only) */
+  fxOn = true;
+
+  /**
+   * Dashboard and agent queries, computed here over the object's own storage (src/core/serve.ts): one
+   * snapshot, filter-set blocks through the block cache (memory, then SQLite for sealed days).
+   */
+  async query(site: string, qs: Query[], o: Pick<ServeOpts, "useRollups" | "have" | "rt" | "meta"> = {}): Promise<ServeReply> {
+    this.acct.requests++;
+    this.acct.read_requests++;
+    this.acct.query_requests++;
+    const t0 = this.now();
+    const w0 = coreNow();
+    const c0 = this.core.coreMs;
+    const st = this.st;
+    try {
+      return await serveQueries(this.core, st, site, qs, {
+        ...o, codec: this.cfg.codec, prefer: this.prefer, fx: this.fxOn,
+        cache: { get: (d, k, g, s) => st.fxcGet(d, k, g, s), put: (d, k, g, s, b) => st.fxcPut(d, k, g, s, b) },
+      });
+    } finally {
+      st.fxcFlush();
+      const wall = coreNow() - w0;
+      this.acct.query_core_ms += this.core.coreMs - c0;
+      this.acct.query_wall_ms += wall;
+      this.acct.query_wall_ms_max = Math.max(this.acct.query_wall_ms_max, wall);
+      this.addActive(t0, this.o.virtual ? t0 + wall : this.now());
+    }
+  }
+
   // ---------------------------------------------------------------- virtual-time replay (test mode)
 
   /** Runs everything due up to t on the virtual clock: batch flushes and alarms in time order. */
@@ -437,7 +475,7 @@ export class SiteLog {
   resetStats() {
     this.acct = newAcct();
     this.iv = [];
-    this.st.meter = { rows_read: 0, rows_written: 0, queries: 0, r2_a: 0, r2_b: 0, obj_bytes_written: 0 };
+    this.st.meter = newMeter();
   }
 
   /** tests: which errors are injected crashes (swallowed by the virtual replay like a failed alarm) */

@@ -109,6 +109,8 @@ export interface Storage {
    * Filter-set blocks computed where the objects live (DO mode: inside the site's object), instead of
    * pulling the columns to the caller (src/core/fx.ts). null = a segment is gone.
    */
+  /** daily housekeeping of host-side caches (the DO's block cache), given every day row */
+  maintain?(rows: DayRow[]): Promise<void>;
   fxCompute?(site: string, items: import("./fx.ts").FxItem[]): Promise<Uint8Array[] | null>;
   fxServe?(site: string, items: import("./fx.ts").FxWireItem[]): Promise<Uint8Array[] | null>;
 

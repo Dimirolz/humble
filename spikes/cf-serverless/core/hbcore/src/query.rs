@@ -359,14 +359,16 @@ pub enum FxMode {
     Off,
     Sealed,
     All,
+    /// All, and blocks also before rollups on additive days (a host that caches blocks, the DO)
+    Prefer,
 }
 
 pub fn mode_for(c: &Compiled, s: DayShape, use_rollups: bool, fx: FxMode) -> Mode {
     if !s.additive() {
-        return if fx == FxMode::All && fx_req(c, s.day).is_some() { Mode::Fx } else { Mode::Merge };
+        return if matches!(fx, FxMode::All | FxMode::Prefer) && fx_req(c, s.day).is_some() { Mode::Fx } else { Mode::Merge };
     }
     let fx_ok = fx != FxMode::Off && fx_req(c, s.day).is_some();
-    if fx_ok && !c.filters.is_empty() {
+    if fx_ok && (!c.filters.is_empty() || fx == FxMode::Prefer) {
         return Mode::Fx;
     }
     if use_rollups && s.sealed && rollup_kind(c, s.day) != RollupKind::None {

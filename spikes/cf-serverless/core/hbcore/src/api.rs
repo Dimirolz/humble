@@ -581,11 +581,11 @@ fn parse_days(doc: &Doc, days: Option<usize>) -> Result<Vec<PlanDay>> {
 /// chunks to fetch from every segment.
 fn op_plan(m: &Msg) -> Result<Vec<u8>> {
     let doc = json::parse(m.json)?;
-    let [qs, days, ur, fxf, fof] = doc.fields(0, ["queries", "days", "use_rollups", "fx", "fx_open"])?;
+    let [qs, days, ur, fxf, fof, fpf] = doc.fields(0, ["queries", "days", "use_rollups", "fx", "fx_open", "fx_prefer"])?;
     let cs = compile_all(&doc, qs)?;
     let pds = parse_days(&doc, days)?;
     let use_rollups = doc.bool_or(ur, true)?;
-    let fx_on = fx_mode(&doc, fxf, fof)?;
+    let fx_on = fx_mode(&doc, fxf, fof, fpf)?;
     let mut j = Vec::new();
     j.extend_from_slice(b"{\"days\":[");
     let mut first = true;
@@ -663,11 +663,12 @@ fn op_plan(m: &Msg) -> Result<Vec<u8>> {
     Ok(write_msg(&j, &[]))
 }
 
-fn fx_mode(doc: &Doc, fxf: Option<usize>, fof: Option<usize>) -> Result<query::FxMode> {
-    Ok(match (doc.bool_or(fxf, false)?, doc.bool_or(fof, false)?) {
-        (false, _) => query::FxMode::Off,
-        (true, false) => query::FxMode::Sealed,
-        (true, true) => query::FxMode::All,
+fn fx_mode(doc: &Doc, fxf: Option<usize>, fof: Option<usize>, fpf: Option<usize>) -> Result<query::FxMode> {
+    Ok(match (doc.bool_or(fxf, false)?, doc.bool_or(fof, false)?, doc.bool_or(fpf, false)?) {
+        (false, _, _) => query::FxMode::Off,
+        (true, false, _) => query::FxMode::Sealed,
+        (true, true, false) => query::FxMode::All,
+        (true, true, true) => query::FxMode::Prefer,
     })
 }
 
@@ -713,11 +714,11 @@ fn u32_list(doc: &Doc, f: Option<usize>) -> Result<Vec<u32>> {
 /// order as listed), then the day's framed tail events if tail.
 fn op_execute(m: &Msg) -> Result<Vec<u8>> {
     let doc = json::parse(m.json)?;
-    let [qs, days, ur, fxf, fof] = doc.fields(0, ["queries", "days", "use_rollups", "fx", "fx_open"])?;
+    let [qs, days, ur, fxf, fof, fpf] = doc.fields(0, ["queries", "days", "use_rollups", "fx", "fx_open", "fx_prefer"])?;
     let cs = compile_all(&doc, qs)?;
     let pds = parse_days(&doc, days)?;
     let use_rollups = doc.bool_or(ur, true)?;
-    let fx_on = fx_mode(&doc, fxf, fof)?;
+    let fx_on = fx_mode(&doc, fxf, fof, fpf)?;
     let site = cs.first().map_or(&b""[..], |c| c.site);
     let mut accs: Vec<Acc> = cs.iter().map(|_| Acc::default()).collect();
     let mut sb = ScanBuf::default();

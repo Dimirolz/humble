@@ -1,7 +1,8 @@
 // HTTP handlers over web-standard Request/Response: shared by every JS target (Workers, Vercel/Netlify
 // edge functions, Deno, Bun). The adapter supplies Storage, the request facts (IP, geo) and the clock.
-import { Engine, runQueries, storageSource, type Query, type Facts } from "./engine.ts";
+import { Engine, type Query, type Facts } from "./engine.ts";
 import { frames, readFxBody, readMany, serveFx } from "./fx.ts";
+import { serveQueries, readQueryBody, type ServeReply } from "./serve.ts";
 import { OP, CoreError } from "./wasm.ts";
 import { validTz } from "./tz.ts";
 import { DAY_US } from "./interfaces.ts";
@@ -144,30 +145,15 @@ async function route(req: Request, p: Platform): Promise<Response | null> {
     let now = eng.clock.nowUs();
     if (cfg.testMode && url.searchParams.has("now")) now = +url.searchParams.get("now")!;
     if (!Number.isFinite(now)) throw new BadRequest("bad now");
-    const base = { site, from: now - 300_000_000, to: now + 60_000_000, tz: "UTC" };
-    const r = await runQueries(eng.core, storageSource(eng.st), [
-      { ...base, id: "totals" },
-      { ...base, id: "pages", group_by: "path", limit: 5 },
-    ], { useRollups: true, window: true });
-    return json({ totals: r.results[0].rows[0], pages: r.results[1].rows, now, stats: r.stats }, 200, { "cache-control": "no-store", ...meterHeaders(p) });
+    const r = await serveQueries(eng.core, eng.st, site, [], { rt: { now } });
+    return json({ ...r.rt, stats: r.stats }, 200, { "cache-control": "no-store", ...meterHeaders(p) });
   }
   if (path === "/api/query" && req.method === "POST") {
-    const { queries, use_rollups } = ((await req.json()) ?? {}) as { queries: Query[]; use_rollups?: boolean };
-    if (!Array.isArray(queries) || !queries.length || queries.length > 64 || !queries.every((q) => q && typeof q === "object")) throw new BadRequest("queries: 1-64 query objects");
-    for (const q of queries) readSite(q.site, cfg.sites);
-    for (const q of queries) if (q.tz && !validTz(q.tz)) return json({ error: `bad tz ${q.tz}` }, 400);
+    const b = parseQueryBody(await req.json().catch(() => null), cfg);
     if (cfg.compactOnQuery) await eng.tick();
     const t0 = Date.now();
-    const bySite = new Map<string, Query[]>();
-    for (const q of queries) (bySite.get(q.site) ?? bySite.set(q.site, []).get(q.site)!).push(q);
-    const results: any[] = new Array(queries.length);
-    const stats: any[] = [];
-    for (const [, qs] of bySite) {
-      const r = await runQueries(eng.core, storageSource(eng.st, eng.core, cfg.codec), qs, { useRollups: use_rollups });
-      stats.push(r.stats);
-      r.results.forEach((x, i) => (results[queries.indexOf(qs[i])] = x));
-    }
-    return json({ results, stats, wall_ms: Date.now() - t0 }, 200, meterHeaders(p));
+    const r = await queryBySite(b, cfg, eng.clock.nowUs(), (site, qs, o) => serveQueries(eng.core, eng.st, site, qs, { ...o, codec: cfg.codec }));
+    return json({ ...r, wall_ms: Date.now() - t0 }, 200, { "cache-control": "no-store", ...meterHeaders(p) });
   }
   if (path === "/api/fx" && req.method === "POST") {
     // filter-set blocks of sealed days (src/core/fx.ts), computed next to the data
@@ -254,4 +240,38 @@ function b64(b: Uint8Array): string {
   let s = "";
   for (let i = 0; i < b.length; i++) s += String.fromCharCode(b[i]);
   return btoa(s);
+}
+
+type QueryBody = Exclude<ReturnType<typeof readQueryBody>, string>;
+
+/** POST /api/query body, validated: shape, sites (allow-list), time zones (400 on any problem) */
+export function parseQueryBody(raw: unknown, cfg: { sites: string[] | null }): QueryBody & { site: string } {
+  const b = readQueryBody(raw);
+  if (typeof b === "string") throw new BadRequest(b);
+  for (const q of b.queries) readSite(q.site, cfg.sites);
+  for (const q of b.queries) if (q.tz && !validTz(q.tz)) throw new BadRequest(`bad tz ${q.tz}`);
+  const site = readSite(b.site ?? b.queries[0]?.site ?? null, cfg.sites);
+  return { ...b, site };
+}
+
+/**
+ * Runs a query body site by site (one call each: in DO mode one DO request per site); realtime and meta
+ * for the body's site. Results in query order: {id, etag, rows} or {id, etag, same: true}.
+ */
+export async function queryBySite(b: QueryBody & { site: string }, cfg: { testMode: boolean }, nowUs: number, run: (site: string, qs: Query[], o: { useRollups?: boolean; have?: (string | null)[]; rt?: { now: number }; meta?: boolean }) => Promise<ServeReply>) {
+  const bySite = new Map<string, number[]>();
+  b.queries.forEach((q, i) => (bySite.get(q.site) ?? bySite.set(q.site, []).get(q.site)!).push(i));
+  if (!bySite.has(b.site) && (b.rt || b.meta)) bySite.set(b.site, []);
+  const rtNow = b.rt ? (cfg.testMode && typeof b.rt === "object" && Number.isFinite(b.rt.now) ? b.rt.now! : nowUs) : null;
+  const results: any[] = new Array(b.queries.length);
+  const stats: any[] = [];
+  let rt: ServeReply["rt"], meta: ServeReply["meta"];
+  await Promise.all([...bySite].map(async ([site, idx]) => {
+    const own = site === b.site;
+    const r = await run(site, idx.map((i) => b.queries[i]), { useRollups: b.use_rollups, have: b.have ? idx.map((i) => b.have![i]) : undefined, rt: own && rtNow !== null ? { now: rtNow } : undefined, meta: own && b.meta });
+    idx.forEach((i, j) => (results[i] = r.results[j]));
+    if (r.stats) stats.push(r.stats);
+    if (own) ({ rt, meta } = r);
+  }));
+  return { results, stats, rt, meta };
 }
