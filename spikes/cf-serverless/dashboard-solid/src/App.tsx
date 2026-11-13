@@ -1,6 +1,6 @@
 import { For, Show, createSignal, onCleanup, onMount, batch } from "solid-js";
 import { createStore, reconcile } from "solid-js/store";
-import type { Config, Dim, Filter, ListPage, OvDim, Overview, Period, Query, Realtime } from "./data/contract.ts";
+import { isLink, type Config, type Dim, type Filter, type ListPage, type OvDim, type Overview, type Period, type Query, type Realtime } from "./data/contract.ts";
 import { adapter, keyOf } from "./data/adapter.ts";
 import { METRICS, PERIODS, type Metric, csv, dateLabel, delta, download, fmt, label, periodWords, value } from "./format.ts";
 import { Figure } from "./parts/Chart.tsx";
@@ -19,14 +19,15 @@ const LISTS: ListDef[] = [
   { name: "Countries", tabs: [{ dim: "country", title: "Countries", drill: { on: "country", dim: "city", title2: "Cities" } }] },
   { name: "Devices", tabs: [{ dim: "browser", title: "Browsers", drill: { on: "browser", dim: "browser_version", title2: "Versions" } },
     { dim: "os", title: "OS", drill: { on: "os", dim: "os_version", title2: "OS versions" } }, { dim: "device", title: "Devices" }] },
-  { name: "Events", tabs: [{ dim: "event_name", title: "Events" }] },
+  // Outbound / Downloads: only when the tracker sends them (data-outbound / data-files) and the period has some
+  { name: "Events", tabs: [{ dim: "event_name", title: "Events" }, { dim: "outbound", title: "Outbound", ifEvent: "Outbound Link: Click" }, { dim: "download", title: "Downloads", ifEvent: "File Download" }] },
 ];
 const OV_DIMS = new Set<string>(["path", "entry_page", "exit_page", "ref_host", "utm_source", "country", "browser", "os", "device", "event_name", "host", "channel"]);
 const isLazy = (d: Dim) => !OV_DIMS.has(d);
 const DIM_NAME: Record<Dim, string> = { path: "Page", entry_page: "Entry page", exit_page: "Exit page", ref_host: "Referrer", utm_source: "UTM source",
   country: "Country", browser: "Browser", os: "OS", device: "Device", event_name: "Event", host: "Host", channel: "Channel",
   utm_medium: "UTM medium", utm_campaign: "UTM campaign", utm_term: "UTM term", utm_content: "UTM content", city: "City",
-  browser_version: "Browser version", os_version: "OS version" };
+  browser_version: "Browser version", os_version: "OS version", outbound: "Outbound link", download: "Download" };
 const RT_MS = 30_000; // realtime poll; each call costs Worker + DO requests on CF Free, so not every 5 s
 // nobody touched the page for IDLE_MS: poll every RT_IDLE_MS (a tab left open all day: ~306 polls, not 2,880)
 const IDLE_MS = 600_000, RT_IDLE_MS = 300_000;
@@ -40,7 +41,7 @@ function fromUrl(): { q: Query; metric: Metric; view?: Dim } {
   const from = u.get("from") ?? "", to = u.get("to") ?? "";
   const custom = DATE_RE.test(from) && DATE_RE.test(to) && from <= to;
   const period = custom ? "custom" : ((PERIODS.find((x) => x.id === u.get("p") && x.id !== "custom")?.id ?? "7d") as Period);
-  const filters = u.getAll("f").map((s) => { const i = s.indexOf(":"); return { dim: s.slice(0, i) as Filter["dim"], value: s.slice(i + 1) }; }).filter((f) => f.dim in DIM_NAME && f.dim !== ("channel" as string));
+  const filters = u.getAll("f").map((s) => { const i = s.indexOf(":"); return { dim: s.slice(0, i) as Filter["dim"], value: s.slice(i + 1) }; }).filter((f) => f.dim in DIM_NAME && !["channel", "outbound", "download"].includes(f.dim));
   const metric = (METRICS.find((x) => x.id === u.get("m"))?.id ?? "visitors") as Metric;
   const v = u.get("v") as Dim | null;
   return { q: { period, ...(custom ? { from, to } : {}), filters }, metric, view: v && v in DIM_NAME ? v : undefined };
@@ -151,7 +152,8 @@ export function App() {
     if (ch === "Direct") return; // no referrer and no utm_medium: nothing to list
     setMore({ dim: "channel", channel: ch, title: `${ch}: sources`, total: 0, opener });
   };
-  const pick = (dim: Dim, value: string, opener: HTMLElement) => (dim === "channel" ? openChannel(value, opener) : addFilter(dim as Filter["dim"], value));
+  // a link row opens the link (a URL is not a filter); only http(s): the URL came from a page view, not from the owner
+  const pick = (dim: Dim, value: string, opener: HTMLElement) => (dim === "channel" ? openChannel(value, opener) : isLink(dim) ? void (/^https?:\/\//i.test(value) && window.open(value, "_blank", "noopener")) : addFilter(dim as Filter["dim"], value));
   const setPeriod = (period: Period) => update({ period, filters: q().filters });
   const addFilter = (dim: Filter["dim"], value: string) => {
     const fs = q().filters.filter((f) => f.dim !== dim); // one value per dimension: a new pick replaces the old one
@@ -170,6 +172,7 @@ export function App() {
     history.replaceState(null, "", location.pathname + "?" + u);
     setCfg({ ...cfg()!, site: s });
     setRt(undefined);
+    setArrived(false); // the other site may be new: its own first run
     update({ ...q(), filters: [] });
     pollRt();
   };
@@ -215,7 +218,7 @@ export function App() {
   const shown = () => periodWords(ov.p, ov.v?.range);
   const prevName = () => shown().prev + (ov.p === "today" && ov.v?.range.partial ? " at this time" : "");
   const empty = () => ov.v && !ov.v.totals.visitors && !ov.v.totals.pageviews;
-  const firstRun = () => !busy() && empty() && !q().filters.length && !arrived() && !!cfg()?.no_data_yet;
+  const firstRun = () => !busy() && empty() && !q().filters.length && !arrived() && !!ov.v?.no_data_yet;
   const inPeriod = () => (ov.p === "today" ? "today" : ov.p === "yesterday" ? "yesterday" : ov.p === "all" ? "so far" : ov.p === "custom" ? `from ${shown().cur}` : `in the ${shown().cur.toLowerCase()}`);
   const online = () => rt()?.visitors ?? 0;
   const tapped = () => PERIODS.find((x) => x.id === q().period)!;
@@ -298,8 +301,8 @@ export function App() {
         </div>
       </Show>
       {/* v0.5 first run: a site that has never logged a view shows the snippet, a live wait and the agent */}
-      <Show when={firstRun() ? cfg() : undefined}>
-        {(c) => <FirstRun api={api} site={c().site} onLive={setRt} onArrived={() => { setArrived(true); load(); }} />}
+      <Show when={firstRun() ? cfg()?.site : undefined} keyed>
+        {(site) => <FirstRun api={api} site={site} onLive={setRt} onArrived={() => { setArrived(true); load(); }} />}
       </Show>
       <Show when={!busy() && empty() && !firstRun()}>
         <div class="banner" role="status">

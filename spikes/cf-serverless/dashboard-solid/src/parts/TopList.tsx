@@ -1,5 +1,5 @@
 import { For, Show, createUniqueId } from "solid-js";
-import type { Dim, Filter, ListPage, OvDim } from "../data/contract.ts";
+import { byEvents, isLink, type Dim, type Filter, type ListPage, type OvDim } from "../data/contract.ts";
 import { Rows } from "./Rows.tsx";
 import { fmtFull } from "../format.ts";
 
@@ -8,7 +8,8 @@ import { fmtFull } from "../format.ts";
  * on `on` is set (Chrome), the tab shows `dim` instead (Chrome's versions), titled `title2`. `many`: the tab is only
  * shown when the overview's list has more than one key (hostnames).
  */
-export interface Tab { dim: Dim; title: string; sub?: [Dim, string][]; drill?: { on: Dim; dim: Dim; title2: string }; many?: OvDim }
+/** `ifEvent`: the tab is only shown when the period has that custom event (outbound links, downloads: opt-in) */
+export interface Tab { dim: Dim; title: string; sub?: [Dim, string][]; drill?: { on: Dim; dim: Dim; title2: string }; many?: OvDim; ifEvent?: string }
 export interface ListDef { name: string; tabs: Tab[] }
 
 /** the dimension a tab shows under these filters (and its chosen sub-word) */
@@ -24,7 +25,7 @@ export function TopList(p: { def: ListDef; tab: number; sub: number; shown: Dim;
   total: number; events: number; onTab: (tab: number, sub: number) => void; onPick: (dim: Dim, key: string, opener: HTMLElement) => void;
   onMore: (dim: Dim, opener: HTMLElement) => void }) {
   const id = createUniqueId();
-  const tabs = () => p.def.tabs.map((t, i) => [t, i] as const).filter(([t]) => !t.many || p.lists[t.many].total > 1);
+  const tabs = () => p.def.tabs.map((t, i) => [t, i] as const).filter(([t]) => (!t.many || p.lists[t.many].total > 1) && (!t.ifEvent || p.lists.event_name.rows.some((r) => r.key === t.ifEvent)));
   const many = () => tabs().length > 1;
   const cur = () => p.def.tabs[p.tab];
   const drilled = () => !!cur().drill && p.shown === cur().drill!.dim;
@@ -40,7 +41,7 @@ export function TopList(p: { def: ListDef; tab: number; sub: number; shown: Dim;
   };
   const title = (t: (typeof p.def.tabs)[number]) => (t.drill && p.filters.some((f) => f.dim === t.drill!.on) ? t.drill.title2 : t.title);
   const pg = () => p.page ?? { rows: [], total: 0 };
-  const ev = () => p.shown === "event_name";
+  const ev = () => byEvents(p.shown);
   return (
     <section class="list" aria-labelledby={`${id}-h`} aria-busy={!p.page}>
       <header>
@@ -55,7 +56,7 @@ export function TopList(p: { def: ListDef; tab: number; sub: number; shown: Dim;
             </For>
           </div>
         </Show>
-        <span class="colh">{ev() ? "Events" : "Visitors"}</span>
+        <span class="colh">{isLink(p.shown) ? "Clicks" : ev() ? "Events" : "Visitors"}</span>
       </header>
       <Show when={cur().sub && !drilled()}>
         <div class="words sub" role="group" aria-label={`${title(cur())}: field`}>
@@ -66,7 +67,7 @@ export function TopList(p: { def: ListDef; tab: number; sub: number; shown: Dim;
         <Show when={p.page} fallback={<p class="none">Loading…</p>}>
           <Show when={pg().rows.length} fallback={<p class="none">{ev() ? "No events in this period" : "Nothing in this period"}</p>}>
             <Rows dim={p.shown} rows={pg().rows} total={ev() ? p.events : p.total} onPick={p.onPick}
-              selected={p.filters.find((f) => f.dim === p.shown)?.value} verb={p.shown === "channel" ? "Show its sources" : undefined} />
+              selected={p.filters.find((f) => f.dim === p.shown)?.value} verb={p.shown === "channel" ? "Show its sources" : isLink(p.shown) ? "Open the link" : undefined} />
           </Show>
           <Show when={pg().total > pg().rows.length}>
             <button type="button" class="more-link" data-more={p.shown} onClick={(e) => p.onMore(p.shown, e.currentTarget)}>Show all {fmtFull(pg().total)}</button>

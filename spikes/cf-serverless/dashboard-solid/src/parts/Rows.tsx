@@ -1,11 +1,11 @@
 import { For, Show, createMemo } from "solid-js";
-import type { Dim, Row } from "../data/contract.ts";
+import { byEvents, type Dim, type Row } from "../data/contract.ts";
 import { fmtN, fmtFull, label } from "../format.ts";
 
 /** Top-list rows: a button per row (click = filter), a faint proportional fill, the value and its share. */
 /** `verb`: what a tap does (default: filter); a row with its own `dim` (a channel's parts) filters on that dim */
 export function Rows(p: { dim: Dim; rows: Row[]; total: number; selected?: string; verb?: string; onPick: (dim: Dim, key: string, opener: HTMLElement) => void }) {
-  const metric = () => (p.dim === "event_name" ? "events" : "visitors");
+  const metric = () => (byEvents(p.dim) ? "events" : "visitors");
   const max = createMemo(() => p.rows.reduce((m, r) => Math.max(m, r[metric()]), 1)); // once per list, not per row
   return (
     <ol>

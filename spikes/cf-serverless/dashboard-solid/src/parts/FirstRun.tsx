@@ -1,5 +1,6 @@
 import { Show, batch, createSignal, onCleanup, onMount } from "solid-js";
 import type { Adapter, Realtime } from "../data/contract.ts";
+import { ignored, onSite, countAgain } from "./IgnoreToggle.tsx";
 import "./FirstRun.css";
 
 // The first run (v0.5): a site with no views yet shows the snippet, a copy button, a live
@@ -52,8 +53,13 @@ export function FirstRun(p: { api: Adapter; site: string; onLive: (r: Realtime) 
           <b>First view counted</b><span class="path">{hit()}</span>
         </Show>
       </p>
+      <Show when={ignored() && onSite(p.site)}>
+        <p class="hint">This browser is not counted (“Don’t count this browser” below), so its visits will not show here.
+          {" "}<button type="button" class="linkbtn" onClick={countAgain}>Count it again</button> or open the site in another browser.</p>
+      </Show>
       <h2>Add this line to every page of {p.site}</h2>
-      <p class="hint">Before <code>&lt;/head&gt;</code>, in your layout or theme. No cookies, no banner needed.</p>
+      <p class="hint">Before <code>&lt;/head&gt;</code>, in your layout or theme. No cookies, no banner needed.
+        Optional: add <code>data-outbound</code> to count clicks on links to other sites, <code>data-files</code> for file downloads.</p>
       <div class="snip">
         <code id="hb-snippet">{snippet()}</code>
         <button type="button" class="btn" onClick={copy} aria-label="Copy the snippet">{copied() ? "Copied" : "Copy"}</button>

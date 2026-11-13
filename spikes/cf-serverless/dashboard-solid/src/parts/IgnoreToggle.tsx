@@ -2,14 +2,20 @@ import { Show, createSignal } from "solid-js";
 
 const KEY = "humble_ignore";
 const read = () => { try { return !!localStorage.getItem(KEY); } catch { return false; } };
+const bare = (h: string) => h.replace(/^www\./, "");
+/** this browser skips counting (shared with the first-run screen, which must not wait for a view that is never sent) */
+const [ignored, setIgnored] = createSignal(read());
+export { ignored };
+/** the dashboard runs on the site's own origin, so the flag here is the tracker's flag */
+export const onSite = (site?: string) => !site || bare(location.hostname) === bare(site);
+export const countAgain = () => { try { localStorage.removeItem(KEY); } catch {} setIgnored(read()); };
 
 /** "Don't count this browser" (M5): sets localStorage.humble_ignore, which the tracker checks before sending.
  *  localStorage is per origin, so it works where the dashboard is served from the site's own address
  *  (dimailin.com/_a/); elsewhere (workers.dev) it says how to set it on the site. */
 export function IgnoreToggle(p: { site?: string }) {
-  const [on, setOn] = createSignal(read());
-  const bare = (h: string) => h.replace(/^www\./, "");
-  const here = () => !p.site || bare(location.hostname) === bare(p.site);
+  const on = ignored, setOn = setIgnored;
+  const here = () => onSite(p.site);
   const flip = () => {
     try {
       on() ? localStorage.removeItem(KEY) : localStorage.setItem(KEY, "1");

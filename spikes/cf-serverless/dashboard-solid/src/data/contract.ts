@@ -6,7 +6,11 @@ export type OvDim =
   | "path" | "entry_page" | "exit_page" | "ref_host" | "utm_source"
   | "country" | "browser" | "os" | "device" | "event_name" | "host" | "channel";
 /** Lists fetched with `list` when their tab is opened. */
-export type LazyDim = "utm_medium" | "utm_campaign" | "utm_term" | "utm_content" | "city" | "browser_version" | "os_version";
+/** outbound / download: the URLs of clicked outbound links and downloaded files (opt-in tracker attributes; ranked by clicks, not filters) */
+export type LazyDim = "utm_medium" | "utm_campaign" | "utm_term" | "utm_content" | "city" | "browser_version" | "os_version" | "outbound" | "download";
+/** lists ranked by events (clicks), not visitors */
+export const byEvents = (d: Dim) => d === "event_name" || d === "outbound" || d === "download";
+export const isLink = (d: Dim) => d === "outbound" || d === "download";
 export type Dim = OvDim | LazyDim;
 
 /** Presets end today; "custom" = Query.from..to (local dates, inclusive). */
@@ -14,7 +18,7 @@ export type Period = "today" | "yesterday" | "7d" | "30d" | "90d" | "12mo" | "al
 export type Granularity = "hour" | "day" | "week" | "month";
 
 /** One filter per dimension; filters are ANDed. value "" means "(none)" (direct traffic, no UTM, ...). channel is not a filter. */
-export interface Filter { dim: Exclude<Dim, "channel">; value: string }
+export interface Filter { dim: Exclude<Dim, "channel" | "outbound" | "download">; value: string }
 
 /** granularity: the dashboard lets the server pick; agents and the differential may ask */
 export interface Query { period: Period; from?: string; to?: string; granularity?: Granularity; filters: Filter[] }
@@ -47,6 +51,8 @@ export interface Range {
 export interface ListPage { rows: Row[]; total: number; range?: Range }
 
 export interface Overview {
+  /** the site has never logged a view (lifted from the answer's config.no_data_yet by the adapter): the first-run screen */
+  no_data_yet?: true;
   range: Range;
   totals: Totals;
   prev: Totals;

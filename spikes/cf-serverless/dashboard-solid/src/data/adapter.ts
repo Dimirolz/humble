@@ -71,7 +71,8 @@ export function http(base: string): Adapter & { peek(q: Query): Overview | null;
   };
   const strip = (a: Answer): Overview => {
     const { etag: _e, same: _s, config: _c, realtime: _r, stats: _st, ...o } = a as Answer & { stats?: unknown };
-    return o as Overview;
+    // the first-run flag belongs to this site's answer (kept with it; it only turns off when data arrives, which changes the etag)
+    return (a.config?.no_data_yet ? { ...o, no_data_yet: true } : o) as Overview;
   };
   let first = true;
   let firstDone: Promise<unknown> | null = null; // realtime() waits for the first overview's rider instead of a request
