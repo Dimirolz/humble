@@ -444,6 +444,18 @@ by the owner's agent through MCP; shown as quiet markers under the bars (owner: 
 - **Budget:** nothing per pageview; one Worker + one DO request per edit; the overview grows by ~110 B gzip per note
   in the period. Page +2.9 KB gzip (the card and its form).
 
+## v0.5 merged: agent query, raw files, notes, one scope model (branch `spikes/v05`, not deployed)
+`spikes/v05-agentq` (MCP `query`, `raw_export`, per-day Parquet/NDJSON at `/api/v1/raw/<site>/<day>`)
+and `spikes/v05-notes` merged into `spikes/v05`.
+- **Scopes** (`src/core/scopes.ts`): every token reads aggregates; `annotate` (private notes, own only) and `raw`
+  (per-visit day files, `raw_export`) are separate grants and combine (`annotate,raw`). Neither implies the other.
+  Prefix `hb_an_` if the token may annotate, else `hb_ro_`; the scope lives on the server; unknown stored values
+  fail closed to read. `npx humble token create --scope read|annotate|raw|annotate,raw` (`--raw` adds raw).
+- **Installer default:** the agent token is `read`; the switch is `const AGENT_SCOPE = "read";` in `cli/humble.mjs`.
+- **MCP:** 9 tools (sites, overview, list, realtime, export_day, query, raw_export, annotations, annotate).
+- **Worker:** 231.6 KiB gzip (before the merge: 192.6; v0.4.1: 171.2), 7.7% of the Free 3 MB limit. Page 31.7 KB gzip, 2 requests
+  on the first screen. Runbook: `docs/CUTOVER-v05.md` (rollback re-rehearsed with notes and tokens).
+
 ## Free plan ceiling (v0.2, D1)
 **N ≈ 1.2M pageviews/month; D1 rows written hit 100k/day first.** Each event costs two writes: the log
 insert and its trim. Next is Worker requests (100k/day, one per event) at ~2.4M. D1 reads, R2 operations,
