@@ -167,9 +167,10 @@ function change(cur: number, prev: number) {
 /** ranked by events, not visitors */
 const byEvents = (dim: string) => dim === "event_name" || Object.hasOwn(LINK_DIMS, dim);
 type AnyRow = { key: string; visitors: number; pageviews: number; events: number; title?: string; dim?: string };
+// link rows: clicks only (the core counts visitors on pageviews, so a click row would say 0 visitors)
 const keyed = (dim: ListDim, rows: AnyRow[], total: number) =>
   rows.map((r) => ({ [dim === "path" ? "path" : Object.hasOwn(LINK_DIMS, dim) ? "url" : "key"]: r.key === "" ? "(none)" : r.key, ...(r.title ? { title: r.title } : {}),
-    ...(r.dim ? { via: r.dim } : {}), visitors: r.visitors, ...(byEvents(dim) ? { [Object.hasOwn(LINK_DIMS, dim) ? "clicks" : "events"]: r.events } : { pageviews: r.pageviews }),
+    ...(r.dim ? { via: r.dim } : {}), ...(Object.hasOwn(LINK_DIMS, dim) ? {} : { visitors: r.visitors }), ...(byEvents(dim) ? { [Object.hasOwn(LINK_DIMS, dim) ? "clicks" : "events"]: r.events } : { pageviews: r.pageviews }),
     ...(total ? { share_pct: round((100 * (byEvents(dim) ? r.events : r.visitors)) / total) } : {}) }));
 /** the answer's period: preset name (or custom) and the resolved local dates */
 const periodOut = (q: V1Query, r: { from: string; to: string; granularity: string; days: number }) => ({ name: q.period, from: r.from, to: r.to, days: r.days, granularity: r.granularity });

@@ -37,11 +37,20 @@ for (let d = 0; d < 16; d++) {
   }
 }
 events.push({ d: "b.test", ts: NOW - 120_000_000, ip: "10.9.9.9", path: "/b/", ref: null, country: "FR" });
+// v0.5: titles, a newsletter campaign (utm_medium email), a city, outbound and download clicks
+events.push({ d: "a.test", ts: NOW - 30 * 86_400_000_000, ip: "10.7.7.7", path: "/old/", ref: null, country: "DE" }); // only in 90d / all
+events.push({ d: "a.test", ts: NOW - 2 * DAY, ip: "10.8.0.1", path: "/posts/a/?utm_source=buttondown&utm_medium=email&utm_campaign=nov", ref: null, country: "GE", city: "Tbilisi" });
+events.push({ d: "a.test", ts: NOW - 2 * DAY + 60_000_000, ip: "10.8.0.1", path: "/posts/a/", n: "Outbound Link: Click", p: { url: "https://github.com/x" }, country: "GE", city: "Tbilisi" });
+events.push({ d: "a.test", ts: NOW - 2 * DAY + 90_000_000, ip: "10.8.0.1", path: "/posts/a/", n: "File Download", p: { url: "https://a.test/files/guide.pdf" }, country: "GE", city: "Tbilisi" });
+const TITLES = { "/": "Home", "/posts/a/": "Post A", "/posts/b/": "Post B", "/about/": "About me", "/b/": "B home", "/old/": "Old" };
 for (const e of events) {
-  const r = await req("/api/event", { method: "POST", headers: { "user-agent": UA, "x-test-time": String(e.ts), "x-test-ip": e.ip, "x-test-country": e.country },
-    body: { d: e.d, u: `https://${e.d}${e.path}`, r: e.ref } });
+  const r = await req("/api/event", { method: "POST", headers: { "user-agent": UA, "x-test-time": String(e.ts), "x-test-ip": e.ip, "x-test-country": e.country, ...(e.city ? { "x-test-city": e.city } : {}) },
+    body: { d: e.d, u: `https://${e.d}${e.path}`, r: e.ref, s: "desktop", ...(e.n ? { n: e.n, p: e.p } : { t: TITLES[e.path.split("?")[0]] }) } });
   if (r.status !== 202 || !r.j?.ok) { check("ingest", false, r.t); break; }
 }
+// a bot (curl): dropped by the Worker, counted in `dropped` (it rides the next accepted event)
+await req("/api/event", { method: "POST", headers: { "user-agent": "curl/8.5.0", "x-test-time": String(NOW - 60_000_000), "x-test-ip": "10.6.6.6" }, body: { d: "a.test", u: "https://a.test/", s: "desktop" } });
+await req("/api/event", { method: "POST", headers: { "user-agent": UA, "x-test-time": String(NOW - 50_000_000), "x-test-ip": "10.0.0.0", "x-test-country": "PT" }, body: { d: "a.test", u: "https://a.test/", s: "desktop", t: "Home" } });
 await new Promise((r) => setTimeout(r, 300)); // group commit (FLUSH_MS)
 
 // ---- protocol
@@ -123,13 +132,14 @@ check("overview: filters = v1 filtered", c.data?.totals?.visitors === v1f.totals
 c = await call("list", { site: "a.test", dim: "pages" }, ro);
 check("list: alias pages -> path, = v1", c.data?.dim === "path" && c.data?.distinct_keys === v1.lists.path.total && c.data?.rows?.[0]?.path === v1.lists.path.rows[0].key && c.data.rows[0].rank === 1, c.data);
 c = await call("list", { site: "a.test", dim: "country", limit: 1 }, ro);
-check("list: limit", c.data?.rows?.length === 1 && c.data?.distinct_keys === 2, c.data);
+check("list: limit", c.data?.rows?.length === 1 && c.data?.distinct_keys === 3, c.data); // PT, DE, GE
 c = await call("list", { site: "a.test", dim: "path", search: "POSTS" }, ro);
 check("list: search", c.data?.rows?.length === 2 && c.data.rows.every((x) => x.path.includes("/posts/")), c.data);
 c = await call("list", { site: "a.test", dim: "ref_host" }, ro);
 check("list: '' is (none)", c.data?.rows?.some((x) => x.key === "(none)"), c.data);
 c = await call("realtime", { site: "b.test" }, ro);
-check("realtime", c.data?.visitors === 1 && c.data?.pages?.[0]?.path === "/b/" && c.data?.window_minutes === 5 && /^2026-11-13T14:07\+04:00$/.test(c.data?.as_of), c.data);
+// paths: v0.5 URL hygiene merges trailing slashes ("/b/" is stored as "/b")
+check("realtime", c.data?.visitors === 1 && c.data?.pages?.[0]?.path === "/b" && c.data?.window_minutes === 5 && /^2026-11-13T14:07\+04:00$/.test(c.data?.as_of), c.data);
 c = await call("export_day", { site: "a.test", date: "2026-11-13" }, ro);
 const td = (await req("/api/v1/overview", { key: owner, method: "POST", body: { site: "a.test", period: "today", now: NOW } })).j;
 check("export_day(today) totals = v1 today", c.data?.format === "humble-day/1" && c.data?.totals?.pageviews === td.totals.pageviews && c.data?.totals?.visitors === td.totals.visitors && c.data?.complete === false, [c.data?.totals, td.totals]);
@@ -140,6 +150,53 @@ c = await call("export_day", { site: "a.test" }, ro);
 const yd = 7 + 6 - 1; // day 1: n = 7 events
 check("export_day default = yesterday, complete", c.data?.date === "2026-11-12" && c.data?.complete === true && c.data?.totals?.pageviews === 7, [c.data?.date, c.data?.totals, yd]);
 
+// ---- v0.5: periods, custom ranges, channels, more lists, titles, dropped, link lists
+const v1x = async (path, body, key = owner) => (await req(path, { key, method: "POST", body: { site: "a.test", now: NOW, filters: [], ...body } })).j;
+for (const period of ["yesterday", "30d", "90d", "12mo", "all"]) {
+  const x = (await call("overview", { site: "a.test", period }, ro)).data, y = await v1x("/api/v1/overview", { period });
+  check(`overview ${period} = v1`, x?.period?.name === period && x?.period?.from === y.range.from && x?.period?.to === y.range.to && x?.period?.granularity === y.range.granularity && x?.totals?.visitors === y.totals.visitors && x?.series?.length === y.series.length, [x?.period, y?.range, x?.totals, y?.totals]);
+}
+{ const x = (await call("overview", { site: "a.test", period: "12mo" }, ro)).data;
+  check("overview 12mo: month series keyed month", x?.series?.length === 12 && /^\d{4}-\d{2}$/.test(x.series[0].month ?? ""), x?.series?.slice(0, 2));
+  const a = (await call("overview", { site: "a.test", period: "all" }, ro)).data;
+  check("overview all: from the first day with data", a?.period?.from === "2026-10-14" && a?.totals?.pageviews > o.totals.pageviews, a?.period); }
+{ const x = (await call("overview", { site: "a.test", from: "2026-11-01", to: "2026-11-13", granularity: "week" }, ro)).data;
+  const y = await v1x("/api/v1/overview", { from: "2026-11-01", to: "2026-11-13", granularity: "week" });
+  check("overview custom range + granularity = v1", x?.period?.name === "custom" && x?.period?.from === "2026-11-01" && x?.period?.granularity === "week" && x?.series?.[0]?.week === y.series[0].t.slice(0, 10) && x?.totals?.visitors === y.totals.visitors, [x?.period, x?.series?.[0]]); }
+check("overview: top channels = v1 channel list", JSON.stringify(o?.top?.channels?.map((x) => [x.key, x.visitors])) === JSON.stringify(v1.lists.channel.rows.slice(0, 5).map((x) => [x.key, x.visitors])), [o?.top?.channels, v1.lists.channel?.rows]);
+check("overview: pages carry titles", o?.top?.pages?.some((x) => x.title === "Post A"), o?.top?.pages);
+check("overview: bots_dropped (ua)", o?.bots_dropped?.period?.ua >= 1 && o?.bots_dropped?.today?.ua >= 1, o?.bots_dropped);
+{ // the brief's question: "where did my visitors come from last 90 days, by channel" in one call, small
+  const x = await call("list", { site: "a.test", dim: "channels", period: "90d" }, ro);
+  const y = await v1x("/api/v1/list", { period: "90d", dim: "channel", limit: 10 });
+  check("one call: channels for 90 days = v1", x.isError === false && x.data?.dim === "channel" && x.data?.period?.name === "90d" && JSON.stringify(x.data.rows.map((r) => [r.key, r.visitors])) === JSON.stringify(y.rows.map((r) => [r.key, r.visitors])), [x.data?.rows, y?.rows]);
+  check("channels: Email from utm_medium, Social from HN", x.data?.rows?.some((r) => r.key === "Email") && x.data?.rows?.some((r) => r.key === "Social"), x.data?.rows);
+  check("channels answer is small", JSON.stringify(x.data).length < 1500, JSON.stringify(x.data).length);
+  const p = (await call("list", { site: "a.test", dim: "channel", channel: "social", period: "90d" }, ro)).data;
+  check("channel parts: Social -> news.ycombinator.com via ref_host", p?.channel === "Social" && p?.rows?.[0]?.key === "news.ycombinator.com" && p.rows[0].via === "ref_host", p); }
+for (const [dim, want] of [["utm_campaign", "nov"], ["utm_medium", "email"], ["city", "Tbilisi"], ["browser_version", null], ["os_version", null], ["host", "a.test"]]) {
+  const x = (await call("list", { site: "a.test", dim, period: "30d" }, ro)).data, y = await v1x("/api/v1/list", { period: "30d", dim, limit: 10 });
+  check(`list ${dim} = v1`, JSON.stringify(x?.rows?.map((r) => r.key === "(none)" ? "" : r.key)) === JSON.stringify(y.rows.map((r) => r.key)) && (!want || x.rows.some((r) => r.key === want)), [x?.rows, y?.rows]);
+}
+{ const x = (await call("list", { site: "a.test", dim: "outbound_links", period: "7d" }, ro)).data;
+  check("list outbound: url + clicks", x?.dim === "outbound" && x?.rows?.[0]?.url === "https://github.com/x" && x.rows[0].clicks === 1, x);
+  const d = (await call("list", { site: "a.test", dim: "downloads", period: "7d" }, ro)).data;
+  check("list download", d?.rows?.[0]?.url === "https://a.test/files/guide.pdf", d);
+  const t = (await call("list", { site: "a.test", dim: "path", period: "7d" }, ro)).data;
+  check("list path: titles", t?.rows?.find((r) => r.path === "/posts/a")?.title === "Post A", t?.rows);
+  const f = (await call("overview", { site: "a.test", period: "30d", filters: { city: "Tbilisi", utm_campaign: "nov" } }, ro)).data;
+  check("filters on new dims (city, utm_campaign)", f?.totals?.pageviews === 1 && f?.filters?.city === "Tbilisi", f?.totals);
+  const rt = (await call("realtime", { site: "a.test" }, ro)).data;
+  check("realtime: titles", rt?.pages?.some((p) => p.title === "Home"), rt);
+  const e = (await call("export_day", { site: "a.test", date: "2026-11-11" }, ro)).data;
+  check("export_day: new lists (utm_campaign, city)", e?.lists?.utm_campaign?.some((r) => r.key === "nov") && e?.lists?.city?.some((r) => r.key === "Tbilisi"), e?.lists?.utm_campaign); }
+r = await req("/api/v1/sites", { key: ro });
+check("read token opens /api/v1/sites", r.status === 200 && r.j?.sites?.length === 2, r.j);
+r = await req("/api/v1/export?day=2026-11-12&site=a.test", { key: ro });
+check("read token does NOT open the raw export", r.status === 401, r.status);
+r = await req(`/api/v1/export?day=2026-11-12&site=a.test&now=${NOW}`, { key: owner });
+check("owner gets the raw export", r.status === 200 && r.t.trim().split("\n").length === 7, r.t.slice(0, 200));
+
 // ---- errors
 const err = async (name, args, code, valid) => {
   const x = await call(name, args, ro);
@@ -147,7 +204,13 @@ const err = async (name, args, code, valid) => {
 };
 await err("overview", {}, "site_required", ["a.test", "b.test"]);
 await err("overview", { site: "nope.test" }, "unknown_site", ["a.test", "b.test"]);
-await err("overview", { site: "a.test", period: "week" }, "bad_argument", ["today", "7d", "30d"]);
+await err("overview", { site: "a.test", period: "week" }, "bad_argument", ["today", "yesterday", "7d", "30d", "90d", "12mo", "all"]);
+await err("overview", { site: "a.test", from: "2026-11-01" }, "bad_argument");
+await err("overview", { site: "a.test", from: "2026-11-10", to: "2026-11-01" }, "bad_argument");
+await err("overview", { site: "a.test", period: "7d", from: "2026-11-01", to: "2026-11-10" }, "bad_argument");
+await err("list", { site: "a.test", dim: "path", channel: "Social" }, "bad_argument");
+await err("list", { site: "a.test", dim: "channel", channel: "Carrier pigeon" }, "bad_argument", ["Direct", "Search", "Social", "Email", "AI assistants", "Referral", "Paid"]);
+await err("list", { site: "a.test", dim: "path", filters: { channel: "Search" } }, "bad_argument");
 await err("list", { site: "a.test", dim: "colour" }, "bad_argument");
 await err("list", { site: "a.test", dim: "path", limit: 0 }, "bad_argument");
 await err("overview", { site: "a.test", filters: { path: 5 } }, "bad_argument");
