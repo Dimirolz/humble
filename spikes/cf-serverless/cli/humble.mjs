@@ -646,9 +646,11 @@ async function cmdToken() {
     return Object.assign(result, { ok: true, tokens: r.json.tokens });
   }
   if (sub === "create") {
-    const r = await api(c, "tokens", { key: keys.owner, method: "POST", body: { name: String(flags.name ?? "agent") } });
+    const scope = String(flags.scope ?? "read");
+    if (scope !== "read" && scope !== "annotate") fail(2, "bad_argument", `--scope ${scope}?`, "read (default) or annotate (read + write private annotations).", ["read", "annotate"]);
+    const r = await api(c, "tokens", { key: keys.owner, method: "POST", body: { name: String(flags.name ?? "agent"), scope } });
     if (r.status !== 201) fail(4, "api_failed", `HTTP ${r.status}`, r.json?.hint ?? "");
-    say(`read-only key ${r.json.id} (${r.json.name}); shown once:\n  ${r.json.token}`);
+    say(`${scope === "annotate" ? "annotate" : "read-only"} key ${r.json.id} (${r.json.name}); shown once:\n  ${r.json.token}`);
     return Object.assign(result, { ok: true, token: r.json });
   }
   if (sub === "revoke") {
@@ -660,7 +662,7 @@ async function cmdToken() {
     done(`revoked ${id} (agents using it stop within a minute)`);
     return Object.assign(result, { ok: true, revoked: id });
   }
-  fail(2, "bad_subcommand", `token ${sub}?`, "list, create [--name N] or revoke <id>.", ["list", "create", "revoke"]);
+  fail(2, "bad_subcommand", `token ${sub}?`, "list, create [--name N] [--scope read|annotate] or revoke <id>.", ["list", "create", "revoke"]);
 }
 
 async function cmdStatus() {
@@ -715,7 +717,7 @@ const HELP = `humble ${VERSION}: cookieless analytics in your own Cloudflare acc
   npx humble connect [--print]    register the read-only MCP with Claude Code (or print the commands for other agents)
   npx humble wait [--timeout S]   wait until the first view is counted
   npx humble status | link | snippet [host] [--patch FILE]...
-  npx humble token list | create [--name N] | revoke <id>
+  npx humble token list | create [--name N] [--scope read|annotate] | revoke <id>
   npx humble stop                 stop the local server (--local installs)
 
 init flags: --site H  --tz Zone  --name humble  --route auto|zone|workers-dev  --account ID  --public

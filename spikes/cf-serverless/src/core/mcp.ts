@@ -14,6 +14,7 @@ import { DIMS, LIST_DIMS, FILTER_DIMS, LINK_DIMS, PERIODS as V1_PERIODS, MAX_DAY
 import { CHANNELS } from "./channels.ts";
 import type { Query } from "./engine.ts";
 import { offsetMs } from "./tz.ts";
+import { NOTE_TOOLS, NoteError, callNoteTool, type Note, type NoteBackend } from "./notes.ts";
 
 export const MCP_VERSION = "0.5.0";
 const PROTOCOLS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
@@ -36,9 +37,11 @@ export interface AgentBackend {
   nowUs(): number;
   /** the dashboard URL of a site (no key in it) */
   dashboard(site: string): string;
-  overview(site: string, q: V1Query, nowUs: number): Promise<Overview & { dropped?: { today: Drops; period: Drops } }>;
+  overview(site: string, q: V1Query, nowUs: number): Promise<Overview & { dropped?: { today: Drops; period: Drops }; annotations?: Note[] }>;
   list(site: string, q: V1Query, dim: ListDim, limit: number, search: string, channel: string | null, nowUs: number): Promise<ListPage>;
   realtime(site: string, nowUs: number): Promise<Realtime>;
+  /** annotations (N4, src/core/notes.ts) of one site, as the caller's key may use them */
+  notes?(site: string): NoteBackend;
   /** raw core queries (export_day) answered in one storage request */
   query(site: string, qs: Query[]): Promise<any[][]>;
 }
@@ -81,9 +84,13 @@ export const TOOLS = [
       limit: { type: "integer", minimum: 1, maximum: 1000, default: 100 } } }, annotations: { readOnlyHint: true } },
 ];
 
-const INSTRUCTIONS = "humble: cookieless web analytics for this install's sites (read-only). Start with `sites` if unsure of the hostname, then `overview` " +
+const INSTRUCTIONS = "humble: cookieless web analytics for this install's sites. Start with `sites` if unsure of the hostname, then `overview` " +
   "(it always includes the previous period). Rules: compare before concluding; with under ~50 visitors a percentage change is noise, say so; " +
-  "known bots are already excluded, visitors are counted per day (a person on two days counts twice in a 7-day total); all dates are local to the site's tz.";
+  "known bots are already excluded, visitors are counted per day (a person on two days counts twice in a 7-day total); all dates are local to the site's tz. " +
+  "Annotations: when you find the cause of a spike or drop (with evidence: the referrer, page or campaign that moved), write one short note with `annotate`; check `annotations` first, never guess.";
+
+/** tools/list: the read tools, then the annotation tools (src/core/notes.ts) */
+const ALL_TOOLS = [...TOOLS, ...NOTE_TOOLS];
 
 // ----------------------------------------------------------------------------------------- arguments
 
@@ -180,7 +187,8 @@ const CH_NOTE = "Channels count a reader once per channel a day, so channels can
 
 function smallNote(cur: number, prev: number): string[] {
   const n: string[] = [];
-  if (cur < SMALL || prev < SMALL) n.push(`Small numbers (${cur} vs ${prev} visitors): changes of this size are mostly noise; do not draw conclusions from the percentage.`);
+  if (prev === 0 && cur >= SMALL) n.push("The previous period has no data (0 visitors): there is nothing to compare with; compare days inside this period instead.");
+  else if (cur < SMALL || prev < SMALL) n.push(`Small numbers (${cur} vs ${prev} visitors): changes of this size are mostly noise; do not draw conclusions from the percentage.`);
   return n;
 }
 
@@ -211,6 +219,7 @@ export async function callTool(name: string, a: Args, b: AgentBackend): Promise<
         referrers: keyed("ref_host", o.lists.ref_host.rows.filter((r) => r.key !== "").slice(0, 5), t.visitors),
         countries: keyed("country", o.lists.country.rows.slice(0, 5), t.visitors),
       },
+      ...(o.annotations ? { annotations: o.annotations.map((n) => ({ id: n.id, date: n.date, ...(n.time ? { time: n.time } : {}), text: n.text, by: n.by, author: n.author })) } : {}),
       ...(o.dropped ? { bots_dropped: { period: dropsOut(o.dropped.period), today: dropsOut(o.dropped.today) } } : {}),
       notes: [...smallNote(t.visitors, p.visitors), "Visitors are counted per day: in a multi-day total a returning reader counts once per day.", CH_NOTE,
         ...(o.dropped?.period?.total ? ["bots_dropped: hits not counted (ua = bot user agent, nojs = no JavaScript, asn = cloud network)."] : [])],
@@ -286,7 +295,7 @@ const cors = { "access-control-allow-origin": "*", "access-control-allow-headers
 const out = (v: unknown, status = 200) => new Response(v === null ? null : JSON.stringify(v), { status, headers: { ...(v === null ? {} : { "content-type": "application/json" }), "cache-control": "no-store", ...cors } });
 
 /** who may call tools: "owner", "read", or null (no or bad token); called only for tools/call */
-export type Auth = () => Promise<"owner" | "read" | null>;
+export type Auth = () => Promise<"owner" | "read" | "annotate" | null>;
 
 /** POST /api/mcp: one JSON-RPC message (or a batch). Answers JSON, never SSE; no sessions. */
 export async function handleMcp(req: Request, auth: Auth, backend: () => AgentBackend): Promise<Response> {
@@ -329,18 +338,25 @@ async function one(m: Rpc, auth: Auth, backend: () => AgentBackend): Promise<unk
     case "ping":
       return { jsonrpc: "2.0", id, result: {} };
     case "tools/list":
-      return { jsonrpc: "2.0", id, result: { tools: TOOLS } };
+      return { jsonrpc: "2.0", id, result: { tools: ALL_TOOLS } };
     case "tools/call": {
       const name = m.params?.name, args = m.params?.arguments ?? {};
-      if (typeof name !== "string") return rpcErr(id, -32602, "params.name: the tool name", { valid_values: TOOLS.map((t) => t.name) });
-      if (!TOOLS.some((t) => t.name === name)) return rpcErr(id, -32602, `unknown tool ${name}`, { code: "unknown_tool", valid_values: TOOLS.map((t) => t.name) });
+      if (typeof name !== "string") return rpcErr(id, -32602, "params.name: the tool name", { valid_values: ALL_TOOLS.map((t) => t.name) });
+      if (!ALL_TOOLS.some((t) => t.name === name)) return rpcErr(id, -32602, `unknown tool ${name}`, { code: "unknown_tool", valid_values: ALL_TOOLS.map((t) => t.name) });
       const role = await auth();
       if (!role) return toolResult(id, new ToolError("unauthorized", "This MCP endpoint needs a read token.", "Send Authorization: Bearer <read token> (or ?key=<read token>). Create one with `npx humble token create`; the installer registers it with Claude Code."), true);
       if (typeof args !== "object" || Array.isArray(args)) return toolResult(id, new ToolError("bad_argument", "arguments must be an object.", "Example: {\"period\": \"7d\"}."), true);
       try {
+        if (NOTE_TOOLS.some((t) => t.name === name)) {
+          const b = backend();
+          if (!b.notes) throw new ToolError("unsupported", "This host has no annotations.", "Use the dashboard.");
+          const site = siteArg(args, b);
+          return toolResult(id, await callNoteTool(name, args, site, b.tz, b.nowUs(), b.notes(site), role === "owner" || role === "annotate"), false);
+        }
         return toolResult(id, await callTool(name, args, backend()), false);
       } catch (e) {
         if (e instanceof ToolError) return toolResult(id, e, true);
+        if (e instanceof NoteError) return toolResult(id, new ToolError(e.code, e.message, e.hint), true);
         return toolResult(id, new ToolError("internal", String((e as Error)?.message ?? e).slice(0, 300), "Retry once; if it persists, check the Worker logs."), true);
       }
     }

@@ -26,6 +26,8 @@ import { TRASH_GRACE_US } from "../../core/engine.ts";
 import { DoStorage, newMeter, DROP_SLOT_US, type Sql, type DoStorageOptions } from "./storage.ts";
 import { serveQueries, type ServeOpts, type ServeReply } from "../../core/serve.ts";
 import type { Query } from "../../core/engine.ts";
+import { NoteStore } from "./notes.ts";
+import type { Audience } from "../../core/notes.ts";
 
 /** bot hits the Worker dropped: [15-minute slot (UTC), reason, count] (src/adapters/cloudflare/bots.ts) */
 export type Drop = [slot: number, reason: string, n: number];
@@ -138,6 +140,13 @@ export class SiteLog {
     this.state = null;
     this.titles = null;
     this.drops = null;
+    this.notesStore?.reset();
+  }
+
+  // ---------------------------------------------------------------- annotations (N4, src/adapters/do/notes.ts)
+  private notesStore: NoteStore | null = null;
+  get notes(): NoteStore {
+    return (this.notesStore ??= new NoteStore(this.st.sql));
   }
 
   // ---------------------------------------------------------------- side tables (titles, bot drops)
@@ -479,7 +488,7 @@ export class SiteLog {
    * DO request. overview also carries the config and (rt) the realtime numbers, so a cold dashboard load is one
    * request; with `have` = the etag of the answer the client holds, an unchanged overview is {same: true}.
    */
-  async v1(site: string, req: V1Req, tz: string, nowUs: number): Promise<any> {
+  async v1(site: string, req: V1Req, tz: string, nowUs: number, aud: Audience = "key"): Promise<any> {
     // v0.5: path rows carry titles (the titles version joins the etag), and the overview carries the bot
     // hits the Worker dropped (outside the etag, like realtime)
     if (req.kind === "realtime") {
@@ -505,9 +514,10 @@ export class SiteLog {
       return { ...page, rows: this.titled(req.dim, page.rows), stats: r.stats };
     }
     const plan = planOverview(site, tz, nowUs, req.q, first);
-    // a title change alone must change the etag: ".t<ver>" rides on the data etag
-    const tv = this.titlesVer();
-    const suffix = tv ? ".t" + tv : "";
+    // a title change alone must change the etag: ".t<ver>" rides on the data etag; so does a note edit
+    // (".n<ver>", "p" when only public notes are shown, so a public copy never stands in for the owner's)
+    const tv = this.titlesVer(), nv = this.notes.version();
+    const suffix = (tv ? ".t" + tv : "") + (nv ? ".n" + nv + (aud === "public" ? "p" : "") : "");
     const have = req.have === null || !suffix ? req.have : req.have.endsWith(suffix) ? req.have.slice(0, -suffix.length) : null;
     const r = await this.query(site, plan.queries, { rt: req.rt ? { now: nowUs } : undefined, combined: { hashOf: combinedEtag, haveAll: have } });
     const today = localMidnight(localDate(nowUs, tz), tz);
@@ -522,7 +532,7 @@ export class SiteLog {
     const extra = q2 ? (await this.query(site, [q2], {}, true)).results[0].rows ?? [] : null;
     const ov = plan.assembleWith(rows, extra);
     for (const d of Object.keys(ov.lists) as (keyof typeof ov.lists)[]) ov.lists[d] = { ...ov.lists[d], rows: this.titled(d, ov.lists[d].rows) };
-    return { ...head, ...ov };
+    return { ...head, ...ov, annotations: this.notes.list(ov.range.from, ov.range.to, aud) };
   }
 
   /** the local date of the site's oldest stored event (null: no data) */

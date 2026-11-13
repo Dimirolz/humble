@@ -119,14 +119,37 @@ type Drops = { total: number; ua?: number; nojs?: number; asn?: number }
 - **First run**: the overview's `config.no_data_yet`; the adapter keeps it on the overview it caches (`Overview.no_data_yet`),
   so each site in the switcher has its own first-run state.
 
+## Annotations (v0.5 N4)
+Dated notes on the timeline ("post X published", "hit HN", "newsletter sent"), by the owner or the owner's agent.
+- **Read**: the overview carries the period's notes as `annotations: Note[]` (oldest first) in the same answer: no
+  extra request. `Note = {id, date (local), time? (HH:MM local), text (≤ 280), url?, author ("owner" or the token's
+  name), by: "owner"|"agent", visibility: "private"|"public", created, updated}`. Any key sees every note; without a
+  key (public dashboard) only `public` ones. The etag gets `.n<ver>` (+`p` for the public copy) while notes exist,
+  so a note edit is never answered `same`, and a key's copy never answers a public request.
+- **Rights**: the overview's `config.can_annotate` (owner key or annotate token) shows the chart's add/edit
+  controls; `config.can_publish` (owner key only) shows the "public" box.
+- **Write**: `POST /api/v1/annotations` `{site?, date, time?, text, url?, visibility?}` → 201 `{annotation}` (200
+  `{duplicate: true}` for the same text on the same day); `PATCH /api/v1/annotations/<id>[?site=]` with the changed
+  fields (null clears `url`/`time`); `DELETE /api/v1/annotations/<id>[?site=]`; `GET /api/v1/annotations[?site=&from=&to=]`.
+  Errors `{code, message, hint}`: 400 `bad_argument`, 401, 403 `read_only` / `owner_only` / `not_yours`, 404, 429 `too_many`.
+- **Rules**: an annotate token writes `private` notes only and changes only its own; the owner changes any note and
+  alone publishes. At most 10 notes per local day, 5,000 per site. Rows are written only on edit.
+- **Dashboard**: a 10 px lane under the bars holds a marker per bucket with notes (owner: dot; agent: diamond; both
+  grey, the picked one accent). Tapping a bucket picks it: its notes open in a card laid over the tiles (nothing
+  below moves); with `can_annotate`, a bucket without notes turns the legend row into "+ Add a note on <day>". After
+  an edit the answer goes on screen at once and the kept copy is patched; no overview request.
+
 ## Who may call what (v0.4.1 rule, v0.5 routes)
-| route | none (public off) | none (public on) | read token | owner |
-|---|---|---|---|---|
-| `GET /api/v1/config`, `GET /api/v1/sites`, `POST /api/v1/overview`, `POST /api/v1/list`, `GET /api/v1/realtime` | 401 | 200 | 200 | 200 |
-| `GET /api/v1/export?day=` (raw events) | 401 | 401 | 401 | 200 |
-| `POST /api/mcp` tools/call | tool error `unauthorized` | same | 200 | 200 |
-| raw: `/api/o/*`, manifest, bundle, read, fx, query, `/api/config`, `/api/realtime`, admin | 401 | 401 | 401 | 200 |
-| `POST /api/event`, `GET /api/health` | open | open | open | open |
+| route | none (public off) | none (public on) | read token | annotate token | owner |
+|---|---|---|---|---|---|
+| `GET /api/v1/config`, `GET /api/v1/sites`, `POST /api/v1/overview`, `POST /api/v1/list`, `GET /api/v1/realtime` | 401 | 200 | 200 | 200 | 200 |
+| `GET /api/v1/annotations` | 401 | 200 (public notes only) | 200 | 200 | 200 |
+| `POST /api/v1/annotations`, `PATCH`/`DELETE /api/v1/annotations/<id>` | 401 | 401 | 403 `read_only` | 2xx (private, own notes) | 2xx |
+| `GET /api/v1/export?day=` (raw events) | 401 | 401 | 401 | 401 | 200 |
+| `POST /api/mcp` tools/call (read tools) | tool error `unauthorized` | same | 200 | 200 | 200 |
+| `POST /api/mcp` tools/call `annotate` | tool error `unauthorized` | same | tool error `read_only` | 200 | 200 (as an agent) |
+| raw: `/api/o/*`, manifest, bundle, read, fx, query, `/api/config`, `/api/realtime`, admin, `/api/tokens` | 401 | 401 | 401 | 401 | 200 |
+| `POST /api/event`, `GET /api/health` | open | open | open | open | open |
 
 ## Size
 `overview` at 1M (30 days) is ~14 KB of JSON before compression (~4 KB gzip). Series for 30 days carry 6

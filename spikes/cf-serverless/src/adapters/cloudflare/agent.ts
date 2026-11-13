@@ -11,12 +11,16 @@ import type { Env } from "./worker.ts";
 import type { Config } from "../../core/interfaces.ts";
 import { handleMcp, type AgentBackend } from "../../core/mcp.ts";
 import type { ListDim, V1Query } from "../../core/v1.ts";
+import { noteBackend } from "./notes.ts";
 
 export const INSTALL_OBJECT = "~install"; // not a hostname: `~` cannot appear in one
 const TOKEN_TTL_MS = 60_000;
-const cache = new Map<string, { role: "read" | null; until: number }>();
+/** a key's identity: the owner (DASHBOARD_TOKEN), or a live token with its scope (read / annotate) */
+export type Role = "owner" | "read" | "annotate";
+export interface Who { role: Role; name: string; id: string | null }
+const cache = new Map<string, { who: Who | null; until: number }>();
 
-const cors = { "access-control-allow-origin": "*", "access-control-allow-headers": "authorization, content-type", "access-control-allow-methods": "GET, POST, DELETE, OPTIONS" };
+const cors = { "access-control-allow-origin": "*", "access-control-allow-headers": "authorization, content-type", "access-control-allow-methods": "GET, POST, PATCH, DELETE, OPTIONS" };
 const json = (v: unknown, status = 200) => new Response(JSON.stringify(v), { status, headers: { "content-type": "application/json", "cache-control": "no-store", ...cors } });
 const err = (status: number, code: string, message: string, hint: string, valid_values?: string[]) => json({ error: code, code, message, hint, ...(valid_values ? { valid_values } : {}) }, status);
 
@@ -42,20 +46,25 @@ async function sha256(s: string): Promise<string> {
 
 const installStub = (env: Env) => env.SITELOG!.get(env.SITELOG!.idFromName(INSTALL_OBJECT)) as any;
 
-/** owner (the DASHBOARD_TOKEN secret), read (a live read token), or null. Read tokens cost one DO request per isolate per minute. */
-export async function roleOf(req: Request, env: Env, cfg: Config): Promise<"owner" | "read" | null> {
+/** owner (the DASHBOARD_TOKEN secret), read / annotate (a live token of that scope), or null. Tokens cost one DO request per isolate per minute. */
+export async function roleOf(req: Request, env: Env, cfg: Config): Promise<Role | null> {
+  return (await whoOf(req, env, cfg))?.role ?? null;
+}
+/** the key's identity (the token's name labels the notes it writes) */
+export async function whoOf(req: Request, env: Env, cfg: Config): Promise<Who | null> {
   const k = keyOf(req);
   if (!k) return null;
-  if (same(k, cfg.ownerToken)) return "owner";
-  if (!/^hb_ro_[a-z0-9]{8}_[A-Za-z0-9_-]{20,64}$/.test(k)) return null;
+  if (same(k, cfg.ownerToken)) return { role: "owner", name: "owner", id: null };
+  // hb_ro_: read; hb_an_: annotate (N4). The prefix is a hint only: the stored scope decides.
+  if (!/^hb_(ro|an)_[a-z0-9]{8}_[A-Za-z0-9_-]{20,64}$/.test(k)) return null;
   const hash = await sha256(k);
   const c = cache.get(hash);
-  if (c && c.until > Date.now()) return c.role;
-  const r = (await installStub(env).tokenCheck(hash)) as { id: string } | null;
-  const role = r ? "read" : null;
+  if (c && c.until > Date.now()) return c.who;
+  const r = (await installStub(env).tokenCheck(hash)) as { id: string; name: string; scope?: string } | null;
+  const who: Who | null = r ? { role: r.scope === "annotate" ? "annotate" : "read", name: r.name, id: r.id } : null;
   if (cache.size > 1000) cache.clear();
-  cache.set(hash, { role, until: Date.now() + (role ? TOKEN_TTL_MS : 10_000) });
-  return role;
+  cache.set(hash, { who, until: Date.now() + (who ? TOKEN_TTL_MS : 10_000) });
+  return who;
 }
 
 function randomId(n: number, alphabet: string): string {
@@ -63,7 +72,7 @@ function randomId(n: number, alphabet: string): string {
   return Array.from(b, (x) => alphabet[x % alphabet.length]).join("");
 }
 
-function backendFor(env: Env, cfg: Config, req: Request, nowUs: () => number): AgentBackend {
+function backendFor(env: Env, cfg: Config, req: Request, nowUs: () => number, who: Who | null): AgentBackend {
   const ns = env.SITELOG!;
   const stub = (site: string) => ns.get(ns.idFromName(site)) as any;
   const run = async (site: string, r: unknown, now: number) => {
@@ -80,6 +89,8 @@ function backendFor(env: Env, cfg: Config, req: Request, nowUs: () => number): A
     overview: (site, q: V1Query, now) => run(site, { kind: "overview", q, rt: false, have: null, now: null }, now),
     list: (site, q: V1Query, dim: ListDim, limit, search, channel, now) => run(site, { kind: "list", q, dim, limit, search, channel, now: null }, now),
     realtime: (site, now) => run(site, { kind: "realtime", now: null }, now),
+    // annotations (N4): every MCP writer is an agent; the owner key through MCP is an agent with the owner's rights
+    notes: (site) => noteBackend(stub(site), site, who ? { by: "agent", author: who.role === "owner" ? "agent" : who.name, owner: who.role === "owner", tokenId: who.id } : null),
     query: async (site, qs) => {
       const x = await stub(site).query(site, qs, {});
       if (x?.badRequest) throw new Error(x.badRequest);
@@ -95,7 +106,8 @@ export async function handleAgent(req: Request, url: URL, env: Env, cfg: Config)
     if (!cfg.sites?.length) return err(500, "no_sites", "This install has no SITES configured.", "Run `npx humble add-site <host>`.");
     // test mode: ?now=µs moves the clock, like the v1 API
     const now = cfg.testMode && url.searchParams.has("now") ? () => +url.searchParams.get("now")! : () => Date.now() * 1000;
-    return handleMcp(req, () => roleOf(req, env, cfg), () => backendFor(env, cfg, req, now));
+    let who: Who | null = null;
+    return handleMcp(req, async () => (who = await whoOf(req, env, cfg))?.role ?? null, () => backendFor(env, cfg, req, now, who));
   }
   if (path === "/api/auth" && req.method === "GET") {
     const role = await roleOf(req, env, cfg);
@@ -107,14 +119,16 @@ export async function handleAgent(req: Request, url: URL, env: Env, cfg: Config)
     const st = installStub(env);
     if (path === "/api/tokens" && req.method === "GET") return json({ tokens: await st.tokenList() });
     if (path === "/api/tokens" && req.method === "POST") {
-      let name = "agent";
+      let name = "agent", scope: "read" | "annotate" = "read";
       try {
-        const b = (await req.json()) as { name?: unknown };
+        const b = (await req.json()) as { name?: unknown; scope?: unknown };
         if (typeof b?.name === "string" && b.name.trim()) name = b.name.trim().slice(0, 64);
+        if (b?.scope !== undefined && b.scope !== "read" && b.scope !== "annotate") return err(400, "bad_argument", `scope ${JSON.stringify(b.scope)} is not read or annotate.`, "read (default): aggregates + MCP; annotate: also write private annotations.", ["read", "annotate"]);
+        if (b?.scope === "annotate") scope = "annotate";
       } catch {}
       const id = randomId(8, "abcdefghijklmnopqrstuvwxyz0123456789");
-      const token = `hb_ro_${id}_${randomId(32, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789")}`;
-      const info = await st.tokenCreate(id, await sha256(token), name);
+      const token = `hb_${scope === "annotate" ? "an" : "ro"}_${id}_${randomId(32, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789")}`;
+      const info = await st.tokenCreate(id, await sha256(token), name, scope);
       return json({ ...info, token }, 201);
     }
     const m = /^\/api\/tokens\/([a-z0-9]{8})$/.exec(path);

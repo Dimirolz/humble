@@ -1,6 +1,6 @@
 import { For, Show, createSignal, onCleanup, onMount, batch } from "solid-js";
 import { createStore, reconcile } from "solid-js/store";
-import { isLink, type Config, type Dim, type Filter, type ListPage, type OvDim, type Overview, type Period, type Query, type Realtime } from "./data/contract.ts";
+import { isLink, type NoteEdit, type Config, type Dim, type Filter, type ListPage, type OvDim, type Overview, type Period, type Query, type Realtime } from "./data/contract.ts";
 import { adapter, keyOf } from "./data/adapter.ts";
 import { METRICS, PERIODS, type Metric, csv, dateLabel, delta, download, fmt, label, periodWords, value } from "./format.ts";
 import { Figure } from "./parts/Chart.tsx";
@@ -217,6 +217,15 @@ export function App() {
   });
   onCleanup(() => { clearTimeout(rtTimer); document.removeEventListener("visibilitychange", onVis); document.removeEventListener("pointerdown", onDoc); document.removeEventListener("keydown", onEsc); for (const e of INPUTS) removeEventListener(e, onInput); media.removeEventListener("change", applyTheme); });
 
+  /** an annotation added, changed or deleted from the chart: the answer goes on screen at once (no new overview request) */
+  const saveNote = async (id: number | null, e: NoteEdit | null) => {
+    const n = await api.annotate!(ov.q, id, e);
+    if (!ov.v) return;
+    const r = ov.v.range, rest = (ov.v.annotations ?? []).filter((x) => x.id !== (id ?? n?.id));
+    const next = n && n.date >= r.from && n.date <= r.to ? [...rest, n] : rest;
+    next.sort((a, b) => (a.date + (a.time ?? "")).localeCompare(b.date + (b.time ?? "")) || a.id - b.id);
+    setOv("v", "annotations", next);
+  };
   const shown = () => periodWords(ov.p, ov.v?.range);
   const prevName = () => shown().prev + (ov.p === "today" && ov.v?.range.partial ? " at this time" : "");
   const empty = () => ov.v && !ov.v.totals.visitors && !ov.v.totals.pageviews;
@@ -320,7 +329,8 @@ export function App() {
           <main>
             <Figure totals={v().totals} prevTotals={v().prev} series={v().series} prev={v().prevSeries} metric={metric()}
               gran={v().range.granularity} partial={v().range.partial} cur={shown().cur} prevName={prevName()}
-              since={ov.p === "all" ? dateLabel(v().range.from) : undefined} />
+              since={ov.p === "all" ? dateLabel(v().range.from) : undefined}
+              notes={v().annotations} canEdit={!!cfg()?.can_annotate && !!api.annotate} canPublish={!!cfg()?.can_publish} onNote={saveNote} />
             <section class="tiles" aria-label={`Totals, compared with ${prevName()}`}>
               <For each={METRICS}>
                 {(x) => {

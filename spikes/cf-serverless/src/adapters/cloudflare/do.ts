@@ -23,7 +23,9 @@ import { fxBlocks, serveFx, type FxItem, type FxWireItem } from "../../core/fx.t
 import { D1Storage } from "./d1.ts";
 import type { Env } from "./worker.ts";
 import { TokenStore } from "../do/tokens.ts";
+import { NoteError, type Audience, type Writer } from "../../core/notes.ts";
 import { handleAgent, roleOf } from "./agent.ts";
+import { handleNotes } from "./notes.ts";
 
 let corePromise: Promise<Core> | null = null;
 const loadCore = () => (corePromise ??= Core.load(wasm as WebAssembly.Module));
@@ -136,12 +138,32 @@ export class SiteLogDO extends DurableObject<Env> {
   }
 
   /** the dashboard API v1 (src/core/v1.ts): one DO request per call */
-  async v1(site: string, req: V1Req, tz: string, nowUs: number) {
+  async v1(site: string, req: V1Req, tz: string, nowUs: number, aud: Audience = "key") {
     const sl = await this.#log(site);
     try {
-      return await sl.v1(site, req, tz, nowUs);
+      return await sl.v1(site, req, tz, nowUs, aud);
     } catch (e) {
       if (e instanceof CoreError && !/out of memory/.test(e.message)) return { badRequest: e.message };
+      throw e;
+    }
+  }
+
+  /** annotations (src/adapters/do/notes.ts): one DO request per call; a NoteError comes back as {noteError} (no class over RPC) */
+  async notes(site: string, op: "list" | "create" | "update" | "delete", a: any, w: Writer | null, aud: Audience = "key") {
+    const sl = await this.#log(site);
+    sl.acct.requests++;
+    sl.acct.other_requests++;
+    try {
+      const n = sl.notes, now = Date.now();
+      if (op === "list") return { annotations: n.list(a.from, a.to, aud) };
+      if (!w) throw new Error("notes: a write without a writer");
+      if (op === "create") return n.create(a.input, w, now);
+      if (op === "update") return { note: n.update(a.id, a.patch, w, now) };
+      n.remove(a.id, w);
+      return { deleted: true };
+    } catch (e) {
+      sl.notes.reset();
+      if (e instanceof NoteError) return { noteError: { status: e.status, body: e.toJSON() } };
       throw e;
     }
   }
@@ -215,8 +237,8 @@ export class SiteLogDO extends DurableObject<Env> {
     if (isSite) throw new Error("tokens live in the install object, not in a site's");
     return (this.#tokens ??= new TokenStore(this.ctx.storage.sql as any));
   }
-  async tokenCreate(id: string, hash: string, name: string) {
-    return this.#tok().create(id, hash, name, Date.now());
+  async tokenCreate(id: string, hash: string, name: string, scope: "read" | "annotate" = "read") {
+    return this.#tok().create(id, hash, name, Date.now(), scope);
   }
   async tokenCheck(hash: string) {
     return this.#tok().check(hash, Date.now());
@@ -519,11 +541,14 @@ async function routeDo(req: Request, orig: Request, env: Env, ctx: ExecutionCont
 
   const agent = await handleAgent(req, url, env, cfg); // MCP, tokens, /api/auth (src/adapters/cloudflare/agent.ts)
   if (agent) return agent;
+  // annotations (N4, src/adapters/cloudflare/notes.ts): their own key check (annotate tokens write, public reads see public notes)
+  const notes = await handleNotes(req, url, env, cfg, () => siteOf(req, url, cfg), cfg.testMode && url.searchParams.has("now") ? +url.searchParams.get("now")! : Date.now() * 1000);
+  if (notes) return notes;
   // the access rule (src/core/http.ts `denied`): public = the v1 aggregates only; checked before any object,
   // cache or storage access. A read token (v0.5) opens the v1 aggregates too, nothing raw.
   const isObject = path.startsWith("/api/o/");
   const no = denied(req, path, cfg);
-  if (no && !(PUBLIC_PATHS.has(path) && (await roleOf(req, env, cfg)) === "read")) return no;
+  if (no && !(PUBLIC_PATHS.has(path) && ["read", "annotate"].includes((await roleOf(req, env, cfg))!))) return no;
   const site = await siteOf(req, url, cfg);
   // never wake (or create) an object for a site outside the allow-list: the v1 reads are public on a public dashboard
   if (!site || site.startsWith("~") || (cfg.sites && !cfg.sites.includes(site))) return json({ error: site ? "unknown site" : "site required" }, 400);
@@ -606,7 +631,10 @@ async function routeDo(req: Request, orig: Request, env: Env, ctx: ExecutionCont
         if (e instanceof V1Error || e instanceof SyntaxError) return json({ error: (e as Error).message }, 400);
         throw e;
       }
-      const x = (await (stub(site) as any).v1(site, r, cfg.tz, clock(r.now))) as any;
+      // the overview carries the period's annotations: all of them for any key, public ones without (N4)
+      const role = r.kind === "overview" ? await roleOf(req, env, cfg) : null;
+      const x = (await (stub(site) as any).v1(site, r, cfg.tz, clock(r.now), role ? "key" : "public")) as any;
+      if (x.config && (role === "owner" || role === "annotate")) Object.assign(x.config, { can_annotate: true }, role === "owner" ? { can_publish: true } : {});
       if (x.badRequest) throw new BadRequest(x.badRequest);
       if (r.kind === "export") {
         const name = `${site}-${r.day}.ndjson`.replace(/[^\w.-]/g, "_");

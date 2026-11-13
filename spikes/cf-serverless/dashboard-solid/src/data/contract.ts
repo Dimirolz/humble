@@ -59,13 +59,24 @@ export interface Overview {
   series: Point[];      // every bucket of the range, zeros included
   prevSeries: Point[];  // aligned 1:1 with series (bucket i of prev = bucket i of current, shifted)
   lists: Record<OvDim, ListPage>; // top 10 per dimension
+  /** the period's annotations (N4), oldest first; without a key only the public ones */
+  annotations?: Note[];
 }
+
+/** An annotation (src/core/notes.ts): a dated note by the owner or an agent */
+export interface Note {
+  id: number; date: string; time?: string; text: string; url?: string;
+  author: string; by: "owner" | "agent"; visibility: "private" | "public"; created: string; updated: string;
+}
+/** the fields the owner sends (url/time null clears them on an update) */
+export interface NoteEdit { date?: string; time?: string | null; text?: string; url?: string | null; visibility?: "private" | "public" }
 
 export interface Realtime { visitors: number; pages: Row[] } // last 5 minutes
 
 /** sites: every site of this Worker (the first is the default), when it has a list;
  *  no_data_yet: in the overview's config only, the site has never logged a view (the first-run screen) */
-export interface Config { site: string; tz: string; today: string; sites?: string[]; no_data_yet?: true }
+/** can_annotate (overview config only): the key may write notes; can_publish: it is the owner key (public notes) */
+export interface Config { site: string; tz: string; today: string; sites?: string[]; no_data_yet?: true; can_annotate?: true; can_publish?: true }
 
 export interface Adapter {
   config(): Promise<Config>;
@@ -74,4 +85,6 @@ export interface Adapter {
   /** One list (a tab, "Show all", a channel's parts), optionally searched (substring, case-insensitive). */
   list(q: Query, dim: Dim, opts: { limit: number; search?: string; channel?: string }): Promise<ListPage>;
   realtime(): Promise<Realtime>;
+  /** annotations: create (id null), update (edit) or delete (edit null); the kept copy of view q is patched to match */
+  annotate?(q: Query, id: number | null, edit: NoteEdit | null): Promise<Note | null>;
 }

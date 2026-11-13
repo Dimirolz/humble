@@ -16,6 +16,9 @@ If you are an agent installing humble on someone's blog, follow `agent/llms.txt`
   `src/adapters/cloudflare/agent.ts` (`/_a/api/mcp`, `/_a/api/auth`, `/_a/api/tokens`; read-token check with a per-isolate
   cache), `src/adapters/do/tokens.ts` (token hashes in the DO named `~install`; `~` names are never sites).
   `agent/llms.txt` + `agent/skill/SKILL.md` are served as `/_a/llms.txt`, `/_a/skill.md`.
+- Annotations (N4): rules `src/core/notes.ts`, table `src/adapters/do/notes.ts`, routes
+  `src/adapters/cloudflare/notes.ts`, chart `dashboard-solid/src/parts/Notes.tsx`; check `node scripts/notes-test.mjs`
+  against a fresh test-mode worker with PUBLIC_DASHBOARD=true (SITES a.test,b.test), `scripts/notes-mutants.py`.
 - First run: `dashboard-solid/src/parts/FirstRun.tsx` (empty site: snippet, copy, live wait, connect your agent).
 - Checks: `node scripts/agent-test.mjs http://127.0.0.1:PORT/_a test-token` against a fresh test-mode worker (SITES a.test,b.test,
   TZ Asia/Tbilisi, DASHBOARD_TOKEN test-token; it assumes empty state), `python3 -I scripts/agent-mutants.py WORKDIR [PORT]`;

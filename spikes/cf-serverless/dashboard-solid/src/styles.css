@@ -200,3 +200,35 @@ dialog.more::backdrop { background: rgb(0 0 0 / 0.4); }
   .chip { animation: none; }
   .busy-bar::before { animation: none; width: 100%; }
 }
+
+/* annotations (N4): a quiet lane of markers under the bars (always there, so notes never move the page); owner = dot,
+   agent = diamond, both grey; the picked one turns accent. The card lies over the tiles, so nothing below moves. */
+.figure { position: relative; }
+.lane { position: relative; height: 10px; margin-right: 32px; }
+.mk { position: absolute; top: 3px; width: 6px; height: 6px; margin-left: -3px; border-radius: 50%; background: var(--ink3); }
+.mk.agent, .g.agent { border-radius: 1px; transform: rotate(45deg) scale(0.9); }
+.mk.on { background: var(--accent); }
+.xlab { padding-top: 0; }
+.g { display: inline-block; flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--ink3); }
+.legend .lk { margin-left: auto; }
+.addnote { height: 16px; color: var(--accent); }
+.notecard { position: absolute; z-index: 1; left: 0; right: 0; top: calc(100% + 6px); padding: 10px 12px 8px; background: var(--bg); border: 1px solid var(--line2); border-radius: 8px; font-size: 13px; line-height: 18px; }
+.notecard ul { list-style: none; margin: 0; padding: 0; }
+.notecard li + li { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); }
+.notecard .nt { display: flex; align-items: baseline; gap: 8px; color: var(--ink); overflow-wrap: anywhere; }
+.notecard .nt .g { transform: translateY(-1px); }
+.notecard .nt .g.agent { transform: translateY(-1px) rotate(45deg) scale(0.9); }
+.notecard .nm { display: flex; flex-wrap: wrap; gap: 4px 12px; margin: 2px 0 0 14px; font-size: 12px; color: var(--ink3); }
+.notecard .nm a, .notecard .nm button, .nact button:not(.btn) { color: var(--accent); text-decoration: underline; text-decoration-color: var(--fill2); text-underline-offset: 3px; }
+.notecard .nm .danger { color: #c0392b; }
+:root[data-mode="dark"] .notecard .nm .danger { color: #ff8a7a; }
+.nact { display: flex; align-items: center; gap: 16px; min-height: 32px; margin-top: 6px; }
+.nact .close { margin-left: auto; }
+.notecard form { display: flex; flex-direction: column; gap: 8px; }
+.notecard input[type="text"], .notecard input:not([type]), .notecard input[type="url"], .notecard input[type="date"], .notecard input[type="time"] {
+  width: 100%; height: 36px; padding: 0 8px; border: 1px solid var(--line2); border-radius: 6px; background: none; color: var(--ink); font: inherit; font-size: 16px; }
+.notecard input:focus { outline: none; border-color: var(--accent); }
+.nrow { display: flex; gap: 12px; color: var(--ink2); }
+.nrow label { display: flex; align-items: center; gap: 6px; flex: 1; }
+.npub { display: flex; align-items: center; gap: 8px; color: var(--ink2); }
+.nerr { margin-top: 6px; color: #c0392b; }

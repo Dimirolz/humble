@@ -9,6 +9,9 @@
 //     --prod: no test event, and compaction/migration are not called with the owner token (no writes)
 //     v0.5: a fourth column, a read token (hb_ro_*, made with the owner key and revoked at the end;
 //     not with --prod or --no-agent): it opens the v1 aggregates (public or not) and nothing else
+//     v0.5 N4: a fifth column, an annotate token (hb_an_*): read rights + the annotation writes;
+//     kinds "notes" (GET /api/v1/annotations: any key; anyone when public) and "write" (POST/PATCH/DELETE: the owner
+//     key or an annotate token; a read token gets 403 read_only, no key 401)
 //     (the owner token comes from $TOKEN or --token-file FILE; it is never printed)
 import { readFileSync } from "node:fs";
 
@@ -70,6 +73,11 @@ const R = [
   ["auth", "GET", "/api/auth", undefined, "key"], // {role} for any valid key: owner or read
   ["tokens list", "GET", "/api/tokens", undefined, "owner"],
   ["token revoke (unknown id)", "DELETE", "/api/tokens/zzzzzzzz", undefined, "owner"],
+  // v0.5 N4 annotations
+  ["annotations list", "GET", "/api/v1/annotations", undefined, "notes"],
+  ["annotation create", "POST", "/api/v1/annotations", { date: "2026-01-01", text: "access-matrix" }, "write"],
+  ["annotation update (unknown id)", "PATCH", "/api/v1/annotations/999999", { text: "x" }, "write"],
+  ["annotation delete (unknown id)", "DELETE", "/api/v1/annotations/999999", undefined, "write"],
 ];
 if (realKey) R.push(["object (real)", "GET", `/api/o/${encodeURIComponent(realKey)}`, undefined, "owner"], ["object range (real)", "GET", `/api/o/${encodeURIComponent(realKey)}`, undefined, "owner", { range: "bytes=0-15" }]);
 const extraKey = arg("--object", "");
@@ -78,27 +86,36 @@ if (testMode) for (const t of ["bulk", "stats", "pause", "fxclear", "drop", "adv
 
 let fail = 0;
 const rows = [];
-let ro = null;
+let ro = null, an = null;
 if (!prod && !rest.includes("--no-agent")) {
   const r = await call("POST", "/api/tokens", { name: "access-matrix" }, owner, { "content-type": "application/json" });
   try { ro = JSON.parse(r.text); } catch {}
   if (!ro?.token) { fail++; console.log(`read token: not made (${r.status})`); ro = null; }
+  const a = await call("POST", "/api/tokens", { name: "access-matrix-an", scope: "annotate" }, owner, { "content-type": "application/json" });
+  try { an = JSON.parse(a.text); } catch {}
+  if (!an?.token?.startsWith("hb_an_") || an.scope !== "annotate") { fail++; console.log(`annotate token: not made (${a.status})`); an = null; }
 }
-for (const [name, method, path, body, kind, hdr] of R) {
+for (const [name, method, path, body, kind0, hdr] of R) {
+  // the v0.2 D1 mode (--no-agent) has no annotations: its unknown /api routes are owner-only 404s
+  const kind = rest.includes("--no-agent") && (kind0 === "notes" || kind0 === "write") ? "owner" : kind0;
   const cells = {};
-  for (const [who, tok] of [["none", ""], ["wrong", wrong], ["owner", owner], ...(ro ? [["read", ro.token]] : [])]) {
+  for (const [who, tok] of [["none", ""], ["wrong", wrong], ["owner", owner], ...(ro ? [["read", ro.token]] : []), ...(an ? [["annotate", an.token]] : [])]) {
     if (prod && who === "owner" && method === "POST" && /compact|migrate/.test(path)) { cells[who] = "(not called)"; continue; }
     // side effects only once, as the owner: compaction is a no-op step, migrate fails without D1, test drop is a test server
     const r = await call(method, path, body, tok, hdr);
-    const allowed = kind === "open" || ((kind === "public" || kind === "key") && who === "read") || (kind === "public" && isPublic) || who === "owner";
-    let ok = allowed ? r.status !== 401 : r.status === 401;
+    const tokenish = who === "read" || who === "annotate";
+    const allowed = kind === "open" || ((kind === "public" || kind === "key" || kind === "notes") && tokenish) || ((kind === "public" || kind === "notes") && isPublic) || who === "owner" || (kind === "write" && who === "annotate");
+    let ok = allowed ? r.status !== 401 && r.status !== 403 : r.status === 401;
     if (!allowed && r.text.includes('"error":"unauthorized"') === false) ok = false;
+    // a read token on an annotation write: 403 read_only (it is a valid key, just not allowed to write)
+    if (kind === "write" && who === "read") ok = r.status === 403 && r.text.includes('"read_only"');
     // a token-only answer must not be cacheable by shared caches
     if (allowed && kind !== "open" && kind !== "public" && /\bpublic\b/.test(r.cc)) ok = false;
     if (!ok) fail++;
     cells[who] = `${r.status}${r.cc ? " [" + r.cc + "]" : ""}${ok ? "" : " !!"}`;
   }
   if (!ro) cells.read = "-";
+  if (!an) cells.annotate = "-";
   rows.push({ route: `${method} ${path.replace(owner, "<token>")}`.slice(0, 90), kind, ...cells });
 }
 // ingest stays open (one real event; skipped with --prod or --no-event)
@@ -116,7 +133,20 @@ if (!rest.includes("--no-agent")) {
   const unauth = (t) => t.includes('"isError":true') && t.includes("unauthorized");
   rows.push({ route: "POST /api/mcp initialize", kind: "open", none: await cell("initialize", "", (t) => t.includes("protocolVersion")), wrong: "-", owner: "-" });
   rows.push({ route: "POST /api/mcp tools/call sites", kind: "owner", none: await cell("tools/call", "", unauth), wrong: await cell("tools/call", wrong, unauth), owner: await cell("tools/call", owner, (t) => t.includes('"isError":false')),
-    read: ro ? await cell("tools/call", ro.token, (t) => t.includes('"isError":false')) : "-" });
+    read: ro ? await cell("tools/call", ro.token, (t) => t.includes('"isError":false')) : "-", annotate: an ? await cell("tools/call", an.token, (t) => t.includes('"isError":false')) : "-" });
+  // annotate over MCP: a read token gets read_only, an annotate token writes (a private note)
+  const ann = (tok) => call("POST", "/api/mcp", { jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "annotate", arguments: { date: "2026-01-02", text: "access-matrix mcp" } } }, tok, { "content-type": "application/json" });
+  const c2 = async (tok, want) => { if (!tok) return "-"; const r = await ann(tok); const ok = r.status === 200 && want(r.text); if (!ok) fail++; return `${r.status}${ok ? "" : " !!"}`; };
+  rows.push({ route: "POST /api/mcp tools/call annotate", kind: "write", none: await c2("", unauth), wrong: await c2(wrong, unauth), owner: await c2(owner, (t) => t.includes('"isError":false')),
+    read: await c2(ro?.token, (t) => t.includes("read_only")), annotate: await c2(an?.token, (t) => t.includes('"isError":false') && t.includes("private")) });
+}
+if (an) {
+  const r = await call("DELETE", `/api/tokens/${an.id}`, undefined, owner);
+  if (r.status !== 200) fail++;
+  const after = await call("POST", "/api/v1/annotations", { date: "2026-01-03", text: "after revoke" }, an.token, { "content-type": "application/json" });
+  const ok = after.status === 401;
+  if (!ok) fail++;
+  rows.push({ route: "annotate token revoked -> POST /api/v1/annotations", kind: "write", none: "-", wrong: "-", owner: `${r.status}`, read: "-", annotate: `${after.status}${ok ? "" : " !!"}` });
 }
 if (ro) {
   const r = await call("DELETE", `/api/tokens/${ro.id}`, undefined, owner);
@@ -126,6 +156,6 @@ if (ro) {
   if (!ok) fail++;
   rows.push({ route: "read token revoked -> GET /api/v1/config", kind: isPublic ? "public" : "owner", none: "-", wrong: "-", owner: `${r.status}`, read: `${after.status}${ok ? "" : " !!"}` });
 }
-for (const r of rows) console.log([r.route.padEnd(70), r.kind.padEnd(6), String(r.none).padEnd(28), String(r.wrong).padEnd(28), String(r.owner).padEnd(28), r.read ?? "-"].join(" "));
-console.log(JSON.stringify({ public: isPublic, testMode, routes: rows.length, realObject: !!realKey, readToken: !!ro, fail }));
+for (const r of rows) console.log([r.route.padEnd(70), r.kind.padEnd(6), String(r.none).padEnd(28), String(r.wrong).padEnd(28), String(r.owner).padEnd(28), String(r.read ?? "-").padEnd(28), r.annotate ?? "-"].join(" "));
+console.log(JSON.stringify({ public: isPublic, testMode, routes: rows.length, realObject: !!realKey, readToken: !!ro, annotateToken: !!an, fail }));
 process.exit(fail ? 1 : 0);

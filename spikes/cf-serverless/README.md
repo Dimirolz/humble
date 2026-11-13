@@ -428,6 +428,22 @@ and reads export records straight from its segment files with the core's own dec
 - **Mutants:** `core/tests/mutants.py` 77 of 82 caught (all 21 v0.5 mutants; the 5 survivors are the known equivalent ones).
 - **Tracker:** 608 → 721 B gz (title, opt-in loader, ignore flag).
 
+## v0.5 annotations (N4, branch `spikes/v05-notes`, not deployed)
+Dated notes on the timeline ("post X published", "hit HN", "newsletter sent"), written by the owner on the chart or
+by the owner's agent through MCP; shown as quiet markers under the bars (owner: dot, agent: diamond).
+- **Storage:** table `notes` in the site's DO SQLite (`src/adapters/do/notes.ts`), written only on edit; a version
+  counter (`notes_ver`) joins the overview etag as `.n<ver>` (`p` for the public copy).
+- **API:** the overview carries the period's notes (no extra request); `GET|POST /api/v1/annotations`,
+  `PATCH|DELETE /api/v1/annotations/<id>` (`src/adapters/cloudflare/notes.ts`; rules and validation in
+  `src/core/notes.ts`). Token scope `annotate` (`hb_an_…`, `npx humble token create --scope annotate`): read + private
+  notes, own notes only. Only the owner publishes; no key = public notes only. Caps: 280 chars, 10 per day, 5,000 per site.
+- **MCP:** tools `annotations` and `annotate`; llms.txt and the skill carry the "find the cause, then one note" recipe.
+- **Checks:** `scripts/notes-test.mjs` (56 checks, PUBLIC_DASHBOARD=true worker), `scripts/notes-mutants.py`,
+  `access-matrix.mjs` (annotate column, annotation routes), `dashboard-solid/bench/notes.mjs` (phone shots + frame check).
+  Screens: `docs/v05/notes-*.png`.
+- **Budget:** nothing per pageview; one Worker + one DO request per edit; the overview grows by ~110 B gzip per note
+  in the period. Page +2.9 KB gzip (the card and its form).
+
 ## Free plan ceiling (v0.2, D1)
 **N ≈ 1.2M pageviews/month; D1 rows written hit 100k/day first.** Each event costs two writes: the log
 insert and its trim. Next is Worker requests (100k/day, one per event) at ~2.4M. D1 reads, R2 operations,
