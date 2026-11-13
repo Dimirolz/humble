@@ -46,7 +46,7 @@ M = [
   ("src/core/agentq.ts", 'if (!can(role as Role, "raw"))', "if (role === null)", "raw_export for read tokens"),
   # v0.5 merge: the scope model (src/core/scopes.ts)
   ("src/core/scopes.ts", '(!!role && role.split(",").includes(g))', "!!role", "every token holds every grant"),
-  ("src/core/scopes.ts", 'if (p !== "read" && !(GRANTS as readonly string[]).includes(p)) return null;', "", "unknown scope names accepted"),
+  ("src/core/scopes.ts", 'if (p !== "read" && !(GRANTS as readonly string[]).includes(p)) return null;', "if (false) return null;", "unknown scope names accepted"),
   ("src/core/scopes.ts", "const g = GRANTS.filter((x) => set.has(x));", "const g = GRANTS.filter((x) => set.has(x)).slice(0, 1);", "annotate,raw loses raw"),
   ("src/core/scopes.ts", 's.split(",").includes("annotate") ? "hb_an_" : "hb_ro_"', '"hb_ro_"', "annotate tokens look read-only"),
   ("src/core/agentq.ts", "...(days <= 7 ? { urls:", "...(days <= 31 ? { urls:", "raw_export lists 30 urls"),
