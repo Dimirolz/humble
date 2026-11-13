@@ -347,7 +347,8 @@ Cutover runbook: `docs/CUTOVER-v04.md`. Phone shots: `docs/v04/`.
   (455 B gz, loaded only then) sends custom events "Outbound Link: Click" / "File Download" with `{url}`.
   `POST /api/v1/list` with `dim: "outbound" | "download"` lists the URLs (raw props are now groupable and
   filterable in the core; rollups step aside for them).
-- **Tracker:** 618 → 721 B gz (title, opt-in loader, ignore flag).
+- **Mutants:** `core/tests/mutants.py` 77 of 82 caught (all 21 v0.5 mutants; the 5 survivors are the known equivalent ones).
+- **Tracker:** 608 → 721 B gz (title, opt-in loader, ignore flag).
 
 ## Free plan ceiling (v0.2, D1)
 **N ≈ 1.2M pageviews/month; D1 rows written hit 100k/day first.** Each event costs two writes: the log

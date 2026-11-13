@@ -53,7 +53,8 @@ export const HOSTING_ASNS = new Set([
   35916, // MultaCom
   46562, // Performive
 ]);
-/** relays real people use (iCloud Private Relay, WARP, Google): never a bot by network alone */
+/** relays real people use (iCloud Private Relay, WARP, Google): never a bot by network alone. They must stay out of
+ *  CLOUD_ASNS and HOSTING_ASNS (scripts/side-test.ts checks it), so asnBot needs no runtime check. */
 export const NEVER_ASNS = new Set([13335, 36183, 20940, 16625, 54113, 714, 6185, 15169]);
 
 export function asnMode(v: string | undefined): AsnMode {
@@ -61,7 +62,7 @@ export function asnMode(v: string | undefined): AsnMode {
 }
 
 export function asnBot(mode: AsnMode, asn: number): boolean {
-  if (mode === "off" || !asn || NEVER_ASNS.has(asn)) return false;
+  if (mode === "off" || !asn) return false;
   return CLOUD_ASNS.has(asn) || (mode === "strict" && HOSTING_ASNS.has(asn));
 }
 

@@ -103,7 +103,7 @@ M = [
  ("drops-old-slots-lost", "src/adapters/do/sitelog.ts", "if (a < this.dropFrom) for", "if (false) for"),
  ("drops-bad-kept", "src/adapters/do/sitelog.ts", "|| n <= 0) continue;", "|| n < 0) continue;"),
  ("asn-strict-default", "src/adapters/cloudflare/bots.ts", "return v === \"off\" || v === \"strict\" ? v : \"cloud\";", "return v === \"off\" ? v : \"strict\";"),
- ("asn-never-ignored", "src/adapters/cloudflare/bots.ts", "if (mode === \"off\" || !asn || NEVER_ASNS.has(asn)) return false;", "if (mode === \"off\" || !asn) return false;"),
+ ("asn-relay-in-hosting", "src/adapters/cloudflare/bots.ts", "  46562, // Performive\n", "  46562, // Performive\n  13335,\n"),
  ("link-list-no-event-filter", "src/core/v1.ts", "const filters = [...coreFilters(x.q), { dim: \"event_name\", op: \"eq\", values: [name] }];", "const filters = coreFilters(x.q);"),
 ]
 def sh(cmd, **kw):

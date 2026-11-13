@@ -491,6 +491,7 @@ mod v05 {
             b"Go-http-client/2.0",
             b"Mozilla/5.0 (Macintosh) AppleWebKit/537.36 Electron/33.0.0 Safari/537.36",
             b"Dalvik/2.1.0 (Linux; U; Android 13; Pixel 7)",
+            b"Mozilla/5.0 (compatible; Yeti/1.1; +https://naver.me/spd)", // only the "http" needle (a crawler's info URL)
         ] {
             assert!(is_bot(b), "{}", core::str::from_utf8(b).unwrap());
         }

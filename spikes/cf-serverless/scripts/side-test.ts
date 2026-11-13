@@ -8,7 +8,7 @@ import { Core, OP, CoreError } from "../src/core/wasm.ts";
 import { defaultConfig } from "../src/core/interfaces.ts";
 import { SiteLog } from "../src/adapters/do/sitelog.ts";
 import { localMidnight } from "../src/core/v1.ts";
-import { asnBot, asnMode, DropBatch, DROP_FLUSH_N } from "../src/adapters/cloudflare/bots.ts";
+import { asnBot, asnMode, DropBatch, DROP_FLUSH_N, NEVER_ASNS, CLOUD_ASNS, HOSTING_ASNS } from "../src/adapters/cloudflare/bots.ts";
 import { NodeSql } from "./node-sql.ts";
 
 process.removeAllListeners("warning");
@@ -84,7 +84,7 @@ ok(reason({ d: SITE, u: "https://blog.example/", s: "desktop" }) === "ok", "brow
 const today0 = localMidnight("2026-11-13", TZ) / 1000; // 2026-11-12 18:15 UTC
 const slot = (ms: number) => Math.floor((ms * 1000) / 900_000_000);
 await hit("https://blog.example/", {}, nowMs, [[slot(today0 - 10 * 60_000), "ua", 5], [slot(today0 + 5 * 60_000), "ua", 3], [slot(today0 + 60_000), "asn", 2]]);
-sl.dropsNow([[slot(nowMs - 60_000), "nojs", 4], [slot(nowMs), "bogus-reason-too-long", 1], [1.5, "ua", 1]]);
+sl.dropsNow([[slot(nowMs - 60_000), "nojs", 4], [slot(nowMs), "bogus-reason-too-long", 1], [1.5, "ua", 1], [slot(nowMs), "zero", 0]]);
 o = await ov();
 ok(o.dropped?.today?.total === 9 && o.dropped.today.ua === 3 && o.dropped.today.asn === 2 && o.dropped.today.nojs === 4, "today's drops by reason (a :45 zone)", o.dropped);
 ok(o.dropped?.period?.total === 14 && o.dropped.period.ua === 8, "period drops", o.dropped);
@@ -113,6 +113,7 @@ ok((await lk("outbound", "NEWS")).total === 1, "link search");
 // ---- Cloudflare: the ASN rule and the isolate's batch
 ok(asnMode(undefined) === "cloud" && asnMode("strict") === "strict" && asnMode("bogus") === "cloud", "BOT_ASN default cloud");
 ok(asnBot("cloud", 16509) && asnBot("cloud", 396982) && !asnBot("cloud", 24940) && !asnBot("cloud", 0), "cloud: hyperscalers only");
+ok([...NEVER_ASNS].every((a) => !CLOUD_ASNS.has(a) && !HOSTING_ASNS.has(a)), "never-drop relays are in no drop list");
 ok(asnBot("strict", 24940) && asnBot("strict", 9009) && !asnBot("strict", 13335) && !asnBot("strict", 36183) && !asnBot("off", 16509), "strict: + hosting, never relays");
 const b = new DropBatch();
 b.add("a", 900_000_000 * 10 + 5, "ua", 0);
