@@ -1,0 +1,13 @@
+/* the first run (FirstRun.tsx): quiet, in the banner's place; nothing moves when it flips */
+.firstrun { padding: 16px 0 20px; border-bottom: 1px solid var(--line); color: var(--ink2); }
+.firstrun .wait { display: flex; align-items: center; gap: 8px; height: 24px; color: var(--ink); font-weight: 500; }
+.firstrun .wait b { font-weight: 600; }
+.firstrun .wait .path { color: var(--ink2); font-weight: 400; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.firstrun h2 { margin: 20px 0 4px; font-size: 14px; line-height: 20px; font-weight: 600; color: var(--ink); }
+.firstrun .hint { color: var(--ink2); }
+.firstrun code { font: 12.5px/18px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; color: var(--ink); }
+.firstrun a { color: var(--accent); text-decoration: underline; text-decoration-color: var(--fill2); text-underline-offset: 3px; }
+.snip { display: flex; align-items: flex-start; gap: 12px; margin-top: 8px; padding: 10px 12px; background: var(--fill); border-radius: 6px; }
+.snip code { flex: 1; min-width: 0; overflow-wrap: anywhere; user-select: all; }
+.snip .btn { background: var(--bg); min-width: 64px; }
+.firstrun .hint code { overflow-wrap: anywhere; }

@@ -33,7 +33,7 @@ run() { # name public testmode [config]
   sleep 1
   curl -s -o /dev/null -X POST "$U/api/compact?site=dimailin.com&force=1" -H "authorization: Bearer $TOK"
   echo "== $1 (PUBLIC_DASHBOARD=$2 TEST_MODE=$3)"
-  TM2=""; [ "$3" = 1 ] && TM2="--test-mode"
+  TM2=""; [ "$3" = 1 ] && TM2="--test-mode"; [ -n "$4" ] && TM2="$TM2 --no-agent"
   TOKEN=$TOK node scripts/access-matrix.mjs "$U" --public "$2" --site dimailin.com $TM2 || fail=1
   kill -- -$DEV 2>/dev/null || true; sleep 2
 }

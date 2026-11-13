@@ -7,6 +7,7 @@ import { Figure } from "./parts/Chart.tsx";
 import { TopList, tabDim, type ListDef } from "./parts/TopList.tsx";
 import { MoreDialog } from "./parts/MoreDialog.tsx";
 import { IgnoreToggle } from "./parts/IgnoreToggle.tsx";
+import { FirstRun } from "./parts/FirstRun.tsx";
 
 const api = adapter();
 // The first screen is one overview request. Lists the overview does not carry (UTM medium..content, cities, versions)
@@ -72,6 +73,7 @@ export function App() {
   const [busy, setBusy] = createSignal(true);
   const [error, setError] = createSignal<string>();
   const [cfg, setCfg] = createSignal<Config>();
+  const [arrived, setArrived] = createSignal(false); // the first run saw its first view
   const [rt, setRt] = createSignal<Realtime>();
   const [rtOpen, setRtOpen] = createSignal(false);
   const [menu, setMenu] = createSignal<"" | "more" | "custom">("");
@@ -213,6 +215,7 @@ export function App() {
   const shown = () => periodWords(ov.p, ov.v?.range);
   const prevName = () => shown().prev + (ov.p === "today" && ov.v?.range.partial ? " at this time" : "");
   const empty = () => ov.v && !ov.v.totals.visitors && !ov.v.totals.pageviews;
+  const firstRun = () => !busy() && empty() && !q().filters.length && !arrived() && !!cfg()?.no_data_yet;
   const inPeriod = () => (ov.p === "today" ? "today" : ov.p === "yesterday" ? "yesterday" : ov.p === "all" ? "so far" : ov.p === "custom" ? `from ${shown().cur}` : `in the ${shown().cur.toLowerCase()}`);
   const online = () => rt()?.visitors ?? 0;
   const tapped = () => PERIODS.find((x) => x.id === q().period)!;
@@ -294,7 +297,11 @@ export function App() {
           <button type="button" class="btn" onClick={load}>Retry</button>
         </div>
       </Show>
-      <Show when={!busy() && empty()}>
+      {/* v0.5 first run: a site that has never logged a view shows the snippet, a live wait and the agent */}
+      <Show when={firstRun() ? cfg() : undefined}>
+        {(c) => <FirstRun api={api} site={c().site} onLive={setRt} onArrived={() => { setArrived(true); load(); }} />}
+      </Show>
+      <Show when={!busy() && empty() && !firstRun()}>
         <div class="banner" role="status">
           <Show when={q().filters.length} fallback={<p>No visitors {inPeriod()} yet. If the site is new, check that the tracker script is on your pages.</p>}>
             <p>No visitors match these filters {inPeriod()}.</p>

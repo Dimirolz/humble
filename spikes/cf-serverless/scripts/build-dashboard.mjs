@@ -65,6 +65,9 @@ await build({ entryPoints: [join(root, "tracker/script.js")], minify: true, outf
 // its opt-in add-on (data-outbound / data-files): loaded only by sites that ask
 await build({ entryPoints: [join(root, "tracker/links.js")], minify: true, outfile: join(pub, "links.js"), logLevel: "warning" });
 if (compute === "browser") copyFileSync(join(root, "core/hbcore.wasm"), join(pub, "hbcore.wasm"));
+// v0.5: what users' agents read, next to the dashboard (static: no Worker invocation)
+copyFileSync(join(root, "agent/llms.txt"), join(pub, "llms.txt"));
+copyFileSync(join(root, "agent/skill/SKILL.md"), join(pub, "skill.md"));
 // the self-host binary embeds the same files (go:embed cannot reach outside its module); it serves /api/query
 // only, so it gets the thin dashboard (a solid build leaves its last copy alone)
 const sh = join(root, "selfhost/public");

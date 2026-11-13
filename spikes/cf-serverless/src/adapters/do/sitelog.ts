@@ -512,7 +512,8 @@ export class SiteLog {
     const r = await this.query(site, plan.queries, { rt: req.rt ? { now: nowUs } : undefined, combined: { hashOf: combinedEtag, haveAll: have } });
     const today = localMidnight(localDate(nowUs, tz), tz);
     const dropped = { today: this.droppedIn(today, nowUs + 1), period: this.droppedIn(plan.r.fromUs, Math.min(plan.r.toUs, nowUs + 1)) };
-    const head = { etag: r.etag + suffix, config: configOf(site, tz, nowUs), ...(r.rt ? { realtime: this.titledRt(realtimeOf(r.rt)) } : {}), dropped, stats: r.stats };
+    // no_data_yet (v0.5 first run): nothing was ever logged for this site; free, the log head is in memory
+    const head = { etag: r.etag + suffix, config: { ...configOf(site, tz, nowUs), ...(this.st.lastId() ? {} : { no_data_yet: true as const }) }, ...(r.rt ? { realtime: this.titledRt(realtimeOf(r.rt)) } : {}), dropped, stats: r.stats };
     if (r.etag === have) return { ...head, same: true };
     // the channel list's second pass (referrers of hits without utm_medium), only when the range has utm_medium;
     // the combined etag already covers it (the same days)

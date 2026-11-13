@@ -83,7 +83,7 @@ export function finest(days: number): Granularity {
 }
 const rank = (g: Granularity) => GRANS.indexOf(g);
 
-function readQuery(b: any): V1Query {
+export function readQuery(b: any): V1Query {
   if (!b || typeof b !== "object" || Array.isArray(b)) throw new V1Error("body: a JSON object");
   let period: Period = b.period ?? "7d";
   let from: string | undefined, to: string | undefined;

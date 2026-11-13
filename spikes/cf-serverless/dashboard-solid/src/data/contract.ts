@@ -57,8 +57,9 @@ export interface Overview {
 
 export interface Realtime { visitors: number; pages: Row[] } // last 5 minutes
 
-/** sites: every site of this Worker (the first is the default), when it has a list */
-export interface Config { site: string; tz: string; today: string; sites?: string[] }
+/** sites: every site of this Worker (the first is the default), when it has a list;
+ *  no_data_yet: in the overview's config only, the site has never logged a view (the first-run screen) */
+export interface Config { site: string; tz: string; today: string; sites?: string[]; no_data_yet?: true }
 
 export interface Adapter {
   config(): Promise<Config>;

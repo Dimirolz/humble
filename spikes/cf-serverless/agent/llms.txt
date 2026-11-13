@@ -1,0 +1,65 @@
+# humble
+
+> Cookieless web analytics that runs in the site owner's own Cloudflare account. This file is served next to
+> the dashboard (`<base>/_a/llms.txt`). It tells an agent how to install humble and how to read the numbers.
+
+## Install (agent, no questions)
+Run in a folder of the owner's choice. The blog repo is fine: `humble.json` is safe to commit, and the secrets stay
+in `.humble/`, which ignores itself.
+
+    npx humble init --site <hostname> --yes --json [--patch <layout file with </head>>] [--tz <IANA zone>] [--local]
+
+- One JSON object on stdout; progress (and npm's own notices) on stderr. With `--json`, init does not wait for the
+  first view; that is the separate `wait` step below.
+- Exit codes: 0 ok; 2 an argument is missing (the JSON `error` has `code`, `message`, `hint`, `valid_values`);
+  3 a prerequisite is missing (`login_required`: the owner must run `npx wrangler login` once, it opens a browser);
+  4 a step failed; 5 no first view in time. Re-running is safe.
+- `--patch FILE` inserts the snippet before `</head>` (Astro: `src/layouts/*.astro`; Hugo: the head partial; Jekyll:
+  `_includes/head.html`; plain HTML: each page). Without it nothing is patched and you place `snippet` yourself.
+- `--tz` defaults to the machine's time zone. `--agent none` skips registering the MCP with Claude Code.
+- `--local`: a trial without a Cloudflare account (`wrangler dev` on localhost:8787; `npx humble stop` stops it).
+  Its snippet points at localhost and carries `data-allow-local`: do not ship that to the live site. Later,
+  `npx humble init --deploy --yes --json` moves the install to Cloudflare and replaces the snippet in the patched file.
+  Local mode fakes the visitor's country (wrangler's test data): do not report it.
+- More sites in the same install: `npx humble add-site <hostname> --yes --json [--patch FILE]`.
+
+The init JSON:
+- `sites[]`: `site`, `snippet` (one `<script>` line for every page, before `</head>`), `patched` (`{file, result:
+  patched|updated|present}`), `dashboard` (URL without a key) and `owner_link` (the owner's dashboard with the owner
+  key in the `#token=` fragment: give it to the owner privately as a link; never paste it anywhere public).
+- `mcp.url` (the MCP endpoint; `<base>` is that URL without `api/mcp`), `mcp.read_token` (read-only),
+  `mcp.registered` (Claude Code at user scope, if `claude` is on PATH), `mcp.commands` (one command per agent).
+- `llms_txt`, `config_file`, `keys_file` (`.humble/keys.json`: `owner`, `read: {id, token}`), `next` (what is left).
+
+After the blog with the snippet is deployed and a page was opened: `npx humble wait --timeout 120 --json` (exit 0
+= the first view is counted; `first_view: {site, path, after_s}`).
+
+## Read the numbers (MCP)
+`POST <base>/_a/api/mcp`: streamable HTTP, but stateless and JSON-only (no SSE, no session id). Send
+`Authorization: Bearer <read token>` (clients that cannot send headers: `?key=<read token>`). `initialize` is
+optional (any protocolVersion from 2024-11-05 to 2025-11-25 is echoed); `tools/list` and `tools/call` work directly.
+Tools, all read-only:
+- `sites`: hostnames, time zone, today's local date, dashboard URLs, `default_site` (set when there is only one).
+- `overview {site?, period?: today|7d|30d, filters?: {dim: value}}`: `period {from,to}`, `compared_with {from,to}`,
+  `totals` and `previous` (visitors, pageviews, sessions, bounce_rate_pct, avg_visit_s, events), `change`
+  (`{now, before, diff, pct}`; pct is null when before is 0), `series` (per day; for today per hour, up to now
+  only), `top` (5 pages, referrers, countries with share_pct), `notes`.
+- `list {site?, dim, period?, filters?, limit? (default 10, max 100), search?}`: one ranked list with `distinct_keys`.
+  dims: path, entry_page, exit_page, ref_host, utm_source, country, browser, os, device, event_name.
+- `realtime {site?}`: visitors in the last 5 minutes and their pages.
+- `export_day {site?, date?: YYYY-MM-DD (default yesterday), limit?}`: one local day, format humble-day/1.
+Every answer names `site` and `tz`; dates are local dates, and times (`as_of`, `from`, `to`) are local times with the
+site's UTC offset. Errors: a tool result with `isError: true` and `{code, message, hint, valid_values}`.
+
+## How to read them (please follow)
+- Compare before concluding: `overview` always carries the previous period; quote both numbers, not only a %.
+- Small numbers: under ~50 visitors a change of 30% is noise. Say so instead of finding a cause.
+- Visitors are counted per day (no cookies): a reader on 3 days counts 3 times in a 7-day total.
+- Known bots are dropped at ingest; a spike from one referrer or one country at odd hours may still be automated.
+- Referrer `(none)` is direct traffic, apps, and private links. Countries are ISO codes.
+- "today" runs from local midnight; its comparison stops at the same time of day yesterday.
+
+## Keys
+- Owner key: admin (`.humble/keys.json` → `owner`); it opens the dashboard as `#token=<key>`. Agents never need it.
+- Read token (`hb_ro_…`): what agents use. `npx humble token list` (ids only, never secrets) | `create --name N`
+  (shows the new token once) | `revoke <id>` (stops working within a minute).

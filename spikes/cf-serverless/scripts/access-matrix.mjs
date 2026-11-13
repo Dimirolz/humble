@@ -5,7 +5,7 @@
 // owner token, 401 without it. Owner answers of token-only routes must not be `public` in cache-control.
 // The object key comes from the owner's manifest (a real part), plus a guessed key; --object KEY adds one
 // fetched earlier. Exit 1 on any mismatch.
-//   node scripts/access-matrix.mjs BASE_URL --public true|false --site SITE [--test-mode] [--object KEY] [--prod]
+//   node scripts/access-matrix.mjs BASE_URL --public true|false --site SITE [--test-mode] [--object KEY] [--prod] [--no-agent]
 //     --prod: no test event, and compaction/migration are not called with the owner token (no writes)
 //     (the owner token comes from $TOKEN or --token-file FILE; it is never printed)
 import { readFileSync } from "node:fs";
@@ -63,6 +63,10 @@ const R = [
   ["migrate", "POST", "/api/migrate?site=" + site, undefined, "owner"],
   ["unknown", "GET", "/api/nope", undefined, "owner"],
   ["event GET", "GET", "/api/event", undefined, "owner"],
+  // v0.5 agent door: key info and read-token admin are owner-only (read tokens: scripts/agent-test.mjs)
+  ["auth", "GET", "/api/auth", undefined, "owner"],
+  ["tokens list", "GET", "/api/tokens", undefined, "owner"],
+  ["token revoke (unknown id)", "DELETE", "/api/tokens/zzzzzzzz", undefined, "owner"],
 ];
 if (realKey) R.push(["object (real)", "GET", `/api/o/${encodeURIComponent(realKey)}`, undefined, "owner"], ["object range (real)", "GET", `/api/o/${encodeURIComponent(realKey)}`, undefined, "owner", { range: "bytes=0-15" }]);
 const extraKey = arg("--object", "");
@@ -93,6 +97,15 @@ if (!prod && !rest.includes("--no-event")) {
   const ok = r.status === 202;
   if (!ok) fail++;
   rows.push({ route: "POST /api/event", kind: "open", none: `${r.status}${ok ? "" : " !!"}`, wrong: "-", owner: "-" });
+}
+// MCP: initialize answers anyone (no data); tools/call without the key is a tool error `unauthorized`, with it data
+// (DO mode only: --no-agent for the v0.2 D1 mode, which has no agent door)
+if (!rest.includes("--no-agent")) {
+  const mcp = (m, tok) => call("POST", "/api/mcp", { jsonrpc: "2.0", id: 1, method: m, params: m === "tools/call" ? { name: "sites", arguments: {} } : { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "access-matrix", version: "1" } } }, tok, { "content-type": "application/json" });
+  const cell = async (m, tok, want) => { const r = await mcp(m, tok); const ok = r.status === 200 && want(r.text); if (!ok) fail++; return `${r.status}${ok ? "" : " !!"}`; };
+  const unauth = (t) => t.includes('"isError":true') && t.includes("unauthorized");
+  rows.push({ route: "POST /api/mcp initialize", kind: "open", none: await cell("initialize", "", (t) => t.includes("protocolVersion")), wrong: "-", owner: "-" });
+  rows.push({ route: "POST /api/mcp tools/call sites", kind: "owner", none: await cell("tools/call", "", unauth), wrong: await cell("tools/call", wrong, unauth), owner: await cell("tools/call", owner, (t) => t.includes('"isError":false')) });
 }
 for (const r of rows) console.log([r.route.padEnd(70), r.kind.padEnd(6), String(r.none).padEnd(28), String(r.wrong).padEnd(28), r.owner].join(" "));
 console.log(JSON.stringify({ public: isPublic, testMode, routes: rows.length, realObject: !!realKey, fail }));
