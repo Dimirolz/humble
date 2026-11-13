@@ -27,6 +27,15 @@ M = [
   ("src/core/mcp.ts", 'r.key === "" ? "(none)" : r.key', "r.key", "empty key not named"),
   ("src/core/mcp.ts", "off = offsetMs(tz, ms), d =", "off = 0, d =", "times in UTC, not the site tz"),
   ("src/core/mcp.ts", "if (s === undefined || s === null || s === \"\") {\n    if (b.sites.length === 1) return b.sites[0];", "if (s === undefined || s === null || s === \"\") {\n    return b.sites[0];", "several sites: silently the first"),
+  # v0.5 integration: the MCP over the merged API
+  ("src/core/mcp.ts", "export const PERIODS: Period[] = [...V1_PERIODS];", 'export const PERIODS: Period[] = ["today", "7d", "30d"];', "MCP knows only the v0.4 periods"),
+  ("src/core/mcp.ts", "from: a.from, to: a.to, granularity", "from: undefined, to: undefined, granularity", "custom range ignored"),
+  ("src/core/mcp.ts", "      channel = c;\n", "", "channel parts ignored"),
+  ("src/core/mcp.ts", 'channels: keyed("channel", o.lists.channel.rows', 'channels: keyed("channel", o.lists.ref_host.rows', "top channels are referrers"),
+  ("src/core/mcp.ts", "...(o.dropped ? { bots_dropped", "...(false ? { bots_dropped", "dropped counters not reported"),
+  ("src/core/mcp.ts", "const DAY_DIMS: readonly Dim[] = FILTER_DIMS;", "const DAY_DIMS: readonly Dim[] = DIMS;", "export_day without the new lists"),
+  ("src/core/mcp.ts", '...(r.title ? { title: r.title } : {}),\n    ...(r.dim', '\n    ...(r.dim', "titles dropped from lists"),
+  ("src/core/http.ts", '"/api/v1/realtime"]);', '"/api/v1/realtime", "/api/v1/export"]);', "read tokens open the raw export"),
 ]
 
 def copy(dst):

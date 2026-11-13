@@ -130,8 +130,22 @@ M = [
 ]
 def sh(cmd, **kw):
     return subprocess.run(cmd, shell=True, capture_output=True, text=True, **kw)
+# HB_FAST=1: stop a mutant's checks at the first failure (caught is caught; an escape still runs
+# everything). HB_SHARD=i/n: this process takes every n-th mutant (two processes, two HB_WORK dirs).
+FAST = os.environ.get("HB_FAST") == "1"
+SHARD = tuple(map(int, os.environ["HB_SHARD"].split("/"))) if os.environ.get("HB_SHARD") else (0, 1)
+class Caught(Exception): pass
+class Out(list):
+    def append(self, x):
+        super().append(x)
+        if FAST: raise Caught()
 def run_diff(spike):
-    out = []
+    out = Out()
+    try:
+        return run_diff_(spike, out)
+    except Caught:
+        return list(out)
+def run_diff_(spike, out):
     for qf, exp, extra in ([] if TS_ONLY else [("q320", "exp", ""), ("q320", "exp", "--no-rollups --part 20 --merge 50 --fanout 2"), ("qb400", "expb", "--tail 2500 --part 20 --merge 50 --fanout 2"),
                            ("qc", "expc", "--tail 2500 --part 7 --merge 30 --fanout 3"),
                            ("qf", "expf", ""), ("qf", "expf", "--tail 2500 --part 7 --merge 30 --fanout 3"),
@@ -188,8 +202,9 @@ for name, f, a, b in M:
     n = open(p).read().count(a)
     if n != 1: sys.exit(f"mutant {name}: its pattern occurs {n} times in {f}")
 res = []
-for name, f, a, b in [("baseline", None, None, None)] + M:
+for i, (name, f, a, b) in enumerate([("baseline", None, None, None)] + M):
     if only and name not in only: continue
+    if name != "baseline" and (i - 1) % SHARD[1] != SHARD[0]: continue
     spike = f"{W}/spike"
     shutil.rmtree(spike, ignore_errors=True)
     os.makedirs(spike)

@@ -21,6 +21,9 @@ M = [
     ("http-no-check", H, "  const no = denied(req, path, cfg);\n  if (no) return no;\n", ""),
     ("objects-public-cache", H, '"cache-control": "private, max-age=31536000, immutable"', '"cache-control": "public, max-age=31536000, immutable"'),
     ("privatize-noop", H, "  if (!r || OPEN_PATHS.has(path) || PUBLIC_PATHS.has(path)) return r;\n", "  return r;\n"),
+    # v0.5: the raw export stays owner-only; read tokens only on the public paths
+    ("export-public", H, '"/api/v1/realtime"]);', '"/api/v1/realtime", "/api/v1/export"]);'),
+    ("read-any-path", D, '(PUBLIC_PATHS.has(path) && (await roleOf(req, env, cfg)) === "read")', '((await roleOf(req, env, cfg)) === "read")'),
     ("objects-public-cache+privatize-noop", None, None, None),
 ]
 
