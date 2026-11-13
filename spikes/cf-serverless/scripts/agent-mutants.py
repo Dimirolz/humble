@@ -8,11 +8,11 @@ SPIKE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 work = sys.argv[1]; port = int(sys.argv[2]) if len(sys.argv) > 2 else 8802
 M = [
   ("src/adapters/do/tokens.ts", "if (!r || r.revoked) return null;", "if (!r) return null;", "a revoked token still checks"),
-  ("src/adapters/cloudflare/agent.ts", 'if (same(k, cfg.ownerToken)) return "owner";', 'if (k) return "owner";', "any key is the owner"),
+  ("src/adapters/cloudflare/agent.ts", 'if (same(k, cfg.ownerToken)) return { role: "owner"', 'if (k) return { role: "owner"', "any key is the owner"),
   ("src/adapters/cloudflare/agent.ts", '(await roleOf(req, env, cfg)) !== "owner"', '(await roleOf(req, env, cfg)) === null', "a read token manages tokens"),
   ("src/adapters/cloudflare/agent.ts", "cache.clear(); // this isolate", "// this isolate", "revocation waits for the cache"),
-  ("src/adapters/cloudflare/agent.ts", "if (!/^hb_ro_[a-z0-9]{8}_[A-Za-z0-9_-]{20,64}$/.test(k)) return null;", "", "no token shape check (any string costs a DO request)"),
-  ("src/adapters/cloudflare/do.ts", 'if (no && !(PUBLIC_PATHS.has(path) && (await', 'if (no && !(true && (await', "read tokens open raw endpoints"),
+  ("src/adapters/cloudflare/agent.ts", "if (!/^hb_(ro|an)_[a-z0-9]{8}_[A-Za-z0-9_-]{20,64}$/.test(k)) return null;", "", "no token shape check (any string costs a DO request)"),
+  ("src/adapters/cloudflare/do.ts", 'if (no && !(PUBLIC_PATHS.has(path) && ["read"', 'if (no && !(true && ["read"', "read tokens open raw endpoints"),
   ("src/adapters/cloudflare/do.ts", 'site.startsWith("~") || ', "", "~install readable as a site"),
   ("src/core/mcp.ts", "if (!role) return toolResult", "if (false) return toolResult", "tools without a token"),
   ("src/core/mcp.ts", "previous: nice(p)", "previous: nice(t)", "previous = current"),

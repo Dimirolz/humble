@@ -56,6 +56,7 @@ npx humble status | link | snippet [host] [--patch FILE]... | token list|create|
 |---|---|---|---|
 | owner key | `hb_owner_<32 base64url>` | everything: dashboard, tokens, admin endpoints | `.humble/keys.json` `owner`; **[platform]** stored as a secret (CF: `DASHBOARD_TOKEN`) |
 | read token | `hb_ro_<id8>_<32 alnum>` | the dashboard API v1 aggregates (config, sites, overview, list, realtime) and the MCP tools, read-only; no raw data (not `export`), no admin | `.humble/keys.json` `read`; any number, each revocable |
+| annotate token | `hb_an_<id8>_<32 alnum>` | a read token that also writes annotations: `private` only, and changes only its own (v0.5 N4) | `npx humble token create --scope annotate --name <agent>`; the name labels its notes |
 
 - Read tokens are stored as SHA-256 hashes, created through `POST /_a/api/tokens` (the token is shown once),
   listed through `GET` (ids, names, created, last_used, revoked; never the secret), and revoked through
@@ -74,6 +75,7 @@ npx humble status | link | snippet [host] [--patch FILE]... | token list|create|
 | `<base>api/event` | ingest (POST from the tracker) | none |
 | `<base>api/v1/config\|sites\|overview\|list\|realtime` | the dashboard API, aggregates only (dashboard-solid/CONTRACT.md) | owner or read (none if `public`) |
 | `<base>api/v1/export?day=` | one local day's raw events, NDJSON (section 8) | owner only, also when `public` |
+| `<base>api/v1/annotations[/<id>]` | timeline notes: GET list; POST/PATCH/DELETE (dashboard-solid/CONTRACT.md "Annotations") | GET: any key (none if `public`: public notes); writes: owner or annotate |
 | `<base>api/mcp` | MCP (section 7) | read or owner for tools; none for initialize / tools/list |
 | `<base>api/auth` | `{role, sites, tz}` for the key sent | the key |
 | `<base>api/tokens[/<id>]` | read tokens | owner |
@@ -112,7 +114,8 @@ The installer prints the same three things and then waits for the first view its
 
 ## 7. How an agent connects
 - **MCP**, streamable HTTP, stateless, answers are JSON (no SSE, no session id): `POST <base>api/mcp`.
-- Tools (read-only): `sites`, `overview` (always with the previous period and the change, top channels, `bots_dropped`),
+- Tools: `annotations` (list) and `annotate` (create/update/delete; an annotate token or the owner key; the notes are
+  private and marked as an agent's on the chart). Read-only: `sites`, `overview` (always with the previous period and the change, top channels, `bots_dropped`),
   `list` (every list dim incl. `channel`, UTM fields, `city`, versions, `host`, `outbound`, `download`; `channel` for one
   channel's parts), `realtime`, `export_day`. Ranges: `period` today|yesterday|7d|30d|90d|12mo|all, or `from`/`to`
   local dates, plus `granularity`. Answers are small named JSON (no positional arrays, lists capped at 10 by default). Every answer
@@ -151,5 +154,6 @@ The installer prints the same three things and then waits for the first view its
 | same-origin `/_a/` | zone route if the domain is a zone on the account, else workers.dev | rewrites in the blog's own project (same origin by default) | proxy rule in the blog's server |
 | owner key | Worker secret `DASHBOARD_TOKEN` | project env var | config file / env |
 | read-token store | `~install` DO SQLite | KV / DB table | SQLite |
+| annotations | table `notes` in the site's DO SQLite | a KV key per site or a DB table | SQLite table (same schema) |
 | compute | in the site's DO | in the function (or the browser compute build) | in-process |
 | local trial | `wrangler dev` (`--local`) | `vercel dev` / `netlify dev` | the binary itself |

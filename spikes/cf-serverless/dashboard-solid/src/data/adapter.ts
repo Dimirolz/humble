@@ -1,4 +1,4 @@
-import type { Adapter, Dim, ListPage, Overview, Query, Realtime, Config } from "./contract.ts";
+import type { Adapter, Dim, ListPage, Overview, Query, Realtime, Config, Note, NoteEdit } from "./contract.ts";
 
 /** The adapter in use: the fixture one when a fixture script set it (spikes/dashboard-design), else the HTTP API. */
 export function adapter(): Adapter & { peek?(q: Query): Overview | null; setSite?(s: string): void } {
@@ -107,6 +107,23 @@ export function http(base: string): Adapter & { peek(q: Query): Overview | null;
       return o;
     },
     list: (q: Query, dim: Dim, opts) => req<ListPage>("list", { ...viewBody(q), dim, limit: opts.limit, search: opts.search ?? "", ...(opts.channel ? { channel: opts.channel } : {}) }),
+    async annotate(q: Query, id: number | null, edit: NoteEdit | null): Promise<Note | null> {
+      const u = base + "annotations" + (id ? "/" + id : "") + (site ? "?site=" + encodeURIComponent(site) : "");
+      const method = id === null ? "POST" : edit ? "PATCH" : "DELETE";
+      const r = await fetch(u, { method, headers, ...(edit ? { body: JSON.stringify(edit) } : {}) });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(j.message ?? `The analytics API answered HTTP ${r.status}.`);
+      const note: Note | null = edit ? j.annotation : null;
+      // the kept copy of this view: patched so a reload draws it at once (its etag is stale, so the server sends the rest)
+      const k = keyOf(q, site), held = read(k);
+      if (held) {
+        const rest = (held.data.annotations ?? []).filter((n) => n.id !== (id ?? note?.id));
+        const keep = note && note.date >= held.data.range.from && note.date <= held.data.range.to;
+        held.data.annotations = (keep ? [...rest, note!] : rest).sort((a, b) => (a.date + (a.time ?? "") + a.id).localeCompare(b.date + (b.time ?? "") + b.id));
+        write(k, held.etag + "~", held.data);
+      }
+      return note;
+    },
     async realtime() {
       if (firstDone) { await firstDone; firstDone = null; }
       if (rider && Date.now() - rider.at < 10_000) { const r = rider.rt; rider = null; return r; }

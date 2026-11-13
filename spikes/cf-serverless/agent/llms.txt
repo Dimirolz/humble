@@ -51,7 +51,7 @@ bots by design (counted in `dropped`, never as views).
 `POST <base>/_a/api/mcp`: streamable HTTP, but stateless and JSON-only (no SSE, no session id). Send
 `Authorization: Bearer <read token>` (clients that cannot send headers: `?key=<read token>`). `initialize` is
 optional (any protocolVersion from 2024-11-05 to 2025-11-25 is echoed); `tools/list` and `tools/call` work directly.
-Tools, all read-only:
+Tools (all read-only except `annotate`):
 - `sites`: hostnames, time zone, today's local date, dashboard URLs, `default_site` (set when there is only one).
 - Ranges (overview and list): `period`: today | yesterday | 7d | 30d | 90d | 12mo (from the 1st, 11 months back) |
   all (since the first day with data); default 7d. Or a custom range `from` + `to` (local dates YYYY-MM-DD, inclusive,
@@ -74,13 +74,23 @@ Tools, all read-only:
 - `export_day {site?, date?: YYYY-MM-DD (default yesterday), limit?}`: one local day, format humble-day/1 (totals,
   24 hours, every filterable list). The raw events of a day (NDJSON) are `GET <base>/_a/api/v1/export?day=` with the
   owner key only; a read token cannot fetch them.
+- `annotations {site?, from?, to?}` (default: the last 90 days): the notes on the site's timeline, each `{id, date,
+  time?, text, url?, author, by: owner|agent, visibility: private|public}`. The `overview` answer also lists the
+  period's notes as `annotations`.
+- `annotate {site?, action?: create|update|delete, id?, date, time?, text, url?}`: write a note that the owner sees as
+  a marker on the dashboard chart. Needs a token with scope `annotate` (or the owner key); a plain read token gets
+  `read_only`. Agent notes are always `private` (only keys see them); the owner can publish them. A token changes
+  only its own notes. Text at most 280 characters; at most 10 notes per day; the same text on the same day is
+  answered `duplicate: true` and not added again.
 Every answer names `site` and `tz`; dates are local dates, and times (`as_of`, `from`, `to`) are local times with the
 site's UTC offset. Errors: a tool result with `isError: true` and `{code, message, hint, valid_values}`.
 
 ## How to read them (please follow)
 - Compare before concluding: `overview` always carries the previous period; quote both numbers, not only a %.
 - Small numbers: under ~50 visitors a change of 30% is noise. Say so instead of finding a cause.
-- Visitors are counted per day (no cookies): a reader on 3 days counts 3 times in a 7-day total.
+- Visitors are counted per day (no cookies): a reader on 3 days counts 3 times in a 7-day total. In an hourly series
+  visitors are counted per hour, so the hours of a day add up to more than the day's visitors; sum pageviews instead.
+- List rows carry their key as `key`, except `path` rows (`path`, with `title`) and link rows (`url`).
 - Known bots are dropped at ingest; a spike from one referrer or one country at odd hours may still be automated.
 - Referrer `(none)` is direct traffic, apps, and private links. Countries are ISO codes.
 - Channels: a reader who came from two channels on one day counts in both, so channels can add up to more than the
@@ -88,7 +98,24 @@ site's UTC offset. Errors: a tool result with `isError: true` and `{code, messag
 - `bots_dropped` are hits humble refused (bot user agents, no JavaScript, cloud networks); they are not in any number.
 - "today" runs from local midnight; its comparison stops at the same time of day yesterday.
 
+## Annotate what you find (recipe)
+When you see a spike or a drop in `overview` (a day far above or below its neighbours or the previous period):
+1. `annotations` for that range: if the day already has a note about it, stop (one note per event).
+2. Find the cause with evidence, for that day against the days before (`from`/`to` = that day, then the same span
+   just before): `list` by `ref_host` (a referrer that jumped: news.ycombinator.com, reddit.com, a newsletter
+   host), by `path` (a new or suddenly popular post), by `utm_campaign` / `utm_source` (a campaign), by `channel`.
+   For a drop: is it the whole site (every source down at once points to the tracker or a deploy) or one source
+   (search down = rankings)? Use `granularity: "hour"` on that day to see when it started.
+3. Only when one cause explains most of the change, `annotate` ONE note on the day it started, naming the cause
+   and the numbers: "Hacker News front page: /posts/x/ (6.1k visitors from news.ycombinator.com)",
+   "Newsletter march-digest sent (2.4k visitors, utm_campaign=march-digest)", "Traffic fell 70% from 09:00: every
+   source at once, likely the tracker (check the last deploy)". Add `url` when you know the thread or post.
+4. Never annotate a guess, noise (under ~50 visitors), or each hour of one event. Unsure? Tell the owner instead.
+
 ## Keys
 - Owner key: admin (`.humble/keys.json` → `owner`); it opens the dashboard as `#token=<key>`. Agents never need it.
 - Read token (`hb_ro_…`): what agents use. It opens the MCP and the aggregate API (`/_a/api/v1/overview|list|realtime|sites|config`), nothing raw. `npx humble token list` (ids only, never secrets) | `create --name N`
   (shows the new token once) | `revoke <id>` (stops working within a minute).
+- Annotate token (`hb_an_…`): a read token that may also write private annotations (`npx humble token create
+  --scope annotate --name claude`; its name labels the notes). REST: `GET|POST <base>/_a/api/v1/annotations`,
+  `PATCH|DELETE <base>/_a/api/v1/annotations/<id>` (body `{date, time?, text, url?}`; `?site=` for another site).

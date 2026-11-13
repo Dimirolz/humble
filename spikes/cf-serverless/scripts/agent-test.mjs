@@ -64,8 +64,8 @@ r = await req("/api/mcp", { method: "POST", body: { jsonrpc: "2.0", method: "not
 check("notification -> 202, no body", r.status === 202 && r.t === "", r);
 r = await rpc("tools/list");
 const names = r.j?.result?.tools?.map((t) => t.name) ?? [];
-check("tools/list without a key", JSON.stringify(names) === JSON.stringify(["sites", "overview", "list", "realtime", "export_day"]), names);
-check("tools are read-only", r.j?.result?.tools?.every((t) => t.annotations?.readOnlyHint === true), r.j);
+check("tools/list without a key", JSON.stringify(names) === JSON.stringify(["sites", "overview", "list", "realtime", "export_day", "annotations", "annotate"]), names);
+check("tools are read-only (but annotate)", r.j?.result?.tools?.every((t) => (t.name === "annotate") !== (t.annotations?.readOnlyHint === true)), r.j);
 r = await rpc("nope/method");
 check("unknown method -> -32601", r.j?.error?.code === -32601, r.j);
 r = await req("/api/mcp", { method: "POST", body: "{not json" });
@@ -217,7 +217,7 @@ await err("overview", { site: "a.test", filters: { path: 5 } }, "bad_argument");
 await err("export_day", { site: "a.test", date: "2026-02-30" }, "bad_argument");
 await err("export_day", { site: "a.test", date: "2026-11-20" }, "bad_argument");
 r = await rpc("tools/call", { name: "drop_tables", arguments: {} }, ro);
-check("unknown tool -> -32602 with valid_values", r.j?.error?.code === -32602 && r.j?.error?.data?.valid_values?.length === 5, r.j);
+check("unknown tool -> -32602 with valid_values", r.j?.error?.code === -32602 && r.j?.error?.data?.valid_values?.length === 7, r.j);
 c = await call("overview", { site: "https://A.test/some/page" }, ro);
 check("site given as a URL is normalized", c.isError === false && c.data?.site === "a.test", c.data);
 
