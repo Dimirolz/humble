@@ -37,8 +37,11 @@ export const NOTES_PER_DAY = 10;
 export const NOTES_MAX = 5000;
 
 export class NoteError extends Error {
-  constructor(public status: number, public code: string, message: string, public hint: string) {
+  // plain fields, not parameter properties: Node runs this file with type stripping only (scripts/do-diff.ts)
+  status: number; code: string; hint: string;
+  constructor(status: number, code: string, message: string, hint: string) {
     super(message);
+    this.status = status; this.code = code; this.hint = hint;
   }
   toJSON() {
     return { error: this.code, code: this.code, message: this.message, hint: this.hint };

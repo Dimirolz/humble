@@ -56,7 +56,8 @@ def run(label, mut):
         else: return {"mutant": label, "error": "worker did not start"}
         t = subprocess.run(["node", os.path.join(SPIKE, "scripts/notes-test.mjs"), f"http://127.0.0.1:{port}/_a", "test-token"], capture_output=True, text=True, timeout=180)
         lines = t.stdout.strip().splitlines()
-        out = json.loads(lines[-1]) if lines else {"fail": -1}
+        try: out = json.loads(lines[-1]) if lines else {"fail": -1}
+        except ValueError: out = {"fail": -1}  # the test crashed on the mutant's answer: caught
         return {"mutant": label, "test_ok": out.get("fail") == 0, "first": [l for l in lines if l.startswith("FAIL")][:2]}
     finally:
         os.killpg(dev.pid, signal.SIGTERM); dev.wait(); time.sleep(1)

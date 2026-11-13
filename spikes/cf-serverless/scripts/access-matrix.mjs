@@ -95,7 +95,9 @@ if (!prod && !rest.includes("--no-agent")) {
   try { an = JSON.parse(a.text); } catch {}
   if (!an?.token?.startsWith("hb_an_") || an.scope !== "annotate") { fail++; console.log(`annotate token: not made (${a.status})`); an = null; }
 }
-for (const [name, method, path, body, kind, hdr] of R) {
+for (const [name, method, path, body, kind0, hdr] of R) {
+  // the v0.2 D1 mode (--no-agent) has no annotations: its unknown /api routes are owner-only 404s
+  const kind = rest.includes("--no-agent") && (kind0 === "notes" || kind0 === "write") ? "owner" : kind0;
   const cells = {};
   for (const [who, tok] of [["none", ""], ["wrong", wrong], ["owner", owner], ...(ro ? [["read", ro.token]] : []), ...(an ? [["annotate", an.token]] : [])]) {
     if (prod && who === "owner" && method === "POST" && /compact|migrate/.test(path)) { cells[who] = "(not called)"; continue; }
