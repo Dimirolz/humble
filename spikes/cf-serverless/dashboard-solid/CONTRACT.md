@@ -140,16 +140,21 @@ Dated notes on the timeline ("post X published", "hit HN", "newsletter sent"), b
   an edit the answer goes on screen at once and the kept copy is patched; no overview request.
 
 ## Who may call what (v0.4.1 rule, v0.5 routes)
-| route | none (public off) | none (public on) | read token | annotate token | owner |
-|---|---|---|---|---|---|
-| `GET /api/v1/config`, `GET /api/v1/sites`, `POST /api/v1/overview`, `POST /api/v1/list`, `GET /api/v1/realtime` | 401 | 200 | 200 | 200 | 200 |
-| `GET /api/v1/annotations` | 401 | 200 (public notes only) | 200 | 200 | 200 |
-| `POST /api/v1/annotations`, `PATCH`/`DELETE /api/v1/annotations/<id>` | 401 | 401 | 403 `read_only` | 2xx (private, own notes) | 2xx |
-| `GET /api/v1/export?day=` (raw events) | 401 | 401 | 401 | 401 | 200 |
-| `POST /api/mcp` tools/call (read tools) | tool error `unauthorized` | same | 200 | 200 | 200 |
-| `POST /api/mcp` tools/call `annotate` | tool error `unauthorized` | same | tool error `read_only` | 200 | 200 (as an agent) |
-| raw: `/api/o/*`, manifest, bundle, read, fx, query, `/api/config`, `/api/realtime`, admin, `/api/tokens` | 401 | 401 | 401 | 401 | 200 |
-| `POST /api/event`, `GET /api/health` | open | open | open | open | open |
+Token scopes (src/core/scopes.ts): every token reads; `annotate` and `raw` are grants on top, and combine
+(`annotate,raw` has both columns' rights).
+
+| route | none (public off) | none (public on) | read token | annotate token | raw token | owner |
+|---|---|---|---|---|---|---|
+| `GET /api/v1/config`, `GET /api/v1/sites`, `POST /api/v1/overview`, `POST /api/v1/list`, `GET /api/v1/realtime` | 401 | 200 | 200 | 200 | 200 | 200 |
+| `GET /api/v1/annotations` | 401 | 200 (public notes only) | 200 | 200 | 200 | 200 |
+| `POST /api/v1/annotations`, `PATCH`/`DELETE /api/v1/annotations/<id>` | 401 | 401 | 403 `read_only` | 2xx (private, own notes) | 403 `read_only` | 2xx |
+| `GET\|HEAD /api/v1/raw/<site>/<day>.parquet\|.ndjson.gz\|.ndjson` | 401 | 401 | 401 | 401 | 200 / 206 | 200 / 206 |
+| `GET /api/v1/export?day=` (raw events) | 401 | 401 | 401 | 401 | 401 | 200 |
+| `POST /api/mcp` tools/call (read tools, incl. `query`) | tool error `unauthorized` | same | 200 | 200 | 200 | 200 |
+| `POST /api/mcp` tools/call `annotate` | tool error `unauthorized` | same | tool error `read_only` | 200 | tool error `read_only` | 200 (as an agent) |
+| `POST /api/mcp` tools/call `raw_export` | tool error `unauthorized` | same | tool error `forbidden_scope` | tool error `forbidden_scope` | 200 | 200 |
+| raw: `/api/o/*`, manifest, bundle, read, fx, query, `/api/config`, `/api/realtime`, admin, `/api/tokens` | 401 | 401 | 401 | 401 | 401 | 200 |
+| `POST /api/event`, `GET /api/health` | open | open | open | open | open | open |
 
 ## Size
 `overview` at 1M (30 days) is ~14 KB of JSON before compression (~4 KB gzip). Series for 30 days carry 6

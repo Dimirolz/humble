@@ -15,6 +15,8 @@ import { CHANNELS } from "./channels.ts";
 import type { Query } from "./engine.ts";
 import { offsetMs } from "./tz.ts";
 import { NOTE_TOOLS, NoteError, callNoteTool, type Note, type NoteBackend } from "./notes.ts";
+import { QUERY_TOOL, RAW_TOOL, runQueryTool, runRawTool } from "./agentq.ts";
+import { can, type Role } from "./scopes.ts";
 
 export const MCP_VERSION = "0.5.0";
 const PROTOCOLS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
@@ -42,9 +44,16 @@ export interface AgentBackend {
   realtime(site: string, nowUs: number): Promise<Realtime>;
   /** annotations (N4, src/core/notes.ts) of one site, as the caller's key may use them */
   notes?(site: string): NoteBackend;
-  /** raw core queries (export_day) answered in one storage request */
+  /** raw core queries (export_day, query) answered in one storage request */
   query(site: string, qs: Query[]): Promise<any[][]>;
+  /** the site's first local date with data (period "all" of query / raw_export) */
+  first?(site: string): Promise<string | null>;
+  /** the API base the raw day files hang off, e.g. https://blog.example.com/_a (raw_export) */
+  apiBase?: string;
 }
+export type Args = Record<string, unknown>;
+export type ToolErrorT = typeof ToolError;
+export type RangeArgFn = (a: Args) => V1Query;
 
 /** bot hits dropped before storage, by reason (ua, nojs, asn) and total; CF adapter */
 export type Drops = Record<string, number>;
@@ -79,22 +88,23 @@ export const TOOLS = [
       limit: { type: "integer", minimum: 1, maximum: 100, default: 10 }, search: { type: "string", description: "case-insensitive substring of the key" } } }, annotations: { readOnlyHint: true } },
   { name: "realtime", title: "Reading now", description: "Visitors in the last 5 minutes and the pages they read.",
     inputSchema: { type: "object", properties: { site: siteProp } }, annotations: { readOnlyHint: true } },
-  { name: "export_day", title: "Export one day", description: "Everything about one local day as format humble-day/1: totals, 24 hourly buckets, and every list (path, entry/exit page, referrer, UTM source/medium/campaign/term/content, country, city, browser and version, OS and version, device, host, event) up to `limit` rows each. For archiving or your own analysis. (Raw events per day need the owner key: GET /api/v1/export?day=.)",
+  { name: "export_day", title: "Export one day", description: "Everything about one local day as format humble-day/1: totals, 24 hourly buckets, and every list (path, entry/exit page, referrer, UTM source/medium/campaign/term/content, country, city, browser and version, OS and version, device, host, event) up to `limit` rows each. For archiving or your own analysis. (Raw events: the raw_export tool.)",
     inputSchema: { type: "object", properties: { site: siteProp, date: { type: "string", description: "local date YYYY-MM-DD in the site's time zone; default: yesterday" },
       limit: { type: "integer", minimum: 1, maximum: 1000, default: 100 } } }, annotations: { readOnlyHint: true } },
+  QUERY_TOOL,
+  RAW_TOOL,
 ];
 
 const INSTRUCTIONS = "humble: cookieless web analytics for this install's sites. Start with `sites` if unsure of the hostname, then `overview` " +
   "(it always includes the previous period). Rules: compare before concluding; with under ~50 visitors a percentage change is noise, say so; " +
   "known bots are already excluded, visitors are counted per day (a person on two days counts twice in a 7-day total); all dates are local to the site's tz. " +
-  "Annotations: when you find the cause of a spike or drop (with evidence: the referrer, page or campaign that moved), write one short note with `annotate`; check `annotations` first, never guess.";
+  "For a slice the fixed tools lack, use `query` (any dimension, filters, time buckets); for questions about sequences or per-visit logic, `raw_export` (needs the raw scope). " +
+  "Annotations: when you find the cause of a spike or drop (with evidence: the referrer, page or campaign that moved), write one short note with `annotate` (needs the annotate scope); check `annotations` first, never guess.";
 
-/** tools/list: the read tools, then the annotation tools (src/core/notes.ts) */
+/** tools/list: the read tools (incl. query, raw_export), then the annotation tools (src/core/notes.ts) */
 const ALL_TOOLS = [...TOOLS, ...NOTE_TOOLS];
 
 // ----------------------------------------------------------------------------------------- arguments
-
-type Args = Record<string, unknown>;
 
 function siteArg(a: Args, b: AgentBackend): string {
   const s = a.site;
@@ -194,7 +204,7 @@ function smallNote(cur: number, prev: number): string[] {
 
 // -------------------------------------------------------------------------------------------- calls
 
-export async function callTool(name: string, a: Args, b: AgentBackend): Promise<unknown> {
+export async function callTool(name: string, a: Args, b: AgentBackend, role: Role = "read"): Promise<unknown> {
   const now = b.nowUs();
   if (name === "sites") {
     return { tz: b.tz, today: localDate(now, b.tz), default_site: b.sites.length === 1 ? b.sites[0] : null,
@@ -252,6 +262,8 @@ export async function callTool(name: string, a: Args, b: AgentBackend): Promise<
     return { site, tz: b.tz, as_of: localIso(now, b.tz), window_minutes: 5, visitors: r.visitors, pages: r.pages.map((x: AnyRow) => ({ path: x.key, ...(x.title ? { title: x.title } : {}), visitors: x.visitors })) };
   }
   if (name === "export_day") return exportDay(siteArg(a, b), a, b, now);
+  if (name === "query") return runQueryTool(siteArg(a, b), a, b, now, ToolError, (x) => rangeArg(x, []));
+  if (name === "raw_export") return runRawTool(siteArg(a, b), a, b, now, role, ToolError, (x) => rangeArg(x, []));
   throw new ToolError("unknown_tool", `No tool ${JSON.stringify(name)}.`, "Call tools/list.", TOOLS.map((t) => t.name));
 }
 
@@ -294,8 +306,9 @@ const rpcErr = (id: Rpc["id"], code: number, message: string, data?: unknown) =>
 const cors = { "access-control-allow-origin": "*", "access-control-allow-headers": "authorization, content-type, mcp-protocol-version, mcp-session-id", "access-control-allow-methods": "POST, OPTIONS" };
 const out = (v: unknown, status = 200) => new Response(v === null ? null : JSON.stringify(v), { status, headers: { ...(v === null ? {} : { "content-type": "application/json" }), "cache-control": "no-store", ...cors } });
 
-/** who may call tools: "owner", "read", or null (no or bad token); called only for tools/call */
-export type Auth = () => Promise<"owner" | "read" | "annotate" | null>;
+/** who may call tools: "owner", a token's scope (src/core/scopes.ts), or null (no or bad token); called only for tools/call */
+export type { Role } from "./scopes.ts";
+export type Auth = () => Promise<Role | null>;
 
 /** POST /api/mcp: one JSON-RPC message (or a batch). Answers JSON, never SSE; no sessions. */
 export async function handleMcp(req: Request, auth: Auth, backend: () => AgentBackend): Promise<Response> {
@@ -351,9 +364,9 @@ async function one(m: Rpc, auth: Auth, backend: () => AgentBackend): Promise<unk
           const b = backend();
           if (!b.notes) throw new ToolError("unsupported", "This host has no annotations.", "Use the dashboard.");
           const site = siteArg(args, b);
-          return toolResult(id, await callNoteTool(name, args, site, b.tz, b.nowUs(), b.notes(site), role === "owner" || role === "annotate"), false);
+          return toolResult(id, await callNoteTool(name, args, site, b.tz, b.nowUs(), b.notes(site), can(role, "annotate")), false);
         }
-        return toolResult(id, await callTool(name, args, backend()), false);
+        return toolResult(id, await callTool(name, args, backend(), role), false);
       } catch (e) {
         if (e instanceof ToolError) return toolResult(id, e, true);
         if (e instanceof NoteError) return toolResult(id, new ToolError(e.code, e.message, e.hint), true);

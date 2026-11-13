@@ -72,14 +72,52 @@ Tools (all read-only except `annotate`):
   `list {"dim": "channel", "period": "90d"}`.
 - `realtime {site?}`: visitors in the last 5 minutes and their pages.
 - `export_day {site?, date?: YYYY-MM-DD (default yesterday), limit?}`: one local day, format humble-day/1 (totals,
-  24 hours, every filterable list). The raw events of a day (NDJSON) are `GET <base>/_a/api/v1/export?day=` with the
-  owner key only; a read token cannot fetch them.
+  24 hours, every filterable list).
+- `query {site?, period?|from+to, group_by?, metrics?, filters?, order_by?, limit?}`: any slice the tools above lack.
+  - `group_by` (one): a dimension (path, entry_page, exit_page, ref_host, ref_path, channel, utm_*, country, city,
+    browser(_version), os(_version), device, host, event_name, props) or a time bucket: hour (ranges up to 31 days),
+    day, week (Mon-Sun), month, hour_of_day (0-23 local, summed over the range), weekday (Mon-Sun, summed).
+  - `metrics`: visitors, pageviews, sessions, bounce_rate (% of visits with one pageview), avg_visit_s, events
+    (custom events); default [visitors, pageviews]. `order_by` one of them (rows descending); `limit` up to 1000.
+  - `filters`: AND-ed `[{dim, op?, value | values}]`, op eq (default) | neq | in | contains | prefix (case-sensitive);
+    `""` = none; `{"country": "DE"}` is shorthand for eq. `channel` takes eq/in with channel names (not Direct).
+  - Semantics: a filter matches single hits; visitors = distinct visitors with a matching pageview; sessions,
+    bounce_rate and avg_visit_s describe the whole visits that contain a matching pageview. A referrer or channel
+    filter matches every hit that came from outside: usually only the landing hit, but a reader who comes back from
+    another site within 30 minutes stays in the same visit, so "visits *landed* from X" is approximate here (exact via
+    `raw_export`: the first pageview's ref_host). entry_page/exit_page are visit-level:
+    `{"group_by": "path", "filters": {"entry_page": "/"}}` = pages read in visits that started on the home page.
+  - Answers: `totals` for the filtered range, `rows` (named by the group), `distinct_keys`, `notes`.
+  - Not expressible: order inside a visit ("the page after X"), per-visit counts of a subset of pages, sums of a
+    number inside props, anything across days for one reader. Use `raw_export` for those.
+- `raw_export {site?, period?|from+to, format?}` (the escape hatch): every stored event, one file per local day:
+  `GET <base>/_a/api/v1/raw/<site>/<YYYY-MM-DD>.parquet` (or `.ndjson.gz`, `.ndjson`) with
+  `Authorization: Bearer <token>`. Needs a token with the **raw** scope (`npx humble token create --scope raw`; the
+  owner decides: these are per-visit rows). A token without the raw scope gets `forbidden_scope`. The tool returns the URLs and this recipe:
+
+      INSTALL httpfs; LOAD httpfs;
+      CREATE OR REPLACE SECRET humble (TYPE http, EXTRA_HTTP_HEADERS MAP {'Authorization': 'Bearer <token>'},
+        SCOPE '<base>/_a/api/v1/raw/');
+      SET force_download = true;
+      CREATE OR REPLACE TABLE events AS SELECT * FROM read_parquet([strftime(d, '<base>/_a/api/v1/raw/<site>/%Y-%m-%d.parquet')
+        for d in range(DATE '2026-10-01', DATE '2026-10-31' + 1, INTERVAL 1 DAY)]);
+
+  (`force_download` makes it one GET per file; pandas: `pd.read_parquet(url, storage_options={"Authorization":
+  "Bearer <token>"})`, or curl the files and read them locally.) Columns (empty = null): `time` (UTC timestamp),
+  `local_time` (wall clock in the site's tz), `type` (pageview | event), `visitor` (rotates every UTC day: never
+  join readers across days), `session` (the core's visits: 30 minutes of inactivity end one), `channel` (the hit's
+  channel when it has a referrer or utm_medium, else null; a visit's channel = its first non-null one, none = Direct),
+  `path`, `host`, `ref_host`, `ref_path`, `country`, `city`, `os`, `os_version`, `browser`, `browser_version`, `device`,
+  `utm_medium`, `utm_source`, `utm_campaign`, `utm_content`, `utm_term`, `event_name`, `props` (JSON text:
+  `json_extract_string(props, '$.plan')`). The same totals as the tools: visitors = `count(DISTINCT visitor)` over
+  pageviews per day; a visit bounces when it has one pageview. Days after today are refused (400); empty days are
+  empty files. Each file is one request; a year is 365 small files.
 - `annotations {site?, from?, to?}` (default: the last 90 days): the notes on the site's timeline, each `{id, date,
   time?, text, url?, author, by: owner|agent, visibility: private|public}`. The `overview` answer also lists the
   period's notes as `annotations`.
 - `annotate {site?, action?: create|update|delete, id?, date, time?, text, url?}`: write a note that the owner sees as
-  a marker on the dashboard chart. Needs a token with scope `annotate` (or the owner key); a plain read token gets
-  `read_only`. Agent notes are always `private` (only keys see them); the owner can publish them. A token changes
+  a marker on the dashboard chart. Needs a token with the `annotate` scope (or the owner key); a token without it
+  gets `read_only`. Agent notes are always `private` (only keys see them); the owner can publish them. A token changes
   only its own notes. Text at most 280 characters; at most 10 notes per day; the same text on the same day is
   answered `duplicate: true` and not added again.
 Every answer names `site` and `tz`; dates are local dates, and times (`as_of`, `from`, `to`) are local times with the
@@ -114,8 +152,21 @@ When you see a spike or a drop in `overview` (a day far above or below its neigh
 
 ## Keys
 - Owner key: admin (`.humble/keys.json` → `owner`); it opens the dashboard as `#token=<key>`. Agents never need it.
-- Read token (`hb_ro_…`): what agents use. It opens the MCP and the aggregate API (`/_a/api/v1/overview|list|realtime|sites|config`), nothing raw. `npx humble token list` (ids only, never secrets) | `create --name N`
-  (shows the new token once) | `revoke <id>` (stops working within a minute).
-- Annotate token (`hb_an_…`): a read token that may also write private annotations (`npx humble token create
-  --scope annotate --name claude`; its name labels the notes). REST: `GET|POST <base>/_a/api/v1/annotations`,
+- Tokens are what agents use. Every token reads: the MCP read tools (incl. `query`) and the aggregate API
+  (`/_a/api/v1/overview|list|realtime|sites|config|annotations`). The owner may grant more, per token (the scope lives
+  on the server; the prefix is only a hint):
+
+  | scope | prefix | adds |
+  |---|---|---|
+  | `read` (the installer's, `keys.json` → `read`) | `hb_ro_` | nothing: aggregates only |
+  | `annotate` | `hb_an_` | `annotate`: write private notes, change only its own; the token's name labels them |
+  | `raw` | `hb_ro_` | `raw_export` and the raw day files `/_a/api/v1/raw/…` (per-visit rows) |
+  | `annotate,raw` | `hb_an_` | both |
+
+  A tool that needs a missing scope answers `read_only` (annotate) or `forbidden_scope` (raw) with the command for
+  the owner; just call it to find out. Ask the owner for a scope only when you need it, and say why (raw: when
+  `query` cannot answer).
+- `npx humble token list` (ids and scopes, never secrets) | `create [--name N] [--scope read|annotate|raw|annotate,raw]`
+  (shows the new token once; e.g. `--scope annotate --name claude`) | `revoke <id>` (stops working within a minute).
+- Annotations over REST (owner key or an annotate token): `GET|POST <base>/_a/api/v1/annotations`,
   `PATCH|DELETE <base>/_a/api/v1/annotations/<id>` (body `{date, time?, text, url?}`; `?site=` for another site).

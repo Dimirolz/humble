@@ -22,7 +22,7 @@ const STATE = ".humble";
 
 // ------------------------------------------------------------------------------------------- args
 
-const BOOL = new Set(["json", "yes", "local", "deploy", "public", "no-patch", "no-wait", "print", "dry-run", "help", "outbound", "files", "no-outbound", "no-files"]);
+const BOOL = new Set(["json", "yes", "local", "deploy", "public", "no-patch", "no-wait", "print", "dry-run", "help", "outbound", "files", "no-outbound", "no-files", "raw"]);
 const argv = process.argv.slice(2);
 const cmd = argv[0] && !argv[0].startsWith("-") ? argv[0] : "help";
 const pos = [];
@@ -336,13 +336,19 @@ async function waitHealthy(c) {
   fail(4, "not_reachable", `The Worker does not answer at ${apiBase(c)}api/health.`, "A new zone route can take a minute; re-run `npx humble status`.");
 }
 
-/** the read token for agents: kept if it still works, else a new one */
+/** The scope of the token the installer makes for the agent (keys.json `read`, registered with Claude Code).
+ *  "read": aggregates only (the default). "annotate": the agent may also write private notes on the chart. */
+const AGENT_SCOPE = "read";
+
+/** the agent's token: kept if it still works with AGENT_SCOPE, else a new one */
 async function ensureReadToken(c, keys) {
   if (keys.read?.token) {
     const r = await api(c, "auth", { key: keys.read.token });
-    if (r.status === 200 && r.json?.role === "read") return false;
+    if (r.status === 200 && r.json?.role === AGENT_SCOPE) return false;
+    // live but with another scope (AGENT_SCOPE was switched): replace it, so one agent token stays live
+    if (r.status === 200 && keys.read.id) await api(c, `tokens/${keys.read.id}`, { key: keys.owner, method: "DELETE" });
   }
-  const r = await api(c, "tokens", { key: keys.owner, method: "POST", body: { name: "agent" } });
+  const r = await api(c, "tokens", { key: keys.owner, method: "POST", body: { name: "agent", scope: AGENT_SCOPE } });
   if (r.status !== 201) fail(4, "token_failed", `Could not create a read token (HTTP ${r.status}): ${r.text.slice(0, 200)}`, "Check that the owner key in .humble/keys.json matches the deployed DASHBOARD_TOKEN; re-run init.");
   keys.read = { id: r.json.id, token: r.json.token, created: r.json.created };
   saveKeys(keys);
@@ -642,15 +648,16 @@ async function cmdToken() {
   if (sub === "list") {
     const r = await api(c, "tokens", { key: keys.owner });
     if (r.status !== 200) fail(4, "api_failed", `HTTP ${r.status}`, r.json?.hint ?? "");
-    if (!JSON_OUT) for (const t of r.json.tokens) say(`${t.id}  ${t.name.padEnd(12)} ${t.revoked ? "revoked " + t.revoked : "live"}  created ${t.created}${t.last_used ? "  last used " + t.last_used : ""}`);
+    if (!JSON_OUT) for (const t of r.json.tokens) say(`${t.id}  ${t.name.padEnd(12)} ${(t.scope ?? "read").padEnd(12)} ${t.revoked ? "revoked " + t.revoked : "live"}  created ${t.created}${t.last_used ? "  last used " + t.last_used : ""}`);
     return Object.assign(result, { ok: true, tokens: r.json.tokens });
   }
   if (sub === "create") {
-    const scope = String(flags.scope ?? "read");
-    if (scope !== "read" && scope !== "annotate") fail(2, "bad_argument", `--scope ${scope}?`, "read (default) or annotate (read + write private annotations).", ["read", "annotate"]);
+    // --scope read (default) | annotate | raw | annotate,raw (src/core/scopes.ts); --raw adds raw. The server validates.
+    const scope = [String(flags.scope === true || flags.scope === undefined ? "read" : flags.scope), ...(flags.raw ? ["raw"] : [])].join(",");
     const r = await api(c, "tokens", { key: keys.owner, method: "POST", body: { name: String(flags.name ?? "agent"), scope } });
-    if (r.status !== 201) fail(4, "api_failed", `HTTP ${r.status}`, r.json?.hint ?? "");
-    say(`${scope === "annotate" ? "annotate" : "read-only"} key ${r.json.id} (${r.json.name}); shown once:\n  ${r.json.token}`);
+    if (r.status !== 201) fail(r.status === 400 ? 2 : 4, r.json?.code ?? "api_failed", r.json?.message ?? `HTTP ${r.status}`, r.json?.hint ?? "", r.json?.valid_values);
+    const what = { read: "read-only", annotate: "read + annotate", raw: "read + raw events", "annotate,raw": "read + annotate + raw events" }[r.json.scope] ?? r.json.scope;
+    say(`${what} key ${r.json.id} (${r.json.name}, scope ${r.json.scope}); shown once:\n  ${r.json.token}`);
     return Object.assign(result, { ok: true, token: r.json });
   }
   if (sub === "revoke") {
@@ -662,7 +669,7 @@ async function cmdToken() {
     done(`revoked ${id} (agents using it stop within a minute)`);
     return Object.assign(result, { ok: true, revoked: id });
   }
-  fail(2, "bad_subcommand", `token ${sub}?`, "list, create [--name N] [--scope read|annotate] or revoke <id>.", ["list", "create", "revoke"]);
+  fail(2, "bad_subcommand", `token ${sub}?`, "list, create [--name N] [--scope read|annotate|raw|annotate,raw] or revoke <id>.", ["list", "create", "revoke"]);
 }
 
 async function cmdStatus() {
@@ -717,7 +724,7 @@ const HELP = `humble ${VERSION}: cookieless analytics in your own Cloudflare acc
   npx humble connect [--print]    register the read-only MCP with Claude Code (or print the commands for other agents)
   npx humble wait [--timeout S]   wait until the first view is counted
   npx humble status | link | snippet [host] [--patch FILE]...
-  npx humble token list | create [--name N] [--scope read|annotate] | revoke <id>
+  npx humble token list | create [--name N] [--scope read|annotate|raw|annotate,raw] | revoke <id>
   npx humble stop                 stop the local server (--local installs)
 
 init flags: --site H  --tz Zone  --name humble  --route auto|zone|workers-dev  --account ID  --public

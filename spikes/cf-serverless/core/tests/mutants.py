@@ -119,7 +119,7 @@ M = [
  ("props-rollup", "query.rs", "        return RollupKind::None; // rollups have no props table (table 17 is entry_page)\n", ""),
  ("props-not-queryable", "query.rs", "        b\"exit_page\" => Some(DimRef::Exit),\n", "        b\"exit_page\" => Some(DimRef::Exit),\n        b\"props\" => None,\n"),
  ("side-not-written", "src/adapters/do/sitelog.ts", "    this.st.flushBatch(recs);\n    this.writeSide();", "    this.st.flushBatch(recs);"),
- ("title-etag-ignored", "src/adapters/do/sitelog.ts", "const suffix = tv ? \".t\" + tv : \"\";", "const suffix = \"\";"),
+ ("title-etag-ignored", "src/adapters/do/sitelog.ts", "const suffix = (tv ? \".t\" + tv : \"\") + (nv", "const suffix = \"\" + (nv"),
  ("title-written-always", "src/adapters/do/sitelog.ts", "    if (t.map.get(path) === title) return;\n", ""),
  ("drops-hour-slots", "src/adapters/do/storage.ts", "export const DROP_SLOT_US = 900_000_000;", "export const DROP_SLOT_US = 3_600_000_000;"),
  ("drops-old-slots-lost", "src/adapters/do/sitelog.ts", "if (a < this.dropFrom) for", "if (false) for"),

@@ -56,7 +56,15 @@ npx humble status | link | snippet [host] [--patch FILE]... | token list|create|
 |---|---|---|---|
 | owner key | `hb_owner_<32 base64url>` | everything: dashboard, tokens, admin endpoints | `.humble/keys.json` `owner`; **[platform]** stored as a secret (CF: `DASHBOARD_TOKEN`) |
 | read token | `hb_ro_<id8>_<32 alnum>` | the dashboard API v1 aggregates (config, sites, overview, list, realtime) and the MCP tools, read-only; no raw data (not `export`), no admin | `.humble/keys.json` `read`; any number, each revocable |
-| annotate token | `hb_an_<id8>_<32 alnum>` | a read token that also writes annotations: `private` only, and changes only its own (v0.5 N4) | `npx humble token create --scope annotate --name <agent>`; the name labels its notes |
+| annotate token | `hb_an_<id8>_<32 alnum>` (scope `annotate`) | a read token that also writes annotations: `private` only, and changes only its own (v0.5 N4) | `npx humble token create --scope annotate --name <agent>`; the name labels its notes |
+| raw token | `hb_ro_<id8>_<32 alnum>` (scope `raw`) | what a read token can, plus the raw day files `api/v1/raw/…` and the MCP `raw_export` (per-visit rows: the owner grants it) | `npx humble token create --scope raw`; not in `keys.json`; made on demand, revocable |
+| annotate + raw | `hb_an_<id8>_<32 alnum>` (scope `annotate,raw`) | both grants | `npx humble token create --scope annotate,raw` |
+
+Token scopes (src/core/scopes.ts): every token reads; `annotate` and `raw` are grants on top of read, given only by
+the owner key, and they combine. The scope is stored on the server (`tokens.scope`: `read`, `annotate`, `raw`,
+`annotate,raw`); the prefix is a hint (`hb_an_` = may write). The installer's agent token is `read`
+(`AGENT_SCOPE` in cli/humble.mjs). Only the owner key manages tokens, publishes notes, edits others' notes, and reads
+`/api/v1/export` and the v0.3 raw endpoints.
 
 - Read tokens are stored as SHA-256 hashes, created through `POST /_a/api/tokens` (the token is shown once),
   listed through `GET` (ids, names, created, last_used, revoked; never the secret), and revoked through
@@ -73,12 +81,13 @@ npx humble status | link | snippet [host] [--patch FILE]... | token list|create|
 | `<base>script.js` | the tracker (0.7 KB gz) | none |
 | `<base>links.js` | outbound/download clicks, loaded by the tracker only with `data-outbound` / `data-files` (0.5 KB gz) | none |
 | `<base>api/event` | ingest (POST from the tracker) | none |
-| `<base>api/v1/config\|sites\|overview\|list\|realtime` | the dashboard API, aggregates only (dashboard-solid/CONTRACT.md) | owner or read (none if `public`) |
+| `<base>api/v1/config\|sites\|overview\|list\|realtime` | the dashboard API, aggregates only (dashboard-solid/CONTRACT.md) | owner or any token (none if `public`) |
 | `<base>api/v1/export?day=` | one local day's raw events, NDJSON (section 8) | owner only, also when `public` |
-| `<base>api/v1/annotations[/<id>]` | timeline notes: GET list; POST/PATCH/DELETE (dashboard-solid/CONTRACT.md "Annotations") | GET: any key (none if `public`: public notes); writes: owner or annotate |
-| `<base>api/mcp` | MCP (section 7) | read or owner for tools; none for initialize / tools/list |
+| `<base>api/v1/annotations[/<id>]` | timeline notes: GET list; POST/PATCH/DELETE (dashboard-solid/CONTRACT.md "Annotations") | GET: any key (none if `public`: public notes); writes: owner or the annotate scope |
+| `<base>api/v1/raw/<site>/<YYYY-MM-DD>.parquet\|.ndjson.gz\|.ndjson` | one local day's events with visit ids and channels, for DuckDB/pandas (`humble-raw/1`; HEAD and Range work) | owner or the raw scope, also when `public` |
+| `<base>api/mcp` | MCP (section 7) | any token or owner for tools (`annotate` needs the annotate scope, `raw_export` the raw scope); none for initialize / tools/list |
 | `<base>api/auth` | `{role, sites, tz}` for the key sent | the key |
-| `<base>api/tokens[/<id>]` | read tokens | owner |
+| `<base>api/tokens[/<id>]` | tokens (`{name?, scope?}`) | owner |
 | `<base>api/health` | liveness | none |
 | `<base>llms.txt`, `<base>skill.md` | the guide for users' agents, the agent skill | none (static) |
 

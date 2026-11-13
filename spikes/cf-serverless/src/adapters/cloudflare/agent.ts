@@ -1,8 +1,9 @@
 // The agent door on Cloudflare (v0.5): read-only tokens, the MCP endpoint, the role check.
 //   POST /api/mcp             MCP (src/core/mcp.ts); initialize / tools/list / ping never touch a DO
-//   GET  /api/auth            {role: "owner"|"read"} for the key sent (the installer checks its keys with it)
-//   GET  /api/tokens          owner: the read tokens (no secrets)
-//   POST /api/tokens          owner: {name?} -> {id, token, ...}; the token is shown only here
+//   GET  /api/auth            {role: "owner" | the token's scope} for the key sent (the installer checks its keys with it)
+//   GET  /api/tokens          owner: the tokens (no secrets)
+//   POST /api/tokens          owner: {name?, scope?} -> {id, token, scope, ...}; the token is shown only here.
+//                             scope: read (default), annotate, raw, or annotate,raw (src/core/scopes.ts)
 //   DELETE /api/tokens/<id>   owner: revoke
 // Tokens live in the `~install` object's SQLite as SHA-256 hashes (src/adapters/do/tokens.ts). The Worker keeps
 // a check result for TOKEN_TTL_MS per isolate, so a revoked token stops working within a minute and an agent's
@@ -10,13 +11,14 @@
 import type { Env } from "./worker.ts";
 import type { Config } from "../../core/interfaces.ts";
 import { handleMcp, type AgentBackend } from "../../core/mcp.ts";
-import type { ListDim, V1Query } from "../../core/v1.ts";
+import { localDate, type ListDim, type V1Query } from "../../core/v1.ts";
+import { parseScope, SCOPES, storedScope, tokenPrefix, type Role, type Scope } from "../../core/scopes.ts";
 import { noteBackend } from "./notes.ts";
 
+export type { Role } from "../../core/scopes.ts";
 export const INSTALL_OBJECT = "~install"; // not a hostname: `~` cannot appear in one
 const TOKEN_TTL_MS = 60_000;
-/** a key's identity: the owner (DASHBOARD_TOKEN), or a live token with its scope (read / annotate) */
-export type Role = "owner" | "read" | "annotate";
+/** a key's identity: the owner (DASHBOARD_TOKEN), or a live token with its scope (read, annotate, raw, annotate,raw) */
 export interface Who { role: Role; name: string; id: string | null }
 const cache = new Map<string, { who: Who | null; until: number }>();
 
@@ -46,7 +48,7 @@ async function sha256(s: string): Promise<string> {
 
 const installStub = (env: Env) => env.SITELOG!.get(env.SITELOG!.idFromName(INSTALL_OBJECT)) as any;
 
-/** owner (the DASHBOARD_TOKEN secret), read / annotate (a live token of that scope), or null. Tokens cost one DO request per isolate per minute. */
+/** owner (the DASHBOARD_TOKEN secret), a live token's scope (src/core/scopes.ts), or null. Tokens cost one DO request per isolate per minute. */
 export async function roleOf(req: Request, env: Env, cfg: Config): Promise<Role | null> {
   return (await whoOf(req, env, cfg))?.role ?? null;
 }
@@ -55,13 +57,13 @@ export async function whoOf(req: Request, env: Env, cfg: Config): Promise<Who | 
   const k = keyOf(req);
   if (!k) return null;
   if (same(k, cfg.ownerToken)) return { role: "owner", name: "owner", id: null };
-  // hb_ro_: read; hb_an_: annotate (N4). The prefix is a hint only: the stored scope decides.
+  // hb_ro_: read / raw; hb_an_: may annotate. The prefix is a hint only: the stored scope decides.
   if (!/^hb_(ro|an)_[a-z0-9]{8}_[A-Za-z0-9_-]{20,64}$/.test(k)) return null;
   const hash = await sha256(k);
   const c = cache.get(hash);
   if (c && c.until > Date.now()) return c.who;
   const r = (await installStub(env).tokenCheck(hash)) as { id: string; name: string; scope?: string } | null;
-  const who: Who | null = r ? { role: r.scope === "annotate" ? "annotate" : "read", name: r.name, id: r.id } : null;
+  const who: Who | null = r ? { role: storedScope(r.scope), name: r.name, id: r.id } : null;
   if (cache.size > 1000) cache.clear();
   cache.set(hash, { who, until: Date.now() + (who ? TOKEN_TTL_MS : 10_000) });
   return who;
@@ -96,6 +98,13 @@ function backendFor(env: Env, cfg: Config, req: Request, nowUs: () => number, wh
       if (x?.badRequest) throw new Error(x.badRequest);
       return x.results.map((r: any) => r.rows ?? []);
     },
+    // the local date at the start of the first stored UTC day: on or before the first event's (one empty day at worst)
+    first: async (site) => {
+      const x = await stub(site).query(site, [], { meta: true });
+      const d = x?.meta?.firstDay;
+      return d === null || d === undefined ? null : localDate(d * 86_400_000_000, cfg.tz);
+    },
+    apiBase: origin + pre,
   };
 }
 
@@ -119,15 +128,18 @@ export async function handleAgent(req: Request, url: URL, env: Env, cfg: Config)
     const st = installStub(env);
     if (path === "/api/tokens" && req.method === "GET") return json({ tokens: await st.tokenList() });
     if (path === "/api/tokens" && req.method === "POST") {
-      let name = "agent", scope: "read" | "annotate" = "read";
+      let name = "agent", scope: Scope = "read";
       try {
         const b = (await req.json()) as { name?: unknown; scope?: unknown };
         if (typeof b?.name === "string" && b.name.trim()) name = b.name.trim().slice(0, 64);
-        if (b?.scope !== undefined && b.scope !== "read" && b.scope !== "annotate") return err(400, "bad_argument", `scope ${JSON.stringify(b.scope)} is not read or annotate.`, "read (default): aggregates + MCP; annotate: also write private annotations.", ["read", "annotate"]);
-        if (b?.scope === "annotate") scope = "annotate";
+        if (b?.scope !== undefined && b.scope !== null) {
+          const s = parseScope(b.scope);
+          if (!s) return err(400, "bad_scope", `scope ${JSON.stringify(b.scope)} is not a token scope.`, "read (default) = the aggregates and MCP; annotate = also write private annotations; raw = also the raw event files (per-visit rows). Grants combine: \"annotate,raw\".", [...SCOPES]);
+          scope = s;
+        }
       } catch {}
       const id = randomId(8, "abcdefghijklmnopqrstuvwxyz0123456789");
-      const token = `hb_${scope === "annotate" ? "an" : "ro"}_${id}_${randomId(32, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789")}`;
+      const token = `${tokenPrefix(scope)}${id}_${randomId(32, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789")}`;
       const info = await st.tokenCreate(id, await sha256(token), name, scope);
       return json({ ...info, token }, 201);
     }

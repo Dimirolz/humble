@@ -17,16 +17,26 @@ M = [
     ("authed-true", H, "  if (!token) return false;\n", "  return true;\n"),
     ("authed-no-length", H, "  if (t.length !== token.length) return false;\n", ""),
     ("authed-short-compare", H, "for (let i = 0; i < t.length; i++) d |=", "for (let i = 0; i < t.length - 1; i++) d |="),
-    ("do-no-check", D, "  const no = denied(req, path, cfg);\n  if (no && !(PUBLIC_PATHS.has(path) && [\"read\", \"annotate\"].includes((await roleOf(req, env, cfg))!))) return no;\n", ""),
+    ("do-no-check", D, "    if (!((PUBLIC_PATHS.has(path) && role && role !== \"owner\") || (raw && role !== \"owner\" && can(role, \"raw\")))) return no;\n", ""),
     ("http-no-check", H, "  const no = denied(req, path, cfg);\n  if (no) return no;\n", ""),
     ("objects-public-cache", H, '"cache-control": "private, max-age=31536000, immutable"', '"cache-control": "public, max-age=31536000, immutable"'),
     ("privatize-noop", H, "  if (!r || OPEN_PATHS.has(path) || PUBLIC_PATHS.has(path)) return r;\n", "  return r;\n"),
     # v0.5: the raw export stays owner-only; read tokens only on the public paths
     ("export-public", H, '"/api/v1/realtime"]);', '"/api/v1/realtime", "/api/v1/export"]);'),
-    ("read-any-path", D, '(PUBLIC_PATHS.has(path) && ["read", "annotate"]', '(["read", "annotate"]'),
+    ("read-any-path", D, '(PUBLIC_PATHS.has(path) && role && role !== "owner")', '(role && role !== "owner")'),
     # v0.5 N4: annotation writes need the owner key or an annotate token; reads need a key unless public
-    ("notes-read-tokens-write", "src/adapters/cloudflare/notes.ts", 'if (!read && who?.role !== "owner" && who?.role !== "annotate")', "if (false)"),
+    ("notes-read-tokens-write", "src/adapters/cloudflare/notes.ts", 'if (!read && !can(who?.role, "annotate"))', "if (false)"),
     ("notes-no-key-check", "src/adapters/cloudflare/notes.ts", "if (!who && !(read && cfg.publicDashboard)) return", "if (false) return"),
+    # v0.5 agentq: raw files only with the raw scope; the raw scope opens nothing else extra
+    ("raw-for-read", D, '(raw && role !== "owner" && can(role, "raw"))', '(raw && !!role)'),
+    ("raw-any-path", D, '(raw && role !== "owner" && can(role, "raw"))', '(role !== "owner" && can(role, "raw"))'),
+    ("raw-public", D, "  if (no) {\n", "  if (no && !raw) {\n"),
+    ("raw-token-is-read", "src/adapters/cloudflare/agent.ts", "{ role: storedScope(r.scope), name", '{ role: "read", name'),
+    ("read-token-is-raw", "src/adapters/cloudflare/agent.ts", "{ role: storedScope(r.scope), name", '{ role: "raw", name'),
+    # v0.5 merge: the scope model (src/core/scopes.ts)
+    ("scope-grants-all", "src/core/scopes.ts", '(!!role && role.split(",").includes(g))', "!!role"),
+    ("annotate-token-is-raw", "src/core/scopes.ts", '(!!role && role.split(",").includes(g))', '(!!role && (role.split(",").includes(g) || role === "annotate"))'),
+    ("raw-token-annotates", "src/core/scopes.ts", '(!!role && role.split(",").includes(g))', '(!!role && (role.split(",").includes(g) || role === "raw"))'),
     ("objects-public-cache+privatize-noop", None, None, None),
 ]
 

@@ -7,7 +7,7 @@
 //   read endpoints    one RPC `session` per HTTP request (an RpcTarget: every call on it belongs to the
 //                     same billed request), the shared handlers run in the Worker over it;
 //   /api/o/<key>      variant A: R2 range stream (+ edge cache), no DO; variant B: one DO request.
-import { parseOverview, parseList, parseExport, configOf, V1Error, type V1Req } from "../../core/v1.ts";
+import { parseOverview, parseList, parseExport, configOf, isDate, localDate, V1Error, type V1Req } from "../../core/v1.ts";
 import { DurableObject, RpcTarget } from "cloudflare:workers";
 import wasm from "../../../core/hbcore.wasm";
 import { Core, OP, CoreError } from "../../core/wasm.ts";
@@ -22,10 +22,12 @@ import { asnBot, asnMode, drops, DROP_REASON } from "./bots.ts";
 import { fxBlocks, serveFx, type FxItem, type FxWireItem } from "../../core/fx.ts";
 import { D1Storage } from "./d1.ts";
 import type { Env } from "./worker.ts";
-import { TokenStore } from "../do/tokens.ts";
+import { TokenStore, type TokenScope } from "../do/tokens.ts";
 import { NoteError, type Audience, type Writer } from "../../core/notes.ts";
 import { handleAgent, roleOf } from "./agent.ts";
 import { handleNotes } from "./notes.ts";
+import { RAW_PATH, RAW_TYPES, type RawFormat } from "../../core/raw.ts";
+import { can } from "../../core/scopes.ts";
 
 let corePromise: Promise<Core> | null = null;
 const loadCore = () => (corePromise ??= Core.load(wasm as WebAssembly.Module));
@@ -137,6 +139,12 @@ export class SiteLogDO extends DurableObject<Env> {
     }
   }
 
+  /** the escape hatch (src/core/raw.ts): one local day's events as a file, one DO request */
+  async raw(site: string, day: string, f: RawFormat, tz: string) {
+    const sl = await this.#log(site);
+    return sl.raw(site, day, f, tz);
+  }
+
   /** the dashboard API v1 (src/core/v1.ts): one DO request per call */
   async v1(site: string, req: V1Req, tz: string, nowUs: number, aud: Audience = "key") {
     const sl = await this.#log(site);
@@ -237,7 +245,7 @@ export class SiteLogDO extends DurableObject<Env> {
     if (isSite) throw new Error("tokens live in the install object, not in a site's");
     return (this.#tokens ??= new TokenStore(this.ctx.storage.sql as any));
   }
-  async tokenCreate(id: string, hash: string, name: string, scope: "read" | "annotate" = "read") {
+  async tokenCreate(id: string, hash: string, name: string, scope: TokenScope = "read") {
     return this.#tok().create(id, hash, name, Date.now(), scope);
   }
   async tokenCheck(hash: string) {
@@ -444,6 +452,10 @@ class DoReadStorage implements Storage {
 
 /** The site a request is about: ?site=, the first query's site, or the only configured site. */
 async function siteOf(req: Request, url: URL, cfg: Config): Promise<string> {
+  const raw = RAW_PATH.exec(url.pathname);
+  if (raw) {
+    try { return decodeURIComponent(raw[1]); } catch { return ""; }
+  }
   const q = url.searchParams.get("site");
   if (q) return q;
   if (url.pathname.startsWith("/api/o/")) return decodeURIComponent(decodeURIComponent(url.pathname.slice(7)).split("/")[0]);
@@ -548,7 +560,12 @@ async function routeDo(req: Request, orig: Request, env: Env, ctx: ExecutionCont
   // cache or storage access. A read token (v0.5) opens the v1 aggregates too, nothing raw.
   const isObject = path.startsWith("/api/o/");
   const no = denied(req, path, cfg);
-  if (no && !(PUBLIC_PATHS.has(path) && ["read", "annotate"].includes((await roleOf(req, env, cfg))!))) return no;
+  const raw = RAW_PATH.exec(path);
+  if (no) {
+    // any live token opens the v1 aggregates (read is in every scope); only the raw grant opens the raw day files
+    const role = await roleOf(req, env, cfg);
+    if (!((PUBLIC_PATHS.has(path) && role && role !== "owner") || (raw && role !== "owner" && can(role, "raw")))) return no;
+  }
   const site = await siteOf(req, url, cfg);
   // never wake (or create) an object for a site outside the allow-list: the v1 reads are public on a public dashboard
   if (!site || site.startsWith("~") || (cfg.sites && !cfg.sites.includes(site))) return json({ error: site ? "unknown site" : "site required" }, 400);
@@ -607,6 +624,8 @@ async function routeDo(req: Request, orig: Request, env: Env, ctx: ExecutionCont
     }
   }
 
+  if (raw && (req.method === "GET" || req.method === "HEAD")) return rawDay(req, url, raw, site, cfg, stub(site) as any);
+
   // queries are computed in the site's object (the Worker stays light: parse, forward, answer)
   try {
     // the dashboard API v1 (src/core/v1.ts, dashboard-solid/CONTRACT.md): validated here, computed in the DO
@@ -634,7 +653,7 @@ async function routeDo(req: Request, orig: Request, env: Env, ctx: ExecutionCont
       // the overview carries the period's annotations: all of them for any key, public ones without (N4)
       const role = r.kind === "overview" ? await roleOf(req, env, cfg) : null;
       const x = (await (stub(site) as any).v1(site, r, cfg.tz, clock(r.now), role ? "key" : "public")) as any;
-      if (x.config && (role === "owner" || role === "annotate")) Object.assign(x.config, { can_annotate: true }, role === "owner" ? { can_publish: true } : {});
+      if (x.config && can(role, "annotate")) Object.assign(x.config, { can_annotate: true }, role === "owner" ? { can_publish: true } : {});
       if (x.badRequest) throw new BadRequest(x.badRequest);
       if (r.kind === "export") {
         const name = `${site}-${r.day}.ndjson`.replace(/[^\w.-]/g, "_");
@@ -710,6 +729,32 @@ async function routeDo(req: Request, orig: Request, env: Env, ctx: ExecutionCont
   } finally {
     st.dispose();
   }
+}
+
+/**
+ * GET|HEAD /api/v1/raw/<site>/<YYYY-MM-DD>.<parquet|ndjson.gz|ndjson>: one local day's events.
+ * Owner key or a raw-scope token (checked above). One DO request; Range is honoured on the computed file (the
+ * object keeps the last files, so DuckDB's HEAD + range GET + GET compute it once).
+ */
+async function rawDay(req: Request, url: URL, m: RegExpExecArray, site: string, cfg: Config, obj: { raw(site: string, day: string, f: RawFormat, tz: string): Promise<any> }): Promise<Response> {
+  const day = m[2], f = m[3] as RawFormat;
+  const now = cfg.testMode && url.searchParams.has("now") ? +url.searchParams.get("now")! : Date.now() * 1000;
+  const today = localDate(now, cfg.tz);
+  if (!isDate(day)) return json({ error: "bad_day", message: `${day} is not a date.`, hint: "A local date YYYY-MM-DD in the site's time zone." }, 400);
+  if (day > today) return json({ error: "future_day", message: `${day} is after today (${today} in ${cfg.tz}).`, hint: "Ask for today or earlier days; a day before the first event is an empty file." }, 400);
+  const x = (await obj.raw(site, day, f, cfg.tz)) as { bytes: Uint8Array; n: number; cached: boolean; core_ms: number; wall_ms: number; ms?: Record<string, number> };
+  const name = `${site}-${day}.${f}`.replace(/[^\w.-]/g, "_");
+  const h: Record<string, string> = { "content-type": RAW_TYPES[f], "content-disposition": `attachment; filename="${name}"`, "accept-ranges": "bytes", "x-events": String(x.n),
+    "x-meter": JSON.stringify({ do_requests: 1, do_wall_ms: Math.round(x.wall_ms * 10) / 10, cached: x.cached, ...(x.ms ? { ms: Object.fromEntries(Object.entries(x.ms).map(([k, v]) => [k, Math.round(v)])) } : {}) }), "cache-control": day < today ? "private, max-age=3600" : "private, no-store", ...cors };
+  const size = x.bytes.length;
+  if (req.method === "HEAD") return new Response(null, { headers: { ...h, "content-length": String(size) } });
+  const range = req.headers.get("range");
+  if (range) {
+    const r = parseRange(range, size);
+    if (!r) return new Response(null, { status: 416, headers: { ...h, "content-range": `bytes */${size}` } });
+    return new Response(x.bytes.subarray(r[0], r[0] + r[1]) as BodyInit, { status: 206, headers: { ...h, "content-range": `bytes ${r[0]}-${r[0] + r[1] - 1}/${size}` } });
+  }
+  return new Response(x.bytes as BodyInit, { headers: h });
 }
 
 /** variant A: a range of an R2 object, streamed (the v0.2 path without D1) */

@@ -11,7 +11,10 @@
 //     not with --prod or --no-agent): it opens the v1 aggregates (public or not) and nothing else
 //     v0.5 N4: a fifth column, an annotate token (hb_an_*): read rights + the annotation writes;
 //     kinds "notes" (GET /api/v1/annotations: any key; anyone when public) and "write" (POST/PATCH/DELETE: the owner
-//     key or an annotate token; a read token gets 403 read_only, no key 401)
+//     key or an annotate token; a read or raw token gets 403 read_only, no key 401)
+//     v0.5 agentq: a sixth column, a raw-scope token (same lifecycle): what a read token opens plus
+//     the raw day files /api/v1/raw/<site>/<day>.<fmt> (kind "raw": the owner key or a raw token)
+//     v0.5 merge: one matrix with read, annotate and raw columns (src/core/scopes.ts)
 //     (the owner token comes from $TOKEN or --token-file FILE; it is never printed)
 import { readFileSync } from "node:fs";
 
@@ -78,6 +81,12 @@ const R = [
   ["annotation create", "POST", "/api/v1/annotations", { date: "2026-01-01", text: "access-matrix" }, "write"],
   ["annotation update (unknown id)", "PATCH", "/api/v1/annotations/999999", { text: "x" }, "write"],
   ["annotation delete (unknown id)", "DELETE", "/api/v1/annotations/999999", undefined, "write"],
+  // v0.5 agentq: the raw day files, a past day (an empty file is still a file)
+  ["raw day parquet", "GET", `/api/v1/raw/${site}/2026-01-01.parquet`, undefined, "raw"],
+  ["raw day ndjson.gz", "GET", `/api/v1/raw/${site}/2026-01-01.ndjson.gz`, undefined, "raw"],
+  ["raw day HEAD", "HEAD", `/api/v1/raw/${site}/2026-01-01.parquet`, undefined, "raw"],
+  ["raw day range", "GET", `/api/v1/raw/${site}/2026-01-01.parquet`, undefined, "raw", { range: "bytes=0-3" }],
+  ["raw other site (400 after auth)", "GET", `/api/v1/raw/other.example/2026-01-01.parquet`, undefined, "raw"],
 ];
 if (realKey) R.push(["object (real)", "GET", `/api/o/${encodeURIComponent(realKey)}`, undefined, "owner"], ["object range (real)", "GET", `/api/o/${encodeURIComponent(realKey)}`, undefined, "owner", { range: "bytes=0-15" }]);
 const extraKey = arg("--object", "");
@@ -86,29 +95,34 @@ if (testMode) for (const t of ["bulk", "stats", "pause", "fxclear", "drop", "adv
 
 let fail = 0;
 const rows = [];
-let ro = null, an = null;
+let ro = null, an = null, rw = null;
 if (!prod && !rest.includes("--no-agent")) {
-  const r = await call("POST", "/api/tokens", { name: "access-matrix" }, owner, { "content-type": "application/json" });
-  try { ro = JSON.parse(r.text); } catch {}
-  if (!ro?.token) { fail++; console.log(`read token: not made (${r.status})`); ro = null; }
-  const a = await call("POST", "/api/tokens", { name: "access-matrix-an", scope: "annotate" }, owner, { "content-type": "application/json" });
-  try { an = JSON.parse(a.text); } catch {}
-  if (!an?.token?.startsWith("hb_an_") || an.scope !== "annotate") { fail++; console.log(`annotate token: not made (${a.status})`); an = null; }
+  const mk = async (scope, prefix) => {
+    const r = await call("POST", "/api/tokens", { name: "access-matrix-" + scope, scope }, owner, { "content-type": "application/json" });
+    let t = null;
+    try { t = JSON.parse(r.text); } catch {}
+    if (!t?.token?.startsWith(prefix) || t.scope !== scope) { fail++; console.log(`${scope} token: not made (${r.status})`); return null; }
+    return t;
+  };
+  ro = await mk("read", "hb_ro_");
+  an = await mk("annotate", "hb_an_");
+  rw = await mk("raw", "hb_ro_");
 }
 for (const [name, method, path, body, kind0, hdr] of R) {
   // the v0.2 D1 mode (--no-agent) has no annotations: its unknown /api routes are owner-only 404s
   const kind = rest.includes("--no-agent") && (kind0 === "notes" || kind0 === "write") ? "owner" : kind0;
   const cells = {};
-  for (const [who, tok] of [["none", ""], ["wrong", wrong], ["owner", owner], ...(ro ? [["read", ro.token]] : []), ...(an ? [["annotate", an.token]] : [])]) {
+  for (const [who, tok] of [["none", ""], ["wrong", wrong], ["owner", owner], ...(ro ? [["read", ro.token]] : []), ...(an ? [["annotate", an.token]] : []), ...(rw ? [["raw", rw.token]] : [])]) {
     if (prod && who === "owner" && method === "POST" && /compact|migrate/.test(path)) { cells[who] = "(not called)"; continue; }
     // side effects only once, as the owner: compaction is a no-op step, migrate fails without D1, test drop is a test server
     const r = await call(method, path, body, tok, hdr);
-    const tokenish = who === "read" || who === "annotate";
-    const allowed = kind === "open" || ((kind === "public" || kind === "key" || kind === "notes") && tokenish) || ((kind === "public" || kind === "notes") && isPublic) || who === "owner" || (kind === "write" && who === "annotate");
+    const tokenish = who === "read" || who === "annotate" || who === "raw";
+    const allowed = kind === "open" || ((kind === "public" || kind === "key" || kind === "notes") && tokenish) || ((kind === "public" || kind === "notes") && isPublic) || who === "owner" ||
+      (kind === "write" && who === "annotate") || (kind === "raw" && who === "raw");
     let ok = allowed ? r.status !== 401 && r.status !== 403 : r.status === 401;
-    if (!allowed && r.text.includes('"error":"unauthorized"') === false) ok = false;
-    // a read token on an annotation write: 403 read_only (it is a valid key, just not allowed to write)
-    if (kind === "write" && who === "read") ok = r.status === 403 && r.text.includes('"read_only"');
+    if (!allowed && method !== "HEAD" && r.text.includes('"error":"unauthorized"') === false) ok = false;
+    // a token without the annotate scope on an annotation write: 403 read_only (a valid key, just not allowed to write)
+    if (kind === "write" && (who === "read" || who === "raw")) ok = r.status === 403 && r.text.includes('"read_only"');
     // a token-only answer must not be cacheable by shared caches
     if (allowed && kind !== "open" && kind !== "public" && /\bpublic\b/.test(r.cc)) ok = false;
     if (!ok) fail++;
@@ -116,6 +130,7 @@ for (const [name, method, path, body, kind0, hdr] of R) {
   }
   if (!ro) cells.read = "-";
   if (!an) cells.annotate = "-";
+  if (!rw) cells.raw = "-";
   rows.push({ route: `${method} ${path.replace(owner, "<token>")}`.slice(0, 90), kind, ...cells });
 }
 // ingest stays open (one real event; skipped with --prod or --no-event)
@@ -133,12 +148,20 @@ if (!rest.includes("--no-agent")) {
   const unauth = (t) => t.includes('"isError":true') && t.includes("unauthorized");
   rows.push({ route: "POST /api/mcp initialize", kind: "open", none: await cell("initialize", "", (t) => t.includes("protocolVersion")), wrong: "-", owner: "-" });
   rows.push({ route: "POST /api/mcp tools/call sites", kind: "owner", none: await cell("tools/call", "", unauth), wrong: await cell("tools/call", wrong, unauth), owner: await cell("tools/call", owner, (t) => t.includes('"isError":false')),
-    read: ro ? await cell("tools/call", ro.token, (t) => t.includes('"isError":false')) : "-", annotate: an ? await cell("tools/call", an.token, (t) => t.includes('"isError":false')) : "-" });
-  // annotate over MCP: a read token gets read_only, an annotate token writes (a private note)
+    read: ro ? await cell("tools/call", ro.token, (t) => t.includes('"isError":false')) : "-", annotate: an ? await cell("tools/call", an.token, (t) => t.includes('"isError":false')) : "-",
+    raw: rw ? await cell("tools/call", rw.token, (t) => t.includes('"isError":false')) : "-" });
+  // annotate over MCP: read and raw tokens get read_only, an annotate token writes (a private note)
   const ann = (tok) => call("POST", "/api/mcp", { jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "annotate", arguments: { date: "2026-01-02", text: "access-matrix mcp" } } }, tok, { "content-type": "application/json" });
   const c2 = async (tok, want) => { if (!tok) return "-"; const r = await ann(tok); const ok = r.status === 200 && want(r.text); if (!ok) fail++; return `${r.status}${ok ? "" : " !!"}`; };
   rows.push({ route: "POST /api/mcp tools/call annotate", kind: "write", none: await c2("", unauth), wrong: await c2(wrong, unauth), owner: await c2(owner, (t) => t.includes('"isError":false')),
-    read: await c2(ro?.token, (t) => t.includes("read_only")), annotate: await c2(an?.token, (t) => t.includes('"isError":false') && t.includes("private")) });
+    read: await c2(ro?.token, (t) => t.includes("read_only")), annotate: await c2(an?.token, (t) => t.includes('"isError":false') && t.includes("private")), raw: await c2(rw?.token, (t) => t.includes("read_only")) });
+  // raw_export: a tool error forbidden_scope for read and annotate tokens, the recipe for raw tokens and the owner
+  const rx = (tok) => call("POST", "/api/mcp", { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "raw_export", arguments: { period: "7d" } } }, tok, { "content-type": "application/json" });
+  const rcell = async (tok, want) => { if (tok === null) return "-"; const r = await rx(tok); const ok = r.status === 200 && want(r.text); if (!ok) fail++; return `${r.status}${ok ? "" : " !!"}`; };
+  const gives = (t) => !t.includes('"isError":true') && t.includes('\\"format\\":\\"parquet\\"'); // the answer is longer than the 4 KB kept
+  const forbidden = (t) => t.includes("forbidden_scope");
+  rows.push({ route: "POST /api/mcp tools/call raw_export", kind: "raw", none: await rcell("", unauth), wrong: await rcell(wrong, unauth), owner: await rcell(owner, gives),
+    read: await rcell(ro?.token ?? null, forbidden), annotate: await rcell(an?.token ?? null, forbidden), raw: await rcell(rw?.token ?? null, gives) });
 }
 if (an) {
   const r = await call("DELETE", `/api/tokens/${an.id}`, undefined, owner);
@@ -148,6 +171,13 @@ if (an) {
   if (!ok) fail++;
   rows.push({ route: "annotate token revoked -> POST /api/v1/annotations", kind: "write", none: "-", wrong: "-", owner: `${r.status}`, read: "-", annotate: `${after.status}${ok ? "" : " !!"}` });
 }
+if (rw) {
+  const r = await call("DELETE", `/api/tokens/${rw.id}`, undefined, owner);
+  const after = await call("GET", `/api/v1/raw/${site}/2026-01-01.parquet`, undefined, rw.token);
+  const ok = r.status === 200 && after.status === 401;
+  if (!ok) fail++;
+  rows.push({ route: "raw token revoked -> GET raw day", kind: "raw", none: "-", wrong: "-", owner: `${r.status}`, read: "-", raw: `${after.status}${ok ? "" : " !!"}` });
+}
 if (ro) {
   const r = await call("DELETE", `/api/tokens/${ro.id}`, undefined, owner);
   if (r.status !== 200) fail++;
@@ -156,6 +186,6 @@ if (ro) {
   if (!ok) fail++;
   rows.push({ route: "read token revoked -> GET /api/v1/config", kind: isPublic ? "public" : "owner", none: "-", wrong: "-", owner: `${r.status}`, read: `${after.status}${ok ? "" : " !!"}` });
 }
-for (const r of rows) console.log([r.route.padEnd(70), r.kind.padEnd(6), String(r.none).padEnd(28), String(r.wrong).padEnd(28), String(r.owner).padEnd(28), String(r.read ?? "-").padEnd(28), r.annotate ?? "-"].join(" "));
-console.log(JSON.stringify({ public: isPublic, testMode, routes: rows.length, realObject: !!realKey, readToken: !!ro, annotateToken: !!an, fail }));
+for (const r of rows) console.log([r.route.padEnd(70), r.kind.padEnd(6), String(r.none).padEnd(28), String(r.wrong).padEnd(28), String(r.owner).padEnd(28), String(r.read ?? "-").padEnd(28), String(r.annotate ?? "-").padEnd(28), r.raw ?? "-"].join(" "));
+console.log(JSON.stringify({ public: isPublic, testMode, routes: rows.length, realObject: !!realKey, readToken: !!ro, annotateToken: !!an, rawToken: !!rw, fail }));
 process.exit(fail ? 1 : 0);

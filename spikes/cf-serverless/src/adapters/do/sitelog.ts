@@ -18,6 +18,7 @@
 // lifetimes the policy implies (see Acct).
 import { planOverview, planList, realtimeOf, configOf, combinedEtag, localDate, localMidnight, addDays, type V1Req } from "../../core/v1.ts";
 import { exportEvents, eventJson, decodeEvent } from "../../core/export.ts";
+import { rawSnapshot, rawEvents, rawFile, type RawFormat } from "../../core/raw.ts";
 import { Core, OP, CoreError } from "../../core/wasm.ts";
 import { Engine, type Facts, type StepStats } from "../../core/engine.ts";
 import type { Config, LogRecord, State } from "../../core/interfaces.ts";
@@ -533,6 +534,33 @@ export class SiteLog {
     const ov = plan.assembleWith(rows, extra);
     for (const d of Object.keys(ov.lists) as (keyof typeof ov.lists)[]) ov.lists[d] = { ...ov.lists[d], rows: this.titled(d, ov.lists[d].rows) };
     return { ...head, ...ov, annotations: this.notes.list(ov.range.from, ov.range.to, aud) };
+  }
+
+  /** the last few raw files, keyed by day + format and checked against the data they were made of:
+   *  DuckDB without force_download asks for one file three times (HEAD, a range GET, a GET), computed once */
+  #raw = new Map<string, { ident: string; bytes: Uint8Array; n: number; ms?: Record<string, number> }>();
+  /** the escape hatch (src/core/raw.ts): one local day's stored events as a file; one DO request */
+  async raw(site: string, day: string, f: RawFormat, tz: string): Promise<{ bytes: Uint8Array; n: number; cached: boolean; core_ms: number; wall_ms: number; ms?: Record<string, number> }> {
+    this.acct.requests++;
+    this.acct.read_requests++;
+    const w0 = coreNow(), c0 = this.core.coreMs;
+    const from = localMidnight(day, tz), to = localMidnight(addDays(day, 1), tz);
+    const snap = await rawSnapshot(this.st, site, from, to);
+    const key = day + "." + f;
+    let hit = this.#raw.get(key);
+    const cached = !!hit && hit.ident === snap.ident;
+    if (!cached) {
+      const d = await rawEvents(this.core, this.st, site, from, to, snap);
+      const t = coreNow();
+      hit = { ident: snap.ident, bytes: await rawFile(d, f, tz, site, day), n: d.evs.length, ms: d.ms };
+      hit.ms!.encode = coreNow() - t;
+      this.#raw.delete(key);
+      this.#raw.set(key, hit);
+      let size = 0;
+      for (const v of this.#raw.values()) size += v.bytes.length;
+      for (const k of this.#raw.keys()) { if (size <= 8 << 20 || this.#raw.size <= 1) break; size -= this.#raw.get(k)!.bytes.length; this.#raw.delete(k); }
+    }
+    return { bytes: hit!.bytes, n: hit!.n, cached, core_ms: this.core.coreMs - c0, wall_ms: coreNow() - w0, ...(cached ? {} : { ms: hit!.ms }) };
   }
 
   /** the local date of the site's oldest stored event (null: no data) */
