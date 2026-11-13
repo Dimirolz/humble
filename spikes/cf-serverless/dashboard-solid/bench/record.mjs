@@ -1,7 +1,8 @@
 // Motion check on the phone viewport against a Worker (wrangler dev, test mode): a video plus a per-frame log.
 //   node bench/record.mjs <name> --base http://127.0.0.1:8797/_a/ --now <µs> [--dark] [--net none|fast4g|slow4g] [--cpu 4]
 //        [--filter-dim country]
-// Script: the default view (7 days) -> tap "30 days" -> tap the first row of --filter-dim -> tap the chip away -> reload
+// Script: the default view (7 days) -> tap "30 days" -> tap the first row of --filter-dim -> tap the chip away ->
+// "More" -> "12 months" (v0.5) -> reload (of the 30-day view)
 // (this browser now keeps a copy of the view, so the reload draws it at once and revalidates it by etag).
 // Writes shots/<name>.mp4 and .gif (CDP screencast frames, timed by their timestamps) and shots/<name>.frames.json:
 // what was on screen in every animation frame (the big number, the tiles, the words about the period, the chip
@@ -62,6 +63,9 @@ try {
   steps.push(await stamp("period 30d")); await tap('[data-period="30d"]'); await until(b, ready); await sleep(1400);
   steps.push(await stamp("filter")); await tap(`.list .row[data-dim=${DIM}]`); await until(b, ready + " && document.querySelectorAll('.chip').length === 1"); await sleep(1400);
   steps.push(await stamp("unfilter")); await tap(".filters .chip"); await until(b, ready + " && !document.querySelector('.chip')"); await sleep(1400);
+  // v0.5: a period from the "More" menu (12 months, month buckets): the menu closes and the answer lands in one frame
+  await tap(".pmore"); await sleep(500);
+  steps.push(await stamp("period 12mo")); await tap('.pmenu [data-period="12mo"]'); await until(b, ready + " && !document.querySelector('.pmenu')"); await sleep(1600);
   logA = await b.evalJs("window.__frames");
   // reload: the kept copy of this view (30 days, no filter) is in localStorage now
   await b.cdp("Page.navigate", { url: url().replace("?", "?p=30d&") });

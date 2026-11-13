@@ -38,7 +38,7 @@ await pool(8, async (c) => {
 });
 res.sort((a, b) => (a.id < b.id ? -1 : 1));
 writeFileSync(out, JSON.stringify(res));
-const summary = { cases: cases.length, errors: res.filter((r) => r.error).length, etag_same: same, etag_not_same: notSame, wrong_etag_bad: stale, ms: Date.now() - t0 };
+const summary = { cases: cases.length, errors: res.filter((r) => r.error && !r.error.startsWith("HTTP 400")).length, bad_cases: res.filter((r) => r.error?.startsWith("HTTP 400")).length, etag_same: same, etag_not_same: notSame, wrong_etag_bad: stale, ms: Date.now() - t0 };
 
 if (rest.includes("--query-check")) {
   // the agents' API answers the same core queries; v1-ref assembles them into v1 answers
@@ -57,7 +57,13 @@ const site = cases[0]?.site ?? "site-a";
 const bad = [
   ["/api/v1/overview", { site, period: "1y" }], ["/api/v1/overview", { site, filters: [{ dim: "nope", value: "x" }] }],
   ["/api/v1/overview", { site, filters: [{ dim: "path", value: 1 }] }], ["/api/v1/overview", { site, filters: [{ dim: "path", value: "/" }, { dim: "path", value: "/a" }] }],
-  ["/api/v1/overview", { site, have: 5 }], ["/api/v1/list", { site, dim: "city" }], ["/api/v1/list", { site, dim: "path", limit: 0 }],
+  ["/api/v1/overview", { site, have: 5 }], ["/api/v1/list", { site, dim: "nope" }], ["/api/v1/list", { site, dim: "path", limit: 0 }]: custom ranges, granularity, channel parts, filters on channel
+  ["/api/v1/overview", { site, from: "2025-03-10" }], ["/api/v1/overview", { site, from: "2025-03-10", to: "2025-03-01" }],
+  ["/api/v1/overview", { site, from: "2025-02-30", to: "2025-03-01" }], ["/api/v1/overview", { site, from: "1999-01-01", to: "2025-03-01" }],
+  ["/api/v1/overview", { site, from: "2015-01-01", to: "2025-03-01" }], ["/api/v1/overview", { site, period: "7d", from: "2025-03-01", to: "2025-03-02" }],
+  ["/api/v1/overview", { site, from: "2025-01-01", to: "2025-03-01", granularity: "hour" }], ["/api/v1/overview", { site, granularity: "year" }],
+  ["/api/v1/overview", { site, filters: [{ dim: "channel", value: "Search" }] }], ["/api/v1/list", { site, dim: "path", channel: "Search" }],
+  ["/api/v1/list", { site, dim: "channel", channel: "Nope" }],
   ["/api/v1/list", { site, dim: "path", limit: 1001 }], ["/api/v1/list", { site, dim: "path", search: 7 }], ["/api/v1/overview", [1]],
 ];
 let badOk = 0;
@@ -66,6 +72,27 @@ const raw = await fetch(base + "/api/v1/overview", { method: "POST", headers: H,
 if (raw.status === 400) badOk++;
 summary.bad_400 = `${badOk}/${bad.length + 1}`;
 
+// sites: the Worker answers from its config; export: owner token only, and its events add up to the day's totals
+const sites = await get("/api/v1/sites");
+summary.sites = sites.status === 200 && sites.j.sites?.[0]?.default === true ? sites.j.sites.length : `bad ${sites.status}`;
+let exportOk = 0, exportN = 0, exportEvents = 0;
+const noTok = await fetch(base + `/api/v1/export?day=2025-03-10&site=${site}`);
+const badDay = await fetch(base + `/api/v1/export?day=2025-3-10&site=${site}`, { headers: H });
+for (const c of cases.filter((c) => c.kind === "overview").slice(0, 12)) {
+  const day = new Date(Math.floor(c.now / 1000) - 86_400_000 * (exportN % 5)).toISOString().slice(0, 10);
+  exportN++;
+  const r = await fetch(base + `/api/v1/export?day=${day}&site=${encodeURIComponent(c.site)}`, { headers: H });
+  const evs = (await r.text()).split("\n").filter(Boolean).map((l) => JSON.parse(l));
+  exportEvents += evs.length;
+  const o = await post("/api/v1/overview", { site: c.site, now: c.now, from: day, to: day });
+  const t = o.j?.totals ?? {};
+  if (r.status === 200 && +r.headers.get("x-events") === evs.length && new Set(evs.map((e) => e.visitor)).size === t.visitors
+    && evs.filter((e) => e.type === "pageview").length === t.pageviews && evs.filter((e) => e.type === "event").length === t.events
+    && evs.every((e, i) => i === 0 || evs[i - 1].ts <= e.ts)) exportOk++;
+}
+summary.export = { days: `${exportOk}/${exportN}`, events: exportEvents, no_token: noTok.status, bad_day: badDay.status };
+
 console.log(JSON.stringify(summary));
-const ok = !summary.errors && !notSame && !stale && badOk === bad.length + 1 && (!summary.query_check || summary.query_check.diffs === 0);
+const ok = !summary.errors && !notSame && !stale && badOk === bad.length + 1 && (!summary.query_check || summary.query_check.diffs === 0)
+  && typeof summary.sites === "number" && exportOk === exportN && noTok.status === 401 && badDay.status === 400;
 process.exit(ok ? 0 : 1);

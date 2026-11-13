@@ -1,4 +1,4 @@
-import type { Dim, Period, Totals } from "./data/contract.ts";
+import type { Dim, Granularity, Period, Totals } from "./data/contract.ts";
 import { COUNTRIES } from "./countries.ts";
 
 export type Metric = "visitors" | "pageviews" | "bounce_rate" | "visit_duration";
@@ -63,22 +63,55 @@ export const PERIODS: { id: Period; label: string; cur: string; prev: string }[]
   { id: "today", label: "Today", cur: "Today", prev: "yesterday" },
   { id: "7d", label: "7 days", cur: "Last 7 days", prev: "the previous 7 days" },
   { id: "30d", label: "30 days", cur: "Last 30 days", prev: "the previous 30 days" },
+  { id: "yesterday", label: "Yesterday", cur: "Yesterday", prev: "the day before" },
+  { id: "90d", label: "90 days", cur: "Last 90 days", prev: "the previous 90 days" },
+  { id: "12mo", label: "12 months", cur: "Last 12 months", prev: "the 12 months before" },
+  { id: "all", label: "All time", cur: "All time", prev: "before" },
+  { id: "custom", label: "Custom", cur: "Custom range", prev: "the days before" },
 ];
+/** the words of the period on screen; a custom range is named by its dates */
+export function periodWords(p: Period, r?: { from: string; to: string; days: number }): { cur: string; prev: string; label: string } {
+  const x = PERIODS.find((y) => y.id === p)!;
+  if (p !== "custom" || !r) return x;
+  const cur = r.from === r.to ? dateLabel(r.from) : `${dateLabel(r.from, r.from.slice(0, 4) !== r.to.slice(0, 4))} – ${dateLabel(r.to)}`;
+  return { label: cur, cur, prev: r.days === 1 ? "the day before" : `the previous ${r.days} days` };
+}
 
 let names: Map<string, string> | undefined;
 const country = (cc: string) => (names ??= new Map(COUNTRIES.split("|").map((x) => [x.slice(0, 2), x.slice(2)]))).get(cc) ?? cc;
 /** Display label for a list key. Keys stay raw in filters and data attributes. */
 export function label(dim: Dim, key: string): string {
-  if (!key) return dim === "ref_host" ? "Direct / none" : dim === "utm_source" ? "(none)" : "Unknown";
+  if (!key) return dim === "ref_host" ? "Direct / none" : dim.startsWith("utm_") ? "(none)" : "Unknown";
   // country names from the browser (no data download); no flag emoji: Windows and headless Chrome show letter boxes
   if (dim === "country") return country(key);
   return key;
 }
 
 const WD = "Sun Mon Tue Wed Thu Fri Sat".split(" "), MO = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split(" ");
-/** Bucket label: "Mon 3 Nov" for days, "14:00" for hours. */
-export function bucketLabel(t: string, hourly: boolean, short = false): string {
-  if (hourly) return t.slice(11, 16);
+/** "3 Mar 2025" (year: always, or when asked) */
+export function dateLabel(day: string, year = true): string {
+  const d = new Date(day + "T00:00:00Z");
+  return `${d.getUTCDate()} ${MO[d.getUTCMonth()]}${year ? " " + d.getUTCFullYear() : ""}`;
+}
+/** Bucket label: "Mon 3 Nov" for days, "14:00" for hours, "Week of 3 Nov", "Nov 2025" (short: "3 Nov", "Nov"). */
+export function bucketLabel(t: string, g: Granularity, short = false): string {
+  if (g === "hour") return t.slice(11, 16);
   const d = new Date(t.slice(0, 10) + "T00:00:00Z"), dm = `${d.getUTCDate()} ${MO[d.getUTCMonth()]}`;
+  if (g === "month") return short ? `${MO[d.getUTCMonth()]}${d.getUTCMonth() === 0 ? " " + d.getUTCFullYear() : ""}` : `${MO[d.getUTCMonth()]} ${d.getUTCFullYear()}`;
+  if (g === "week") return short ? dm : `Week of ${dm}`;
   return short ? dm : `${WD[d.getUTCDay()]} ${dm}`;
+}
+
+/** a CSV field */
+const csvField = (v: unknown) => { const s = String(v ?? ""); return /[",\n\r]/.test(s) || /^[=+\-@]/.test(s) ? `"${(/^[=+\-@]/.test(s) ? "'" : "") + s.replace(/"/g, '""')}"` : s; };
+export const csv = (head: string[], rows: unknown[][]) => [head, ...rows].map((r) => r.map(csvField).join(",")).join("\r\n") + "\r\n";
+/** a file download from data already in the page (no request) */
+export function download(name: string, body: string, type: string) {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([body], { type }));
+  a.download = name;
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }

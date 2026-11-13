@@ -46,6 +46,9 @@ store tokens.
   `public/_a/index.html`). API v1: `src/core/v1.ts` (`SiteLog.v1`, routes in `src/adapters/cloudflare/do.ts`), contract
   `dashboard-solid/CONTRACT.md`; checks: `scripts/v1-ref.mjs` (reference) + `do-diff --v1`, `v1-http.mjs`, `v1-browser.mjs`,
   `dashboard-solid/bench/smoke.mjs --base URL --now µs`; measurement `scripts/v04-measure.mjs`; cutover `docs/CUTOVER-v04.md`
+- v0.5: periods (today ... 12mo, all, custom `{from,to}`, week/month buckets), `GET /api/v1/sites`, lazy
+  `list` dims (utm_*, city, *_version, host), channels (`src/core/channels.ts`: the ONE mapping table; do not copy it),
+  export (`src/core/export.ts`, `GET /api/v1/export?day=` NDJSON, owner token only). README "v0.5 track"
 - `dashboard/`: the v0.3 SPA (`--ui thin`). Its build (`scripts/build-dashboard.mjs`, Cloudflare): thin, no Wasm (`main.ts` +
   `remote.ts`: results by etag in IndexedDB). `--compute browser` (`main-browser.ts` + `local.ts` + `store.ts`, the
   normalized chunk cache running the Wasm in the browser) is kept for targets without a DO; `--with-browser`

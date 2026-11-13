@@ -1,52 +1,76 @@
-import { For, Show, createSignal, createUniqueId } from "solid-js";
-import type { Dim, Filter, ListPage } from "../data/contract.ts";
+import { For, Show, createUniqueId } from "solid-js";
+import type { Dim, Filter, ListPage, OvDim } from "../data/contract.ts";
 import { Rows } from "./Rows.tsx";
 import { fmtFull } from "../format.ts";
 
-export interface ListDef { name: string; tabs: [Dim, string][] }
+/**
+ * A tab of a card. `sub`: a second row of small words (UTM: source, medium, campaign, ...). `drill`: while a filter
+ * on `on` is set (Chrome), the tab shows `dim` instead (Chrome's versions), titled `title2`. `many`: the tab is only
+ * shown when the overview's list has more than one key (hostnames).
+ */
+export interface Tab { dim: Dim; title: string; sub?: [Dim, string][]; drill?: { on: Dim; dim: Dim; title2: string }; many?: OvDim }
+export interface ListDef { name: string; tabs: Tab[] }
+
+/** the dimension a tab shows under these filters (and its chosen sub-word) */
+export function tabDim(t: Tab, sub: number, filters: Filter[]): Dim {
+  if (t.drill && filters.some((f) => f.dim === t.drill!.on)) return t.drill.dim;
+  return t.sub ? t.sub[Math.min(sub, t.sub.length - 1)][0] : t.dim;
+}
 
 /** A top list: no card, a hairline above. Its heading is a row of word tabs when it groups several dimensions
- *  (Pages / Entry / Exit): the chosen word is ink, the others grey. */
-export function TopList(p: { def: ListDef; lists: Record<Dim, ListPage>; total: number; events: number; filters: Filter[];
-  onPick: (dim: Dim, key: string) => void; onMore: (dim: Dim, opener: HTMLElement) => void }) {
-  const [tab, setTab] = createSignal(0);
+ *  (Pages / Entry / Exit): the chosen word is ink, the others grey. The App owns which tab is chosen and which
+ *  list is on screen (`shown`): a tab whose list is fetched on open keeps the old rows until its rows arrive. */
+export function TopList(p: { def: ListDef; tab: number; sub: number; shown: Dim; page?: ListPage; lists: Record<OvDim, ListPage>; filters: Filter[];
+  total: number; events: number; onTab: (tab: number, sub: number) => void; onPick: (dim: Dim, key: string, opener: HTMLElement) => void;
+  onMore: (dim: Dim, opener: HTMLElement) => void }) {
   const id = createUniqueId();
-  const many = p.def.tabs.length > 1;
-  const dim = () => p.def.tabs[tab()][0];
-  const page = () => p.lists[dim()];
+  const tabs = () => p.def.tabs.map((t, i) => [t, i] as const).filter(([t]) => !t.many || p.lists[t.many].total > 1);
+  const many = () => tabs().length > 1;
+  const cur = () => p.def.tabs[p.tab];
+  const drilled = () => !!cur().drill && p.shown === cur().drill!.dim;
   const tabEls: HTMLButtonElement[] = [];
   const onKey = (e: KeyboardEvent) => {
-    const n = p.def.tabs.length;
-    const k = { ArrowRight: 1, ArrowLeft: -1, Home: -tab(), End: n - 1 - tab() }[e.key];
+    const ts = tabs(), n = ts.length, at = ts.findIndex(([, i]) => i === p.tab);
+    const k = { ArrowRight: 1, ArrowLeft: -1, Home: -at, End: n - 1 - at }[e.key];
     if (k === undefined) return;
     e.preventDefault();
-    const i = (tab() + k + n) % n;
-    setTab(i);
-    tabEls[i].focus();
+    const i = ts[(at + k + n) % n][1];
+    p.onTab(i, 0);
+    tabEls[i]?.focus();
   };
+  const title = (t: (typeof p.def.tabs)[number]) => (t.drill && p.filters.some((f) => f.dim === t.drill!.on) ? t.drill.title2 : t.title);
+  const pg = () => p.page ?? { rows: [], total: 0 };
+  const ev = () => p.shown === "event_name";
   return (
-    <section class="list" aria-labelledby={`${id}-h`}>
+    <section class="list" aria-labelledby={`${id}-h`} aria-busy={!p.page}>
       <header>
-        <Show when={many} fallback={<h2 id={`${id}-h`}>{p.def.name}</h2>}>
+        <Show when={many()} fallback={<h2 id={`${id}-h`}>{title(cur())}</h2>}>
           <h2 id={`${id}-h`} class="sr">{p.def.name}</h2>
           <div class="words" role="tablist" aria-label={p.def.name} onKeyDown={onKey}>
-            <For each={p.def.tabs}>
-              {([, title], i) => (
-                <button type="button" role="tab" id={`${id}-t${i()}`} ref={(el) => (tabEls[i()] = el)} aria-selected={tab() === i()}
-                  aria-controls={`${id}-p`} tabIndex={tab() === i() ? 0 : -1} onClick={() => setTab(i())}>{title}</button>
+            <For each={tabs()}>
+              {([t, i]) => (
+                <button type="button" role="tab" id={`${id}-t${i}`} ref={(el) => (tabEls[i] = el)} aria-selected={p.tab === i}
+                  aria-controls={`${id}-p`} tabIndex={p.tab === i ? 0 : -1} onClick={() => p.onTab(i, 0)}>{title(t)}</button>
               )}
             </For>
           </div>
         </Show>
-        <span class="colh">{dim() === "event_name" ? "Events" : "Visitors"}</span>
+        <span class="colh">{ev() ? "Events" : "Visitors"}</span>
       </header>
-      <div id={`${id}-p`} role={many ? "tabpanel" : undefined} aria-labelledby={many ? `${id}-t${tab()}` : undefined}>
-        <Show when={page().rows.length} fallback={<p class="none">{dim() === "event_name" ? "No events in this period" : "Nothing in this period"}</p>}>
-          <Rows dim={dim()} rows={page().rows} total={dim() === "event_name" ? p.events : p.total} onPick={p.onPick}
-            selected={p.filters.find((f) => f.dim === dim())?.value} />
-        </Show>
-        <Show when={page().total > page().rows.length}>
-          <button type="button" class="more-link" data-more={dim()} onClick={(e) => p.onMore(dim(), e.currentTarget)}>Show all {fmtFull(page().total)}</button>
+      <Show when={cur().sub && !drilled()}>
+        <div class="words sub" role="group" aria-label={`${title(cur())}: field`}>
+          <For each={cur().sub}>{([d, w], j) => <button type="button" data-sub={d} aria-pressed={p.sub === j()} onClick={() => p.onTab(p.tab, j())}>{w}</button>}</For>
+        </div>
+      </Show>
+      <div id={`${id}-p`} role={many() ? "tabpanel" : undefined} aria-labelledby={many() ? `${id}-t${p.tab}` : undefined}>
+        <Show when={p.page} fallback={<p class="none">Loading…</p>}>
+          <Show when={pg().rows.length} fallback={<p class="none">{ev() ? "No events in this period" : "Nothing in this period"}</p>}>
+            <Rows dim={p.shown} rows={pg().rows} total={ev() ? p.events : p.total} onPick={p.onPick}
+              selected={p.filters.find((f) => f.dim === p.shown)?.value} verb={p.shown === "channel" ? "Show its sources" : undefined} />
+          </Show>
+          <Show when={pg().total > pg().rows.length}>
+            <button type="button" class="more-link" data-more={p.shown} onClick={(e) => p.onMore(p.shown, e.currentTarget)}>Show all {fmtFull(pg().total)}</button>
+          </Show>
         </Show>
       </div>
     </section>

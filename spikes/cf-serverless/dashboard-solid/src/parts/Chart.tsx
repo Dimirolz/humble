@@ -1,5 +1,5 @@
 import { For, Index, Show, createMemo, createSignal } from "solid-js";
-import type { Point, Totals } from "../data/contract.ts";
+import type { Granularity, Point, Totals } from "../data/contract.ts";
 import { type Metric, METRICS, bucketLabel, compare, fmt, fmtTick, unit, value } from "../format.ts";
 
 /** Up to this many per bucket, people are counted, not charted: one dot each (the signature, see DIRECTION.md). */
@@ -16,7 +16,8 @@ function niceMax(v: number): number {
 /** The answer and its picture. The big number is the period total, or one bucket while the chart is being read
  *  (hover, touch, arrow keys), so there is no tooltip box under the thumb. The previous period is a faint
  *  column with a tick at its top, behind each ink bar. */
-export function Figure(p: { totals: Totals; prevTotals: Totals; series: Point[]; prev: Point[]; metric: Metric; hourly: boolean; partial: boolean; cur: string; prevName: string }) {
+export function Figure(p: { totals: Totals; prevTotals: Totals; series: Point[]; prev: Point[]; metric: Metric; gran: Granularity; partial: boolean; cur: string; prevName: string; since?: string }) {
+  const hourly = () => p.gran === "hour";
   const [at, setAt] = createSignal<number | null>(null);
   const m = () => METRICS.find((x) => x.id === p.metric)!;
   const cur = createMemo(() => p.series.map((s) => value(s, p.metric)));
@@ -29,16 +30,17 @@ export function Figure(p: { totals: Totals; prevTotals: Totals; series: Point[];
   // the unfinished bucket (today, or the current hour) is drawn lighter
   const partAt = createMemo(() => {
     if (!p.partial) return -1;
-    if (!p.hourly) return p.series.length - 1;
+    if (!hourly()) return p.series.length - 1;
     for (let i = p.series.length - 1; i >= 0; i--) if (p.series[i].pageviews) return i;
     return -1;
   });
   const i = () => (at() !== null && p.series[at()!] ? at()! : -1);
   const big = () => (i() < 0 ? value(p.totals, p.metric) : cur()[i()]);
   const note = () => {
-    if (i() < 0) return compare(p.metric, p.totals, p.prevTotals, p.prevName);
+    if (i() < 0) return p.since ? `Since ${p.since}` : compare(p.metric, p.totals, p.prevTotals, p.prevName);
     const s = p.series[i()], q = p.prev[i()];
-    return bucketLabel(s.t, p.hourly) + (i() === partAt() ? ", so far" : "") + (q ? ` · ${fmt(p.metric, prv()[i()], true)} ${p.hourly ? "yesterday" : "on " + bucketLabel(q.t, false)}` : "");
+    const when = hourly() ? (p.prevName.startsWith("yesterday") ? "yesterday" : "the day before") : p.gran === "day" ? "on " + bucketLabel(q?.t ?? "", "day") : "in " + bucketLabel(q?.t ?? "", p.gran).replace(/^W/, "the w");
+    return bucketLabel(s.t, p.gran) + (i() === partAt() ? ", so far" : "") + (q && !p.since ? ` · ${fmt(p.metric, prv()[i()], true)} ${when}` : "");
   };
   const pickAt = (e: PointerEvent) => {
     const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
@@ -51,7 +53,7 @@ export function Figure(p: { totals: Totals; prevTotals: Totals; series: Point[];
     e.preventDefault();
     setAt(Math.max(0, Math.min(n() - 1, (at() ?? (k > 0 ? -1 : n())) + k)));
   };
-  const per = () => (p.hourly ? "hour" : "day");
+  const per = () => p.gran;
   const one = () => unit(p.metric, 1);
   return (
     <section class="figure" aria-labelledby="chart-h">
@@ -84,13 +86,13 @@ export function Figure(p: { totals: Totals; prevTotals: Totals; series: Point[];
         </div>
       </div>
       <div class="xlab" aria-hidden="true">
-        <span>{p.series[0] ? bucketLabel(p.series[0].t, p.hourly, true) : ""}</span>
-        <Show when={p.series.length > 2}><span>{bucketLabel(p.series[p.series.length >> 1].t, p.hourly, true)}</span></Show>
-        <span>{p.series.length ? bucketLabel(p.series[p.series.length - 1].t, p.hourly, true) : ""}</span>
+        <span>{p.series[0] ? bucketLabel(p.series[0].t, p.gran, true) : ""}</span>
+        <Show when={p.series.length > 2}><span>{bucketLabel(p.series[p.series.length >> 1].t, p.gran, true)}</span></Show>
+        <span>{p.series.length ? bucketLabel(p.series[p.series.length - 1].t, p.gran, true) : ""}</span>
       </div>
       <div class="legend" aria-hidden="true">
         <span><i class={tally() ? "key dot" : "key"} />{tally() ? `1 ${one()}` : p.cur}</span>
-        <span><i class="key p" />{((s) => s[0].toUpperCase() + s.slice(1))(p.prevName.replace(/^the /, ""))}</span>
+        <span style={{ visibility: p.since ? "hidden" : undefined }}><i class="key p" />{((s) => s[0].toUpperCase() + s.slice(1))(p.prevName.replace(/^the /, ""))}</span>
       </div>
       <div class="sr" aria-live="polite">{i() < 0 ? "" : `${fmt(p.metric, big(), true)} ${unit(p.metric, big())}, ${note()}`}</div>
     </section>
