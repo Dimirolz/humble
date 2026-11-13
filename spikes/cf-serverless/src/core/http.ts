@@ -22,13 +22,37 @@ export interface Platform {
   serveObject?(req: Request, key: string, headers: Record<string, string>): Promise<Response>;
 }
 
-/** read-only stats endpoints: open without a token when the dashboard is public. Everything else that
- *  needs auth (compaction, test bulk ingest) still requires DASHBOARD_TOKEN. Salts are never served. */
-const READ_ONLY = new Set(["/api/config", "/api/realtime", "/api/query", "/api/bundle", "/api/manifest", "/api/fx", "/api/read"]);
+/** Access rule (v0.4.1). Open to anyone: ingest and health. With PUBLIC_DASHBOARD, also the
+ *  dashboard's aggregates: the four v1 endpoints (fixed grouped answers over whole periods). Everything else
+ *  needs the owner token: objects/parts, bundles, manifests, raw ranges (`/api/read`, `/api/fx`), arbitrary
+ *  `/api/query` ops, config, the v0.3 realtime, compaction, migration and the test routes. A public dashboard
+ *  must never expose event-level data (paths per visitor, city, browser version). Salts are never served. */
+export const PUBLIC_PATHS: ReadonlySet<string> = new Set(["/api/v1/config", "/api/v1/overview", "/api/v1/list", "/api/v1/realtime"]);
+export const OPEN_PATHS: ReadonlySet<string> = new Set(["/api/event", "/api/health"]);
+
+/** null if the request may proceed; otherwise the 401 answer. Checked before any storage or cache lookup. */
+export function denied(req: Request, path: string, cfg: { publicDashboard: boolean; ownerToken: string }): Response | null {
+  if ((path === "/api/event" && req.method === "POST") || path === "/api/health" || req.method === "OPTIONS") return null;
+  if (cfg.publicDashboard && PUBLIC_PATHS.has(path)) return null;
+  if (authed(req, cfg.ownerToken)) return null;
+  return json({ error: "unauthorized" }, 401, { "cache-control": "no-store" });
+}
+
+/** Answers that needed the token must not be stored by shared caches: `public` becomes `private`, and a
+ *  response without cache-control gets `private, no-store`. */
+export function privatize(r: Response | null, path: string): Response | null {
+  if (!r || OPEN_PATHS.has(path) || PUBLIC_PATHS.has(path)) return r;
+  const cc = r.headers.get("cache-control");
+  const next = !cc ? "private, no-store" : /\bpublic\b/.test(cc) ? cc.replace(/\bpublic\b/, "private") : /\bprivate\b|\bno-store\b/.test(cc) ? null : "private, " + cc;
+  if (next === null) return r;
+  const h = new Headers(r.headers);
+  h.set("cache-control", next);
+  return new Response(r.body, { status: r.status, statusText: r.statusText, headers: h });
+}
 export const OBJECT_KEY = /^[^/]{1,300}\/-?\d{1,9}\/[0-9a-f]{32}$/;
 
 const cors = { "access-control-allow-origin": "*", "access-control-allow-headers": "authorization, content-type, range", "access-control-expose-headers": "content-range, x-meter" };
-export const OBJECT_HEADERS = { "content-type": "application/octet-stream", "cache-control": "public, max-age=31536000, immutable", "accept-ranges": "bytes", ...cors };
+export const OBJECT_HEADERS = { "content-type": "application/octet-stream", "cache-control": "private, max-age=31536000, immutable", "accept-ranges": "bytes", ...cors };
 
 function json(v: unknown, status = 200, extra: Record<string, string> = {}): Response {
   return new Response(JSON.stringify(v), { status, headers: { "content-type": "application/json", ...cors, ...extra } });
@@ -77,7 +101,7 @@ export function clientError(e: unknown): Response | null {
 
 export async function handle(req: Request, p: Platform): Promise<Response | null> {
   try {
-    return await route(req, p);
+    return privatize(await route(req, p), new URL(req.url).pathname);
   } catch (e) {
     const r = clientError(e);
     if (r) return r;
@@ -114,7 +138,8 @@ async function route(req: Request, p: Platform): Promise<Response | null> {
   if (path === "/api/health") return json({ ok: true, core: eng.core.call(OP.info, {}).json, testMode: cfg.testMode });
 
   const isObject = path.startsWith("/api/o/");
-  if (!(cfg.publicDashboard && (READ_ONLY.has(path) || isObject)) && !authed(req, cfg.ownerToken)) return json({ error: "unauthorized" }, 401);
+  const no = denied(req, path, cfg);
+  if (no) return no;
 
   if (isObject && (req.method === "GET" || req.method === "HEAD")) {
     // immutable segment objects by content-hash key; the dashboard reads column chunks with Range

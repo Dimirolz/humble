@@ -12,7 +12,7 @@ import { DurableObject, RpcTarget } from "cloudflare:workers";
 import wasm from "../../../core/hbcore.wasm";
 import { Core, OP, CoreError } from "../../core/wasm.ts";
 import { Engine, type Facts } from "../../core/engine.ts";
-import { handle, OBJECT_HEADERS, parseRange, parseQueryBody, queryBySite, BadRequest, clientError, type Platform } from "../../core/http.ts";
+import { handle, OBJECT_HEADERS, parseRange, parseQueryBody, queryBySite, BadRequest, clientError, denied, privatize, type Platform } from "../../core/http.ts";
 import type { Query } from "../../core/engine.ts";
 import type { ServeOpts } from "../../core/serve.ts";
 import type { Storage, LogRecord, State, DayRow, Versioned, LogPos } from "../../core/interfaces.ts";
@@ -409,18 +409,12 @@ const ZERO_SALT = "00".repeat(16);
 const cors = { "access-control-allow-origin": "*", "access-control-allow-headers": "authorization, content-type, range", "access-control-expose-headers": "content-range, x-meter" };
 const json = (v: unknown, status = 200, h: Record<string, string> = {}) => new Response(JSON.stringify(v), { status, headers: { "content-type": "application/json", ...cors, ...h } });
 
-function authed(req: Request, token: string): boolean {
-  if (!token) return false;
-  const h = req.headers.get("authorization") ?? "";
-  const t = h.startsWith("Bearer ") ? h.slice(7) : new URL(req.url).searchParams.get("token") ?? "";
-  if (t.length !== token.length) return false;
-  let d = 0;
-  for (let i = 0; i < t.length; i++) d |= t.charCodeAt(i) ^ token.charCodeAt(i);
-  return d === 0;
+/** DO mode request handling (null: not an API path; the caller serves assets). Token-gated answers are `private`. */
+export async function handleDo(req: Request, orig: Request, env: Env, ctx: ExecutionContext): Promise<Response | null> {
+  return privatize(await routeDo(req, orig, env, ctx), new URL(req.url).pathname);
 }
 
-/** DO mode request handling (null: not an API path; the caller serves assets). */
-export async function handleDo(req: Request, orig: Request, env: Env, ctx: ExecutionContext): Promise<Response | null> {
+async function routeDo(req: Request, orig: Request, env: Env, ctx: ExecutionContext): Promise<Response | null> {
   const url = new URL(req.url);
   const path = url.pathname;
   if (!path.startsWith("/api/")) return null;
@@ -463,11 +457,13 @@ export async function handleDo(req: Request, orig: Request, env: Env, ctx: Execu
   }
   if (path === "/api/health") return json({ ok: true, mode: "do", objects: env.OBJECTS === "do" ? "do" : "r2", core: core.call(OP.info, {}).json, testMode: cfg.testMode });
 
-  const READ_ONLY = new Set(["/api/v1/config", "/api/v1/overview", "/api/v1/list", "/api/v1/realtime", "/api/config", "/api/realtime", "/api/query", "/api/bundle", "/api/manifest", "/api/fx", "/api/read"]);
+  // the access rule (src/core/http.ts `denied`): public = the v1 aggregates only; checked before any object,
+  // cache or storage access
   const isObject = path.startsWith("/api/o/");
-  if (!(cfg.publicDashboard && (READ_ONLY.has(path) || isObject)) && !authed(req, cfg.ownerToken)) return json({ error: "unauthorized" }, 401);
+  const no = denied(req, path, cfg);
+  if (no) return no;
   const site = await siteOf(req, url, cfg);
-  // never wake (or create) an object for a site outside the allow-list: reads are public on a public dashboard
+  // never wake (or create) an object for a site outside the allow-list: the v1 reads are public on a public dashboard
   if (!site || (cfg.sites && !cfg.sites.includes(site))) return json({ error: site ? "unknown site" : "site required" }, 400);
 
   if (path === "/api/compact" && req.method === "POST") {

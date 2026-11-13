@@ -28,13 +28,13 @@
     "FLUSH_MS": "1000",        // W: at most one group commit (one row written) per W ms per site
     "SITES": "blog.example.com",   // allow-list of data-site values; reads for other sites get 400
     "TZ": "Europe/Berlin",
-    "PUBLIC_DASHBOARD": "true", // dashboard + read-only stats API open to anyone
+    "PUBLIC_DASHBOARD": "true", // the dashboard and its v1 aggregates open to anyone; raw data needs the token
     "PREFIX": "/_a",
     "PART_EVENTS": "2000",
     "PART_AGE_MIN": "15",
     "MERGE_EVENTS": "8000"
   },
-  // secret, not a var: DASHBOARD_TOKEN guards /api/compact and /api/migrate (and reads unless PUBLIC_DASHBOARD)
+  // secret, not a var: DASHBOARD_TOKEN guards everything but ingest, health and (if PUBLIC_DASHBOARD) the v1 aggregates
   "rules": [{ "type": "CompiledWasm", "globs": ["**/*.wasm"], "fallthrough": true }],
   "observability": { "enabled": true }
 }
