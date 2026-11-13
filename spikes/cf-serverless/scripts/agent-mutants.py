@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # Mutation check of the agent door: each mutant is applied to a frozen copy of the spike, a
 # test-mode wrangler dev is started on it, and scripts/agent-test.mjs must fail. Baseline first (must pass).
-#   python3 -I scripts/agent-mutants.py WORKDIR [PORT]
+#   python3 -I scripts/agent-mutants.py WORKDIR [PORT] [LABEL ...]   (labels: only those mutants)
 import json, os, shutil, signal, subprocess, sys, time, urllib.request
 
 SPIKE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -84,6 +84,7 @@ os.makedirs(work, exist_ok=True)
 base = run("baseline", None); print(json.dumps(base), flush=True)
 if not base.get("test_ok"): sys.exit("baseline fails")
 killed = 0
+if len(sys.argv) > 3: M = [m for m in M if m[3] in sys.argv[3:]]
 for m in M:
     r = run(m[3], m); print(json.dumps(r), flush=True)
     killed += r.get("test_ok") is False
