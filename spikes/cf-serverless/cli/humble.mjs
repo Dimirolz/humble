@@ -1,0 +1,724 @@
+#!/usr/bin/env node
+// humble: install and run cookieless analytics in your own Cloudflare account (v0.5).
+// The contract this implements: docs/INSTALL-CONTRACT.md. Every command is idempotent, works without questions
+// with --yes, and prints one JSON object with --json (progress goes to stderr then). Exit codes:
+//   0 ok, 2 bad arguments or a question needs an answer (the JSON says which flag), 3 a prerequisite is missing
+//   (e.g. not logged in to Cloudflare), 4 a step failed, 5 timed out waiting for the first view.
+import { spawn, spawnSync } from "node:child_process";
+import { createRequire } from "node:module";
+import { randomBytes } from "node:crypto";
+import { chmodSync, cpSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { basename, dirname, join, relative, resolve } from "node:path";
+import { createInterface } from "node:readline/promises";
+import { fileURLToPath } from "node:url";
+
+const VERSION = "0.5.0";
+const HERE = dirname(fileURLToPath(import.meta.url));
+// packed: runtime/ next to this file (cli/pack.mjs); in a checkout: the spike root one level up
+const RUNTIME = existsSync(join(HERE, "runtime/src")) ? join(HERE, "runtime") : join(HERE, "..");
+const CONFIG = "humble.json";
+const STATE = ".humble";
+
+// ------------------------------------------------------------------------------------------- args
+
+const BOOL = new Set(["json", "yes", "local", "deploy", "public", "no-patch", "no-wait", "print", "dry-run", "help"]);
+const argv = process.argv.slice(2);
+const cmd = argv[0] && !argv[0].startsWith("-") ? argv[0] : "help";
+const pos = [];
+const flags = {};
+for (let i = cmd === "help" && argv[0] !== "help" ? 0 : 1; i < argv.length; i++) {
+  const a = argv[i];
+  if (!a.startsWith("--")) { pos.push(a); continue; }
+  const [k, v] = a.slice(2).split("=", 2);
+  if (v !== undefined) flags[k] = v;
+  else if (argv[i + 1] !== undefined && !argv[i + 1].startsWith("--") && !BOOL.has(k)) flags[k] = argv[++i];
+  else flags[k] = true;
+}
+const JSON_OUT = !!flags.json;
+const YES = !!flags.yes || JSON_OUT;
+const INTERACTIVE = !YES && process.stdin.isTTY && process.stdout.isTTY;
+const DIR = resolve(String(flags.dir ?? "."));
+
+const result = { ok: false, command: cmd, version: VERSION };
+const say = (s = "") => (JSON_OUT ? process.stderr : process.stdout).write(s + "\n");
+const step = (s) => say(`  ${s}`);
+const done = (s) => say(`✓ ${s}`);
+const warn = (s) => say(`! ${s}`);
+
+class Exit extends Error {
+  constructor(code, err) { super(err.message); this.exitCode = code; this.err = err; }
+}
+/** stop with a structured error: {code, message, hint, valid_values?} */
+const fail = (exit, code, message, hint, valid_values) => { throw new Exit(exit, { code, message, hint, ...(valid_values ? { valid_values } : {}) }); };
+
+// ------------------------------------------------------------------------------------- small utils
+
+function readJson(p, d = null) {
+  try { return JSON.parse(readFileSync(p, "utf8")); } catch { return d; }
+}
+function writeJson(p, v, mode) {
+  mkdirSync(dirname(p), { recursive: true });
+  writeFileSync(p, JSON.stringify(v, null, 2) + "\n", mode ? { mode } : undefined);
+  if (mode) chmodSync(p, mode);
+}
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const b64url = (n) => randomBytes(n).toString("base64url");
+function normHost(s) {
+  const h = String(s).trim().toLowerCase().replace(/^[a-z]+:\/\//, "").replace(/[/?#].*$/, "").replace(/:\d+$/, "").replace(/\.$/, "");
+  if (!/^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$/.test(h) || !h.includes(".") && h !== "localhost")
+    fail(2, "bad_site", `${JSON.stringify(s)} is not a hostname.`, "Pass the blog's hostname, e.g. --site blog.example.com (no path).");
+  return h;
+}
+function validTz(tz) {
+  try { new Intl.DateTimeFormat("en", { timeZone: tz }); return true; } catch { return false; }
+}
+async function ask(q, def) {
+  if (!INTERACTIVE) return def;
+  const rl = createInterface({ input: process.stdin, output: process.stdout });
+  try {
+    const a = (await rl.question(q + (def ? ` [${def}] ` : " "))).trim();
+    return a || def;
+  } finally { rl.close(); }
+}
+async function confirm(q, def = true) {
+  if (!INTERACTIVE) return def;
+  const a = (await ask(q + (def ? " (Y/n)" : " (y/N)"), "")).toLowerCase();
+  return a ? a.startsWith("y") : def;
+}
+
+// --------------------------------------------------------------------------------------- wrangler
+
+function wranglerBin() {
+  // the package exports only "." and package.json: find the package, then its bin
+  for (const from of [import.meta.url, join(RUNTIME, "package.json")])
+    try { return join(dirname(createRequire(from).resolve("wrangler/package.json")), "bin/wrangler.js"); } catch {}
+  fail(3, "wrangler_missing", "wrangler is not installed next to humble.", "Run `npm install` in the humble folder (it is a dependency).");
+}
+/** runs wrangler and returns {status, out}; stdio "inherit" for the interactive login */
+function wrangler(args, { cwd = DIR, inherit = false, env = {} } = {}) {
+  const r = spawnSync(process.execPath, [wranglerBin(), ...args], { cwd, stdio: inherit ? "inherit" : ["ignore", "pipe", "pipe"], env: { ...process.env, WRANGLER_SEND_METRICS: "false", ...env }, encoding: "utf8", maxBuffer: 64 << 20 });
+  return { status: r.status ?? 1, out: (r.stdout ?? "") + (r.stderr ?? "") };
+}
+
+// ----------------------------------------------------------------------------------------- state
+
+function loadConfig() {
+  const c = readJson(join(DIR, CONFIG));
+  if (c && c.version !== 1) fail(2, "bad_config", `${CONFIG} has version ${c.version}; this humble understands 1.`, "Upgrade humble.");
+  return c;
+}
+function saveConfig(c) {
+  writeJson(join(DIR, CONFIG), c);
+}
+function stateDir() {
+  const s = join(DIR, STATE);
+  mkdirSync(s, { recursive: true });
+  if (!existsSync(join(s, ".gitignore"))) writeFileSync(join(s, ".gitignore"), "# keys and build output: never commit\n*\n");
+  return s;
+}
+const keysPath = () => join(stateDir(), "keys.json");
+function loadKeys() {
+  return readJson(keysPath(), {});
+}
+function saveKeys(k) {
+  writeJson(keysPath(), k, 0o600);
+}
+
+/** where the API of an install answers (every URL ends with /_a/) */
+function baseFor(c, site) {
+  if (c.mode === "local") return `http://localhost:${c.local.port}/_a/`;
+  const s = c.sites.find((x) => x.site === site) ?? c.sites[0];
+  if (s.route === "zone") return `https://${s.site}/_a/`;
+  if (!c.cloudflare?.workers_dev) return null;
+  return `${c.cloudflare.workers_dev.replace(/\/$/, "")}/_a/`;
+}
+/** the API base any site can be asked through (the first site's) */
+const apiBase = (c) => baseFor(c, c.sites[0].site);
+function dashboardUrl(c, site, key) {
+  const b = baseFor(c, site);
+  if (!b) return null;
+  const u = new URL(b);
+  if (u.hostname !== site) u.searchParams.set("site", site);
+  return u.href + (key ? `#token=${key}` : "");
+}
+function snippetFor(c, site) {
+  const b = baseFor(c, site);
+  const src = new URL(b).hostname === site ? "/_a/script.js" : b + "script.js";
+  return `<script defer src="${src}" data-site="${site}"${c.mode === "local" ? " data-allow-local" : ""}></script>`;
+}
+
+async function api(c, path, { key, method = "GET", body, site } = {}) {
+  const u = new URL("api/" + path, apiBase(c));
+  if (site) u.searchParams.set("site", site);
+  const r = await fetch(u, { method, headers: { ...(key ? { authorization: "Bearer " + key } : {}), ...(body ? { "content-type": "application/json" } : {}) }, body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(15000) });
+  const text = await r.text();
+  let j = null;
+  try { j = JSON.parse(text); } catch {}
+  return { status: r.status, json: j, text };
+}
+
+// -------------------------------------------------------------------------------------- the steps
+
+function prereqs() {
+  const major = +process.versions.node.split(".")[0];
+  if (major < 20) fail(3, "node_too_old", `Node ${process.versions.node}; humble needs Node 20 or newer.`, "Install Node 20+ (https://nodejs.org).");
+}
+
+/** Cloudflare login through wrangler's own (OAuth in the browser) or CLOUDFLARE_API_TOKEN; returns {account_id, email} */
+async function login(c) {
+  let w = wrangler(["whoami", "--json"]);
+  let who = readJson0(w.out);
+  if (w.status !== 0 || !who?.loggedIn) {
+    if (!INTERACTIVE) fail(3, "login_required", "Not logged in to Cloudflare.", "Run `npx wrangler login` once (it opens a browser), or set CLOUDFLARE_API_TOKEN (a token with Workers Scripts:Edit, Workers Routes:Edit, Zone:Read) and CLOUDFLARE_ACCOUNT_ID, then re-run.");
+    say("Opening Cloudflare in your browser to log in (wrangler login)…");
+    const l = wrangler(["login"], { inherit: true });
+    if (l.status !== 0) fail(3, "login_failed", "wrangler login did not finish.", "Run `npx wrangler login` yourself, then re-run this command.");
+    w = wrangler(["whoami", "--json"]);
+    who = readJson0(w.out);
+    if (!who?.loggedIn) fail(3, "login_failed", "Still not logged in after wrangler login.", "Run `npx wrangler whoami` to see why.");
+  }
+  const accounts = (who.accounts ?? []).map((a) => ({ id: a.id, name: a.name }));
+  let account = process.env.CLOUDFLARE_ACCOUNT_ID ?? flags.account ?? c.cloudflare?.account_id;
+  if (!account) {
+    if (accounts.length === 1) account = accounts[0].id;
+    else if (INTERACTIVE && accounts.length > 1) {
+      say("Your Cloudflare accounts:");
+      accounts.forEach((a, i) => say(`  ${i + 1}. ${a.name} (${a.id})`));
+      const n = +(await ask("Install into which one?", "1"));
+      account = accounts[n - 1]?.id;
+    }
+    if (!account) fail(2, "account_required", "Several Cloudflare accounts; say which.", "Pass --account <id>.", accounts.map((a) => a.id));
+  }
+  return { account_id: account, email: who.email ?? null };
+}
+function readJson0(s) {
+  const i = s.indexOf("{");
+  try { return JSON.parse(s.slice(i)); } catch { return null; }
+}
+
+/** the zone that holds this hostname on the account, if any (Zone:Read through wrangler's own token) */
+async function findZone(host, account) {
+  const t = wrangler(["auth", "token", "--json"]);
+  const tok = readJson0(t.out);
+  const token = process.env.CLOUDFLARE_API_TOKEN ?? tok?.token ?? tok?.value;
+  if (!token) return { zone: null, why: "no token to look zones up with" };
+  const labels = host.split(".");
+  for (let i = 0; i < labels.length - 1; i++) {
+    const name = labels.slice(i).join(".");
+    try {
+      const r = await fetch(`https://api.cloudflare.com/client/v4/zones?name=${encodeURIComponent(name)}&account.id=${account}`, { headers: { authorization: "Bearer " + token }, signal: AbortSignal.timeout(15000) });
+      const j = await r.json();
+      const z = j?.result?.[0];
+      if (z) return { zone: z.name, status: z.status };
+    } catch (e) {
+      return { zone: null, why: String(e.message ?? e) };
+    }
+  }
+  return { zone: null, why: "no zone on this account holds " + host };
+}
+
+/** copies the runtime (Worker source, core wasm, dashboard, tracker, agent docs) into .humble/worker and writes its wrangler.jsonc */
+function stage(c, keys) {
+  const w = join(stateDir(), "worker");
+  if (!existsSync(join(RUNTIME, "public/_a/index.html"))) {
+    // a checkout without a dashboard build: build it once (needs dashboard-solid/node_modules)
+    step("building the dashboard (first run from a checkout)…");
+    const r = spawnSync(process.execPath, [join(RUNTIME, "scripts/build-dashboard.mjs"), "--prefix", "/_a"], { cwd: RUNTIME, encoding: "utf8" });
+    if (r.status !== 0) fail(4, "build_failed", "The dashboard build failed.", "In the checkout: npm ci && (cd dashboard-solid && npm ci).", undefined);
+  }
+  rmSync(join(w, "src"), { recursive: true, force: true });
+  rmSync(join(w, "public"), { recursive: true, force: true });
+  cpSync(join(RUNTIME, "src"), join(w, "src"), { recursive: true });
+  mkdirSync(join(w, "core"), { recursive: true });
+  cpSync(join(RUNTIME, "core/hbcore.wasm"), join(w, "core/hbcore.wasm"));
+  cpSync(join(RUNTIME, "public"), join(w, "public"), { recursive: true });
+  for (const [from, to] of [["agent/llms.txt", "public/_a/llms.txt"], ["agent/skill/SKILL.md", "public/_a/skill.md"]])
+    if (existsSync(join(RUNTIME, from))) cpSync(join(RUNTIME, from), join(w, to));
+  const zoneRoutes = c.mode === "local" ? [] : c.sites.filter((s) => s.route === "zone").map((s) => ({ pattern: `${s.site}/_a/*`, zone_name: s.zone }));
+  const cfg = {
+    $schema: "https://unpkg.com/wrangler/config-schema.json",
+    name: c.name,
+    main: "src/adapters/cloudflare/worker.ts",
+    compatibility_date: "2026-11-01",
+    ...(c.cloudflare?.account_id && c.mode !== "local" ? { account_id: c.cloudflare.account_id } : {}),
+    assets: { directory: "./public", binding: "ASSETS", run_worker_first: ["/_a/api/*", "/api/*"] },
+    durable_objects: { bindings: [{ name: "SITELOG", class_name: "SiteLogDO" }] },
+    migrations: [{ tag: "v1", new_sqlite_classes: ["SiteLogDO"] }],
+    routes: zoneRoutes,
+    workers_dev: true,
+    preview_urls: false,
+    triggers: { crons: [] },
+    vars: { STORAGE: "do", OBJECTS: "do", FLUSH_MS: "1000", SITES: c.sites.map((s) => s.site).join(","), TZ: c.tz, PUBLIC_DASHBOARD: c.public ? "true" : "false", PREFIX: "/_a", PART_EVENTS: "2000", PART_AGE_MIN: "15", MERGE_EVENTS: "8000" },
+    rules: [{ type: "CompiledWasm", globs: ["**/*.wasm"], fallthrough: true }],
+    observability: { enabled: true },
+  };
+  writeFileSync(join(w, "wrangler.jsonc"), "// generated by `humble` from ../../humble.json: edit that file and re-run `npx humble init`\n" + JSON.stringify(cfg, null, 2) + "\n");
+  writeFileSync(join(w, ".dev.vars"), `DASHBOARD_TOKEN=${keys.owner}\n`, { mode: 0o600 });
+  return w;
+}
+
+/** cloud: wrangler deploy with the owner key as a secret in the same version; returns the workers.dev URL */
+function deployCloud(c, keys, w) {
+  const sec = join(w, ".secrets.json");
+  writeFileSync(sec, JSON.stringify({ DASHBOARD_TOKEN: keys.owner }), { mode: 0o600 });
+  try {
+    const args = ["deploy", "--secrets-file", sec, ...(flags["dry-run"] ? ["--dry-run", "--outdir", join(w, "dist")] : [])];
+    const r = wrangler(args, { cwd: w });
+    writeFileSync(join(stateDir(), "deploy.log"), r.out);
+    if (r.status !== 0) {
+      const z = /zone|route/i.test(r.out) && c.sites.some((s) => s.route === "zone");
+      fail(4, "deploy_failed", "wrangler deploy failed: " + (r.out.split("\n").filter((l) => /error|✘/i.test(l)).slice(0, 3).join(" ").slice(0, 400) || "see .humble/deploy.log"),
+        z ? "The zone route was refused: re-run with --route workers-dev, or check that the hostname is proxied (orange cloud) in Cloudflare DNS." : "Read .humble/deploy.log; re-running is safe.");
+    }
+    const m = /https:\/\/[a-z0-9.-]+\.workers\.dev/.exec(r.out);
+    return m ? m[0] : c.cloudflare?.workers_dev ?? null;
+  } finally { rmSync(sec, { force: true }); }
+}
+
+/** local: wrangler dev in the background (state in .humble/state survives re-runs); returns once /api/health answers */
+async function runLocal(c, w) {
+  const s = stateDir(), pidf = join(s, "dev.pid");
+  if (stopLocal()) await sleep(1500);
+  try {
+    await fetch(`http://127.0.0.1:${c.local.port}/`, { signal: AbortSignal.timeout(1500) });
+    fail(4, "port_busy", `Something else answers on port ${c.local.port}.`, "Stop it, or pass --port N.");
+  } catch (e) { if (e instanceof Exit) throw e; }
+  const log = openSync(join(s, "dev.log"), "w");
+  const p = spawn(process.execPath, [wranglerBin(), "dev", "--local", "--port", String(c.local.port), "--ip", "127.0.0.1", "--persist-to", join(s, "state"), "--show-interactive-dev-session=false"],
+    { cwd: w, detached: true, stdio: ["ignore", log, log], env: { ...process.env, WRANGLER_SEND_METRICS: "false" } });
+  p.unref();
+  writeFileSync(pidf, String(p.pid));
+  for (let i = 0; i < 120; i++) {
+    await sleep(500);
+    try {
+      const r = await fetch(`http://127.0.0.1:${c.local.port}/_a/api/health`, { signal: AbortSignal.timeout(2000) });
+      if (r.ok) return;
+    } catch {}
+    if (p.exitCode !== null) break;
+  }
+  fail(4, "local_failed", "wrangler dev did not come up.", `Read ${relative(DIR, join(s, "dev.log"))}; is port ${c.local.port} free? (--port N)`);
+}
+function stopLocal() {
+  const pidf = join(DIR, STATE, "dev.pid");
+  const pid = +(readFileSyncSafe(pidf) ?? 0);
+  if (pid) {
+    try { process.kill(-pid, "SIGTERM"); } catch { try { process.kill(pid, "SIGTERM"); } catch {} }
+    rmSync(pidf, { force: true });
+    return true;
+  }
+  return false;
+}
+function readFileSyncSafe(p) {
+  try { return readFileSync(p, "utf8"); } catch { return null; }
+}
+
+async function waitHealthy(c) {
+  for (let i = 0; i < 30; i++) {
+    try {
+      const r = await api(c, "health");
+      if (r.status === 200) return;
+    } catch {}
+    await sleep(2000);
+  }
+  fail(4, "not_reachable", `The Worker does not answer at ${apiBase(c)}api/health.`, "A new zone route can take a minute; re-run `npx humble status`.");
+}
+
+/** the read token for agents: kept if it still works, else a new one */
+async function ensureReadToken(c, keys) {
+  if (keys.read?.token) {
+    const r = await api(c, "auth", { key: keys.read.token });
+    if (r.status === 200 && r.json?.role === "read") return false;
+  }
+  const r = await api(c, "tokens", { key: keys.owner, method: "POST", body: { name: "agent" } });
+  if (r.status !== 201) fail(4, "token_failed", `Could not create a read token (HTTP ${r.status}): ${r.text.slice(0, 200)}`, "Check that the owner key in .humble/keys.json matches the deployed DASHBOARD_TOKEN; re-run init.");
+  keys.read = { id: r.json.id, token: r.json.token, created: r.json.created };
+  saveKeys(keys);
+  return true;
+}
+
+// ----------------------------------------------------------------------------------- the snippet
+
+const SKIP = new Set(["node_modules", ".git", STATE, "dist", "build", ".next", ".astro", "public", "_site", "vendor", ".cache", "out"]);
+/** layout files with a </head>, best guesses first */
+function headCandidates(root = DIR, depth = 0, out = []) {
+  if (depth > 4 || out.length > 50) return out;
+  let ents = [];
+  try { ents = readdirSync(root, { withFileTypes: true }); } catch { return out; }
+  for (const e of ents) {
+    const p = join(root, e.name);
+    if (e.isDirectory()) { if (!SKIP.has(e.name) && !e.name.startsWith(".")) headCandidates(p, depth + 1, out); continue; }
+    if (!/\.(astro|html?|njk|liquid|hbs|handlebars|erb|php|tsx|jsx|vue|svelte|ejs|pug|twig|gohtml|tmpl)$/.test(e.name)) continue;
+    try { if (statSync(p).size > 512_000) continue; } catch { continue; }
+    const t = readFileSync(p, "utf8");
+    if (!/<\/head>/i.test(t)) continue;
+    const rel = relative(DIR, p);
+    const score = (/(layout|partial|_includes|includes|templates|theme)/i.test(rel) ? 0 : 2) + (/(base|head|layout|default|main|app|document)/i.test(basename(p)) ? 0 : 1) + depth / 10;
+    out.push({ file: rel, score });
+  }
+  return out.sort((a, b) => a.score - b.score);
+}
+/** inserts the snippet before </head>; "present" when the file already has it */
+function patchFile(file, snippet, site) {
+  const p = resolve(DIR, file);
+  if (!existsSync(p)) fail(2, "patch_missing", `${file} does not exist.`, "Pass the layout file that holds </head>.");
+  const t = readFileSync(p, "utf8");
+  const esc = site.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const old = new RegExp(`<script[^>]*src="[^"]*script\\.js"[^>]*data-site="${esc}"[^>]*></script>`).exec(t);
+  if (old && old[0] === snippet) return "present";
+  if (old) { writeFileSync(p, t.replace(old[0], snippet)); return "updated"; } // e.g. local -> deployed
+  const i = t.search(/<\/head>/i);
+  if (i < 0) fail(2, "patch_no_head", `${file} has no </head>.`, "Pick the layout that renders <head> (humble shows candidates when run interactively).");
+  const indent = /([ \t]*)<\/head>/i.exec(t)?.[1] ?? "";
+  writeFileSync(p, t.slice(0, i) + `  ${snippet}\n${indent}` + t.slice(i));
+  return "patched";
+}
+
+// ------------------------------------------------------------------------------------------- agents
+
+function mcpUrl(c) {
+  return apiBase(c) + "api/mcp";
+}
+/** the commands for each agent (the read token in place) */
+function agentCommands(c, token) {
+  const url = mcpUrl(c);
+  return {
+    claude_code: `claude mcp add --transport http --scope user humble ${url} --header "Authorization: Bearer ${token}"`,
+    codex: `codex mcp add humble --url ${url} --bearer-token-env-var HUMBLE_TOKEN   # and export HUMBLE_TOKEN=${token}`,
+    gemini_cli: `gemini mcp add --transport http humble ${url} --header "Authorization: Bearer ${token}"`,
+    vscode: `code --add-mcp '${JSON.stringify({ name: "humble", type: "http", url, headers: { Authorization: "Bearer " + token } })}'`,
+    cursor: `~/.cursor/mcp.json: ${JSON.stringify({ mcpServers: { humble: { url, headers: { Authorization: "Bearer " + token } } } })}`,
+    url_only_clients: `${url}?key=${token}   (claude.ai / ChatGPT custom connectors: no headers; the read key rides in the URL)`,
+  };
+}
+function hasCmd(name) {
+  return spawnSync(process.platform === "win32" ? "where" : "sh", process.platform === "win32" ? [name] : ["-c", `command -v ${name}`], { stdio: "ignore" }).status === 0;
+}
+/** Claude Code: (re)register the MCP at user scope and install the skill; returns what happened */
+function registerClaude(c, token) {
+  if (!hasCmd("claude")) return { agent: "claude_code", registered: false, why: "claude is not on PATH" };
+  spawnSync("claude", ["mcp", "remove", "humble", "--scope", "user"], { stdio: "ignore" });
+  const r = spawnSync("claude", ["mcp", "add", "--transport", "http", "--scope", "user", "humble", mcpUrl(c), "--header", `Authorization: Bearer ${token}`], { encoding: "utf8" });
+  if (r.status !== 0) return { agent: "claude_code", registered: false, why: (r.stderr || r.stdout || "").trim().slice(0, 300) };
+  let skill = null;
+  const src = join(RUNTIME, "agent/skill/SKILL.md");
+  if (existsSync(src)) {
+    skill = join(process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude"), "skills/humble/SKILL.md");
+    mkdirSync(dirname(skill), { recursive: true });
+    cpSync(src, skill);
+  }
+  return { agent: "claude_code", registered: true, scope: "user", skill };
+}
+
+// ----------------------------------------------------------------------------------- first view
+
+async function waitFirstView(c, keys, seconds) {
+  const t0 = Date.now(), sites = c.sites.map((s) => s.site);
+  let dots = 0;
+  while (Date.now() - t0 < seconds * 1000) {
+    for (const site of sites) {
+      try {
+        const r = await api(c, "v1/realtime", { key: keys.owner, site });
+        if (r.status === 200 && r.json?.visitors > 0) {
+          if (!JSON_OUT && dots) process.stdout.write("\n");
+          return { site, path: r.json.pages?.[0]?.key ?? null, after_s: Math.round((Date.now() - t0) / 1000) };
+        }
+      } catch {}
+    }
+    if (!JSON_OUT && INTERACTIVE) { process.stdout.write(dots++ ? "." : "  waiting for the first view (open your site in a browser; Ctrl-C to stop, everything is set up)"); }
+    await sleep(3000);
+  }
+  if (!JSON_OUT && dots) process.stdout.write("\n");
+  return null;
+}
+
+// --------------------------------------------------------------------------------------- commands
+
+async function setupInstall({ adding } = {}) {
+  prereqs();
+  let c = loadConfig();
+  const keys = loadKeys();
+  // --local starts or keeps a local trial; --deploy moves it to Cloudflare; otherwise the mode stays as it was
+  const local = flags.deploy ? false : flags.local !== undefined ? !!flags.local : c?.mode === "local";
+  if (!local && c?.mode === "local") stopLocal();
+  const fresh = !c;
+  // ---- the questions (only the site; everything else has a default)
+  let site = adding ?? flags.site;
+  if (!site && !c) {
+    site = await ask("Your site's hostname (e.g. blog.example.com):");
+    if (!site) fail(2, "site_required", "Which site should humble count?", "Pass --site blog.example.com.");
+  }
+  if (site) site = normHost(site);
+  if (c && site && !adding && !c.sites.some((s) => s.site === site))
+    fail(2, "already_installed", `This folder already has an install (${c.sites.map((s) => s.site).join(", ")}).`, `To count ${site} too: npx humble add-site ${site}`);
+  const tz = String(flags.tz ?? c?.tz ?? Intl.DateTimeFormat().resolvedOptions().timeZone ?? "UTC");
+  if (!validTz(tz)) fail(2, "bad_tz", `Unknown time zone ${tz}.`, "An IANA name, e.g. Europe/Berlin.");
+  const name = String(flags.name ?? c?.name ?? "humble");
+  if (!/^[a-z0-9][a-z0-9-]{0,62}$/.test(name)) fail(2, "bad_name", `Worker name ${name} is not allowed.`, "Lowercase letters, digits and dashes.");
+  c ??= { version: 1, platform: "cloudflare", name, tz, public: false, sites: [] };
+  c.name = name;
+  c.tz = tz;
+  if (flags.public !== undefined) c.public = flags.public === true || flags.public === "true";
+  c.mode = local ? "local" : "deploy";
+  if (local) c.local = { port: +(flags.port ?? c.local?.port ?? 8787) };
+  else delete c.local;
+  if (site && !c.sites.some((s) => s.site === site)) c.sites.push({ site, route: null });
+  say(`humble ${VERSION}: ${fresh ? "installing" : adding ? `adding ${site}` : "updating"} in ${local ? "local wrangler dev" : "your Cloudflare account"} (${c.sites.map((s) => s.site).join(", ")}; times in ${tz})`);
+
+  // ---- login + routes
+  if (!local) {
+    const who = await login(c);
+    c.cloudflare = { ...(c.cloudflare ?? {}), account_id: who.account_id };
+    done(`logged in to Cloudflare${who.email ? " as " + who.email : ""}`);
+    const want = String(flags.route ?? "auto");
+    if (!["auto", "zone", "workers-dev"].includes(want)) fail(2, "bad_route", `--route ${want}?`, "auto, zone or workers-dev.", ["auto", "zone", "workers-dev"]);
+    for (const s of c.sites) {
+      if (s.route && s.route !== "local" && want === "auto") continue; // decided on an earlier run
+      if (want === "workers-dev") { s.route = "workers-dev"; delete s.zone; continue; }
+      const z = await findZone(s.site, who.account_id);
+      if (z.zone) { s.route = "zone"; s.zone = z.zone; done(`${s.site}: zone ${z.zone} is on your account, so the dashboard goes to https://${s.site}/_a/ (same origin as the blog)`); }
+      else if (want === "zone") fail(2, "zone_not_found", `No zone for ${s.site} on this account (${z.why}).`, "Use --route workers-dev, or add the domain to Cloudflare first.");
+      else { s.route = "workers-dev"; delete s.zone; done(`${s.site}: not a zone on this account (${z.why}), so humble runs on workers.dev`); }
+    }
+  } else for (const s of c.sites) s.route = "local";
+
+  // ---- keys, stage, deploy
+  if (!keys.owner) { keys.owner = "hb_owner_" + b64url(24); saveKeys(keys); done("generated the owner key (.humble/keys.json, mode 600)"); }
+  const w = stage(c, keys);
+  if (local) {
+    await runLocal(c, w);
+    done(`running locally at http://localhost:${c.local.port}/_a/ (wrangler dev; data in .humble/state)`);
+  } else {
+    step("deploying (wrangler deploy)…");
+    const url = deployCloud(c, keys, w);
+    if (url) c.cloudflare.workers_dev = url;
+    done(flags["dry-run"] ? "dry run: the Worker builds (nothing uploaded)" : `deployed Worker ${c.name}${url ? " (" + url + ")" : ""}`);
+  }
+  saveConfig(c);
+  if (flags["dry-run"]) return { c, keys, dry: true };
+  await waitHealthy(c);
+  const made = await ensureReadToken(c, keys);
+  done(made ? "made a read-only key for agents" : "kept the read-only key for agents");
+  return { c, keys };
+}
+
+async function snippetStep(c, sites) {
+  const out = [];
+  for (const site of sites) {
+    const snippet = snippetFor(c, site);
+    const row = { site, snippet, patched: null };
+    const entry = c.sites.find((x) => x.site === site);
+    let file = typeof flags.patch === "string" ? flags.patch : entry?.patched_file && existsSync(resolve(DIR, entry.patched_file)) ? entry.patched_file : null;
+    out.push(row);
+    if (flags["no-patch"]) continue;
+    if (!file && INTERACTIVE && sites.length === 1) {
+      const cands = headCandidates();
+      if (cands.length) {
+        say(`\nFound a layout with </head>: ${cands[0].file}${cands.length > 1 ? ` (also: ${cands.slice(1, 3).map((x) => x.file).join(", ")})` : ""}`);
+        const a = INTERACTIVE ? String(await ask(`Add the snippet to ${cands[0].file}? (Y/n, or type another path)`, "")).trim() : "";
+        file = !a || /^y/i.test(a) ? cands[0].file : /^n/i.test(a) ? null : a;
+      }
+    }
+    if (file) { row.patched = { file, result: patchFile(file, snippet, site) }; entry.patched_file = file; }
+  }
+  saveConfig(c);
+  return out;
+}
+
+function summary(c, keys, snippets, agent) {
+  const sites = c.sites.map((s) => ({ site: s.site, route: s.route, dashboard: dashboardUrl(c, s.site), owner_link: dashboardUrl(c, s.site, keys.owner),
+    snippet: snippetFor(c, s.site), ...(snippets?.find((x) => x.site === s.site)?.patched ? { patched: snippets.find((x) => x.site === s.site).patched } : {}) }));
+  return { platform: c.platform, mode: c.mode, worker: c.name, tz: c.tz, sites,
+    mcp: { url: mcpUrl(c), read_token: keys.read?.token ?? null, registered: agent ?? null, commands: keys.read ? agentCommands(c, keys.read.token) : null },
+    ...(c.mode === "local" ? { local_note: "Local trial: the snippet points at localhost. Deploy with `npx humble init --deploy`; it replaces the snippet in the patched file." } : {}),
+    llms_txt: apiBase(c) + "llms.txt", config_file: relative(process.cwd(), join(DIR, CONFIG)) || CONFIG, keys_file: relative(process.cwd(), keysPath()) };
+}
+
+function printHuman(s, c) {
+  say("");
+  for (const x of s.sites) {
+    say(`${x.site}`);
+    if (x.patched) say(`  snippet: ${x.patched.result === "present" ? "already in" : "added to"} ${x.patched.file}`);
+    else { say("  Add this line to every page, before </head>:"); say(`    ${x.snippet}`); }
+    say(`  Your dashboard (this link holds your owner key: keep it private, it is saved in this browser once opened):`);
+    say(`    ${x.owner_link}`);
+  }
+  say("");
+  if (s.mcp.registered?.registered) say(`Claude Code: humble is connected (MCP "humble", read-only). Ask it: "How did my blog do this week?"`);
+  else {
+    say(`Connect an agent (read-only key):`);
+    for (const k of ["claude_code", "codex", "gemini_cli"]) say(`  ${k}: ${s.mcp.commands[k]}`);
+    say(`  others: npx humble connect --print`);
+  }
+  if (c.mode === "local") say(`\nLocal trial: stop with \`npx humble stop\` (data stays in .humble/state). To go live: \`npx humble init --deploy\`.`);
+}
+
+async function cmdInit({ adding } = {}) {
+  const t0 = Date.now();
+  const { c, keys, dry } = await setupInstall({ adding });
+  if (dry) return Object.assign(result, { ok: true, dry_run: true, config_file: CONFIG, worker_dir: join(STATE, "worker") });
+  const sites = adding ? [normHost(adding)] : c.sites.map((s) => s.site);
+  const snippets = await snippetStep(c, sites);
+  let agent = null;
+  const which = String(flags.agent ?? (adding ? "none" : "auto"));
+  if (which === "auto" || which === "claude") {
+    agent = registerClaude(c, keys.read.token);
+    if (agent.registered) done("connected Claude Code (MCP \"humble\", user scope) and installed the humble skill");
+    else if (which === "claude") warn(`Claude Code not connected: ${agent.why}`);
+  }
+  const s = summary(c, keys, snippets, agent);
+  Object.assign(result, s);
+  if (!JSON_OUT) printHuman(s, c);
+  // ---- the first view
+  const wait = flags["no-wait"] ? 0 : flags.wait !== undefined ? +flags.wait : JSON_OUT || !INTERACTIVE ? 0 : 600;
+  result.setup_s = Math.round((Date.now() - t0) / 100) / 10;
+  if (wait > 0) {
+    say("");
+    const hit = await waitFirstView(c, keys, wait);
+    result.first_view = hit;
+    result.first_view_s = hit ? Math.round((Date.now() - t0) / 100) / 10 : null;
+    if (hit) done(`first view counted on ${hit.site}${hit.path ? " (" + hit.path + ")" : ""}: humble is live.`);
+    else { warn(`no view yet after ${wait} s. Check the snippet is on the live pages, then: npx humble wait`); throw new Exit(5, { code: "no_first_view", message: `No view within ${wait} s.`, hint: "Deploy the blog with the snippet, open a page, then run `npx humble wait`." }); }
+  } else result.next = ["Put the snippet on the live pages (deploy the blog).", "Open a page, then run `npx humble wait --timeout 120` to confirm the first view."];
+  result.ok = true;
+}
+
+async function cmdWait() {
+  const c = need();
+  const keys = loadKeys();
+  const t = +(flags.timeout ?? 300);
+  const hit = await waitFirstView(c, keys, t);
+  if (!hit) throw new Exit(5, { code: "no_first_view", message: `No view within ${t} s.`, hint: "Is the snippet on the live page? Ad blockers and localhost are not counted (local mode: the snippet has data-allow-local)." });
+  done(`first view counted on ${hit.site}${hit.path ? " (" + hit.path + ")" : ""}`);
+  Object.assign(result, { ok: true, first_view: hit });
+}
+
+function need() {
+  const c = loadConfig();
+  if (!c) fail(2, "no_install", `No ${CONFIG} in ${DIR}.`, "Run `npx humble init` first (or pass --dir to the install folder).");
+  return c;
+}
+
+async function cmdConnect() {
+  const c = need();
+  const keys = loadKeys();
+  if (!keys.owner) fail(2, "no_keys", "No owner key in .humble/keys.json.", "Run `npx humble init` in the install folder.");
+  await ensureReadToken(c, keys);
+  const cmds = agentCommands(c, keys.read.token);
+  let agent = null;
+  if (!flags.print) {
+    agent = registerClaude(c, keys.read.token);
+    if (agent.registered) done("connected Claude Code (MCP \"humble\", user scope) and installed the humble skill");
+    else warn(`Claude Code not connected: ${agent.why}`);
+  }
+  if (!JSON_OUT) for (const [k, v] of Object.entries(cmds)) say(`${k}:\n  ${v}`);
+  Object.assign(result, { ok: true, mcp: { url: mcpUrl(c), registered: agent, commands: cmds } });
+}
+
+async function cmdToken() {
+  const c = need();
+  const keys = loadKeys();
+  const sub = pos[0] ?? "list";
+  if (sub === "list") {
+    const r = await api(c, "tokens", { key: keys.owner });
+    if (r.status !== 200) fail(4, "api_failed", `HTTP ${r.status}`, r.json?.hint ?? "");
+    if (!JSON_OUT) for (const t of r.json.tokens) say(`${t.id}  ${t.name.padEnd(12)} ${t.revoked ? "revoked " + t.revoked : "live"}  created ${t.created}${t.last_used ? "  last used " + t.last_used : ""}`);
+    return Object.assign(result, { ok: true, tokens: r.json.tokens });
+  }
+  if (sub === "create") {
+    const r = await api(c, "tokens", { key: keys.owner, method: "POST", body: { name: String(flags.name ?? "agent") } });
+    if (r.status !== 201) fail(4, "api_failed", `HTTP ${r.status}`, r.json?.hint ?? "");
+    say(`read-only key ${r.json.id} (${r.json.name}); shown once:\n  ${r.json.token}`);
+    return Object.assign(result, { ok: true, token: r.json });
+  }
+  if (sub === "revoke") {
+    const id = pos[1];
+    if (!id) fail(2, "id_required", "Which token?", "npx humble token list shows the ids.");
+    const r = await api(c, "tokens/" + id, { key: keys.owner, method: "DELETE" });
+    if (r.status !== 200) fail(4, r.json?.code ?? "api_failed", r.json?.message ?? `HTTP ${r.status}`, r.json?.hint ?? "");
+    if (keys.read?.id === id) { delete keys.read; saveKeys(keys); }
+    done(`revoked ${id} (agents using it stop within a minute)`);
+    return Object.assign(result, { ok: true, revoked: id });
+  }
+  fail(2, "bad_subcommand", `token ${sub}?`, "list, create [--name N] or revoke <id>.", ["list", "create", "revoke"]);
+}
+
+async function cmdStatus() {
+  const c = need();
+  const keys = loadKeys();
+  const sites = [];
+  let reachable = false;
+  try { reachable = (await api(c, "health")).status === 200; } catch {}
+  for (const s of c.sites) {
+    let rt = null;
+    if (reachable) try { rt = (await api(c, "v1/realtime", { key: keys.owner, site: s.site })).json; } catch {}
+    sites.push({ site: s.site, route: s.route, dashboard: dashboardUrl(c, s.site), reading_now: rt?.visitors ?? null });
+  }
+  if (!JSON_OUT) { say(`${c.name} (${c.mode === "local" ? "local" : "Cloudflare"}): ${reachable ? "up" : "NOT reachable at " + apiBase(c)}`); for (const s of sites) say(`  ${s.site}: ${s.dashboard}${s.reading_now !== null ? `  (${s.reading_now} reading now)` : ""}`); }
+  Object.assign(result, { ok: reachable, reachable, sites, mcp: { url: mcpUrl(c) } });
+  if (!reachable) throw new Exit(4, { code: "not_reachable", message: `No answer from ${apiBase(c)}api/health.`, hint: c.mode === "local" ? "Run `npx humble init` again to restart the local server." : "Re-run `npx humble init` (safe)." });
+}
+
+function cmdLink() {
+  const c = need();
+  const keys = loadKeys();
+  const links = c.sites.map((s) => ({ site: s.site, owner_link: dashboardUrl(c, s.site, keys.owner) }));
+  if (!JSON_OUT) for (const l of links) say(`${l.site}: ${l.owner_link}`);
+  Object.assign(result, { ok: true, links });
+}
+
+function cmdSnippet() {
+  const c = need();
+  const site = pos[0] ? normHost(pos[0]) : c.sites[0].site;
+  const sn = snippetFor(c, site);
+  if (typeof flags.patch === "string") result.patched = { file: flags.patch, result: patchFile(flags.patch, sn, site) };
+  if (!JSON_OUT) say(result.patched ? `${result.patched.result === "present" ? "already in" : "added to"} ${flags.patch}` : sn);
+  Object.assign(result, { ok: true, site, snippet: sn });
+}
+
+function cmdStop() {
+  const stopped = stopLocal();
+  done(stopped ? "stopped the local server" : "no local server was running");
+  Object.assign(result, { ok: true, stopped });
+}
+
+const HELP = `humble ${VERSION}: cookieless analytics in your own Cloudflare account
+
+  npx humble init                 install (asks only for the site's hostname), deploy, keys, snippet, agent, wait for the first view
+  npx humble add-site <host>      count one more site with the same install
+  npx humble connect [--print]    register the read-only MCP with Claude Code (or print the commands for other agents)
+  npx humble wait [--timeout S]   wait until the first view is counted
+  npx humble status | link | snippet [host] [--patch FILE]
+  npx humble token list | create [--name N] | revoke <id>
+  npx humble stop                 stop the local server (--local installs)
+
+init flags: --site H  --tz Zone  --name humble  --route auto|zone|workers-dev  --account ID  --public
+            --patch FILE | --no-patch  --agent auto|claude|none  --wait S | --no-wait  --local [--port 8787] | --deploy  --dry-run
+every command: --yes (no questions)  --json (one JSON object on stdout)  --dir PATH (the install folder, default .)
+Exit codes: 0 ok, 2 needs an argument, 3 missing prerequisite (login), 4 a step failed, 5 no first view in time.
+Contract: docs/INSTALL-CONTRACT.md · for agents: llms.txt next to the dashboard (/_a/llms.txt)`;
+
+async function main() {
+  try {
+    if (flags.help || cmd === "help") { say(HELP); result.ok = true; result.help = HELP; }
+    else if (cmd === "init") await cmdInit();
+    else if (cmd === "add-site") { if (!pos[0]) fail(2, "site_required", "Which site?", "npx humble add-site blog2.example.com"); need(); await cmdInit({ adding: pos[0] }); }
+    else if (cmd === "connect") await cmdConnect();
+    else if (cmd === "wait") await cmdWait();
+    else if (cmd === "token") await cmdToken();
+    else if (cmd === "status") await cmdStatus();
+    else if (cmd === "link") cmdLink();
+    else if (cmd === "snippet") cmdSnippet();
+    else if (cmd === "stop") cmdStop();
+    else fail(2, "unknown_command", `Unknown command ${cmd}.`, "npx humble help", ["init", "add-site", "connect", "wait", "status", "link", "snippet", "token", "stop"]);
+    if (JSON_OUT) process.stdout.write(JSON.stringify(result, null, 1) + "\n");
+    process.exit(result.ok ? 0 : 4);
+  } catch (e) {
+    const code = e instanceof Exit ? e.exitCode : 4;
+    const err = e instanceof Exit ? e.err : { code: "internal", message: String(e?.stack ?? e).slice(0, 800), hint: "Re-running is safe. If it repeats, report it with this message." };
+    if (JSON_OUT) process.stdout.write(JSON.stringify({ ...result, ok: false, error: err }, null, 1) + "\n");
+    else { say(`✗ ${err.message}`); if (err.hint) say(`  ${err.hint}`); if (err.valid_values) say(`  valid: ${err.valid_values.join(", ")}`); }
+    process.exit(code);
+  }
+}
+main();

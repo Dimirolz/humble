@@ -6,6 +6,7 @@ import { METRICS, PERIODS, type Metric, delta, fmt, label, value } from "./forma
 import { Figure } from "./parts/Chart.tsx";
 import { TopList, type ListDef } from "./parts/TopList.tsx";
 import { MoreDialog } from "./parts/MoreDialog.tsx";
+import { FirstRun } from "./parts/FirstRun.tsx";
 
 const api = adapter();
 const LISTS: ListDef[] = [
@@ -53,6 +54,7 @@ export function App() {
   const [busy, setBusy] = createSignal(true);
   const [error, setError] = createSignal<string>();
   const [cfg, setCfg] = createSignal<Config>();
+  const [arrived, setArrived] = createSignal(false); // the first run saw its first view
   const [rt, setRt] = createSignal<Realtime>();
   const [rtOpen, setRtOpen] = createSignal(false);
   const [more, setMore] = createSignal<{ dim: Dim; title: string; total: number; opener: HTMLElement }>();
@@ -135,6 +137,7 @@ export function App() {
   const shown = () => PERIODS.find((x) => x.id === ov.p)!;
   const prevName = () => shown().prev + (ov.p === "today" && ov.v?.range.partial ? " at this time" : "");
   const empty = () => ov.v && !ov.v.totals.visitors && !ov.v.totals.pageviews;
+  const firstRun = () => !busy() && empty() && !q().filters.length && !arrived() && !!cfg()?.no_data_yet;
   const inPeriod = () => (ov.p === "today" ? "today" : `in the ${shown().cur.toLowerCase()}`);
   const online = () => rt()?.visitors ?? 0;
 
@@ -183,7 +186,11 @@ export function App() {
           <button type="button" class="btn" onClick={load}>Retry</button>
         </div>
       </Show>
-      <Show when={!busy() && empty()}>
+      {/* v0.5 first run: a site that has never logged a view shows the snippet, a live wait and the agent */}
+      <Show when={firstRun() ? cfg() : undefined}>
+        {(c) => <FirstRun api={api} site={c().site} onLive={setRt} onArrived={() => { setArrived(true); load(); }} />}
+      </Show>
+      <Show when={!busy() && empty() && !firstRun()}>
         <div class="banner" role="status">
           <Show when={q().filters.length} fallback={<p>No visitors {inPeriod()} yet. If the site is new, check that the tracker script is on your pages.</p>}>
             <p>No visitors match these filters {inPeriod()}.</p>

@@ -20,6 +20,8 @@ Each answer is one Worker request + one DO request (a bad request is a 400 from 
 **One request per screen change.** On CF Free each call costs a Worker request plus a DO request out of the
 same ~100k/day budget that ingest uses. So:
 - `overview` returns tiles, both series and all ten top-10 lists at once;
+- the overview's `config` adds `no_data_yet: true` while the site has never logged a view (v0.5 first-run screen; free:
+  the DO's log head); `GET /api/v1/config` never carries it;
 - the overview also carries `config` and, with `rt: true`, the first `realtime` numbers: a cold load is one
   request (index.html starts it before the JS has loaded);
 - `etag`: the overview's answer has one; sent back as `have`, the answer is `{etag, same: true}` (plus the

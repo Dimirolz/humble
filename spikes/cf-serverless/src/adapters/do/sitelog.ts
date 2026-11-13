@@ -383,7 +383,8 @@ export class SiteLog {
     }
     const plan = planOverview(site, tz, nowUs, req.q);
     const r = await this.query(site, plan.queries, { rt: req.rt ? { now: nowUs } : undefined, combined: { hashOf: combinedEtag, haveAll: req.have } });
-    const head = { etag: r.etag, config: configOf(site, tz, nowUs), ...(r.rt ? { realtime: realtimeOf(r.rt) } : {}), stats: r.stats };
+    // no_data_yet (v0.5 first run): nothing was ever logged for this site; free, the log head is in memory
+    const head = { etag: r.etag, config: { ...configOf(site, tz, nowUs), ...(this.st.lastId() ? {} : { no_data_yet: true as const }) }, ...(r.rt ? { realtime: realtimeOf(r.rt) } : {}), stats: r.stats };
     if (r.etag === req.have) return { ...head, same: true };
     return { ...head, ...plan.assemble(r.results.map((x) => x.rows ?? [])) };
   }

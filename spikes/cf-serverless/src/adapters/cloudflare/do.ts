@@ -12,7 +12,7 @@ import { DurableObject, RpcTarget } from "cloudflare:workers";
 import wasm from "../../../core/hbcore.wasm";
 import { Core, OP, CoreError } from "../../core/wasm.ts";
 import { Engine, type Facts } from "../../core/engine.ts";
-import { handle, OBJECT_HEADERS, CACHE_PUT, parseRange, parseQueryBody, queryBySite, BadRequest, clientError, denied, privatize, type Platform } from "../../core/http.ts";
+import { handle, OBJECT_HEADERS, CACHE_PUT, parseRange, parseQueryBody, queryBySite, BadRequest, clientError, denied, privatize, PUBLIC_PATHS, type Platform } from "../../core/http.ts";
 import type { Query } from "../../core/engine.ts";
 import type { ServeOpts } from "../../core/serve.ts";
 import type { Storage, LogRecord, State, DayRow, Versioned, LogPos } from "../../core/interfaces.ts";
@@ -21,6 +21,8 @@ import { SiteLog } from "../do/sitelog.ts";
 import { fxBlocks, serveFx, type FxItem, type FxWireItem } from "../../core/fx.ts";
 import { D1Storage } from "./d1.ts";
 import type { Env } from "./worker.ts";
+import { TokenStore } from "../do/tokens.ts";
+import { handleAgent, roleOf } from "./agent.ts";
 
 let corePromise: Promise<Core> | null = null;
 const loadCore = () => (corePromise ??= Core.load(wasm as WebAssembly.Module));
@@ -194,6 +196,28 @@ export class SiteLogDO extends DurableObject<Env> {
   async drop(site: string) {
     const sl = await this.#log(site);
     sl.wake();
+  }
+
+  // ---------------------------------------------------------------- read tokens (only in the `~install` object)
+
+  #tokens: TokenStore | null = null;
+  #tok(): TokenStore {
+    const sql = this.ctx.storage.sql;
+    const isSite = this.#sl || (sql.exec("SELECT 1 FROM sqlite_master WHERE name = 'meta'").toArray().length && sql.exec("SELECT 1 FROM meta WHERE k = 'site'").toArray().length);
+    if (isSite) throw new Error("tokens live in the install object, not in a site's");
+    return (this.#tokens ??= new TokenStore(this.ctx.storage.sql as any));
+  }
+  async tokenCreate(id: string, hash: string, name: string) {
+    return this.#tok().create(id, hash, name, Date.now());
+  }
+  async tokenCheck(hash: string) {
+    return this.#tok().check(hash, Date.now());
+  }
+  async tokenList() {
+    return this.#tok().list();
+  }
+  async tokenRevoke(id: string) {
+    return this.#tok().revoke(id, Date.now());
   }
 
   async alarm() {
@@ -402,6 +426,8 @@ async function siteOf(req: Request, url: URL, cfg: Config): Promise<string> {
       if (typeof b.site === "string") return b.site;
     } catch {}
   }
+  // a zone route per site (blog.example/_a/*): the dashboard opened on a site's own origin shows that site
+  if (cfg.sites?.includes(url.hostname)) return url.hostname;
   return cfg.sites?.[0] ?? "";
 }
 
@@ -442,6 +468,7 @@ async function routeDo(req: Request, orig: Request, env: Env, ctx: ExecutionCont
     let site: string;
     try {
       site = core.call(OP.ingest, { ...facts, ts, salt: ZERO_SALT, sites: cfg.sites }).json.site;
+      if (site.startsWith("~")) return json({ ok: false, reason: "BadSite" }, 202); // never the install object
     } catch (e) {
       if (e instanceof CoreError) return json({ ok: false, reason: e.message }, 202);
       throw e;
@@ -457,14 +484,16 @@ async function routeDo(req: Request, orig: Request, env: Env, ctx: ExecutionCont
   }
   if (path === "/api/health") return json({ ok: true, mode: "do", objects: env.OBJECTS === "do" ? "do" : "r2", core: core.call(OP.info, {}).json, testMode: cfg.testMode });
 
+  const agent = await handleAgent(req, url, env, cfg); // MCP, tokens, /api/auth (src/adapters/cloudflare/agent.ts)
+  if (agent) return agent;
   // the access rule (src/core/http.ts `denied`): public = the v1 aggregates only; checked before any object,
-  // cache or storage access
+  // cache or storage access. A read token (v0.5) opens the v1 aggregates too, nothing raw.
   const isObject = path.startsWith("/api/o/");
   const no = denied(req, path, cfg);
-  if (no) return no;
+  if (no && !(PUBLIC_PATHS.has(path) && (await roleOf(req, env, cfg)) === "read")) return no;
   const site = await siteOf(req, url, cfg);
   // never wake (or create) an object for a site outside the allow-list: the v1 reads are public on a public dashboard
-  if (!site || (cfg.sites && !cfg.sites.includes(site))) return json({ error: site ? "unknown site" : "site required" }, 400);
+  if (!site || site.startsWith("~") || (cfg.sites && !cfg.sites.includes(site))) return json({ error: site ? "unknown site" : "site required" }, 400);
 
   if (path === "/api/compact" && req.method === "POST") {
     const now = cfg.testMode && url.searchParams.has("now") ? +url.searchParams.get("now")! : undefined;

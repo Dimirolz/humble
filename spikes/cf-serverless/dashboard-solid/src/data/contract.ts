@@ -44,7 +44,7 @@ export interface Overview {
 
 export interface Realtime { visitors: number; pages: Row[] } // last 5 minutes
 
-export interface Config { site: string; tz: string; today: string }
+export interface Config { site: string; tz: string; today: string; /** in the overview's config only: the site has never logged a view (the first-run screen) */ no_data_yet?: true }
 
 export interface Adapter {
   config(): Promise<Config>;

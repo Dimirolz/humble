@@ -1,0 +1,138 @@
+# The install contract (v0.5)
+
+What a user and their agent can count on, on **every** platform humble runs on: Cloudflare now, Vercel and Netlify
+next, a self-hosted Rust server later. One page, so that each adapter implements the same experience. Parts marked
+**[platform]** differ per platform; everything else is identical. Implemented for Cloudflare in `cli/humble.mjs`
+(installer), `src/core/mcp.ts` (MCP, platform-neutral), `src/adapters/cloudflare/agent.ts` (keys and routes on CF),
+`dashboard-solid/src/parts/FirstRun.tsx` (first run).
+
+## Shape
+- humble runs in the **owner's own account**. There are no user accounts and no humble-hosted service.
+- **One install counts many sites.** The sites share one Worker/server, one owner key and one MCP endpoint.
+- The **dashboard lives at `<site>/_a/`**, same origin as the blog. **[platform]** where the platform cannot serve
+  the blog's own domain, at `<install-host>/_a/?site=<site>` instead (Cloudflare: `<name>.<account>.workers.dev`
+  when the domain is not a zone on the account).
+- **Access is a key, not a login.** There are no passwords, sessions or cookies.
+
+## 1. Commands
+```
+npx humble init                     install or update; asks only for the site's hostname
+npx humble add-site <host>          one more site in the same install
+npx humble connect [--print]        register the read-only MCP with the user's agent (or print the commands)
+npx humble wait [--timeout S]       until the first view is counted
+npx humble status | link | snippet [host] [--patch FILE] | token list|create|revoke <id> | stop
+```
+- **Same flags everywhere:** `--yes` (no questions), `--json` (one JSON object on stdout, progress on stderr),
+  `--dir PATH`. For init: `--site`, `--tz` (default: the machine's zone), `--patch FILE`, `--no-patch`,
+  `--agent auto|claude|none`, `--wait S` / `--no-wait`, `--local` (a trial on localhost), `--deploy` (local trial to live).
+- **Exit codes:** 0 ok; 2 an argument or answer is missing; 3 a prerequisite is missing (login); 4 a step failed;
+  5 no first view in time. Errors are `{code, message, hint, valid_values?}` in the JSON's `error`.
+- **Idempotent:** every command can be re-run. Keys, the read token and the patched file are kept. A re-run
+  upgrades the deployed code and re-applies the config.
+- **[platform]** what `init` runs underneath. Cloudflare: `wrangler login` (wrangler's own OAuth in the browser, or
+  `CLOUDFLARE_API_TOKEN`), a zone lookup (Zone:Read), `wrangler deploy --secrets-file`. Vercel and Netlify would use
+  their CLIs' logins and deploys. Self-host would write a systemd unit or a single binary plus a reverse-proxy line.
+- **[platform]** route questions. Cloudflare decides by itself: a zone route `<site>/_a/*` when the domain is a
+  zone on the account, else workers.dev (`--route` overrides it).
+
+## 2. Config file
+`humble.json`, in the folder the install was made from (the blog repo is fine), with no secrets, safe to commit:
+```json
+{ "version": 1, "platform": "cloudflare", "name": "humble", "tz": "Europe/Berlin", "public": false, "mode": "deploy",
+  "sites": [{ "site": "blog.example.com", "route": "zone", "zone": "example.com", "patched_file": "src/layouts/Base.astro" }],
+  "cloudflare": { "account_id": "…", "workers_dev": "https://humble.acct.workers.dev" } }
+```
+- Shared keys: `version`, `platform`, `name`, `tz` (IANA; all days are local days in it), `public` (dashboard
+  readable without a key), `sites[].site`, `sites[].patched_file`.
+- **[platform]** `sites[].route` and the platform block (`cloudflare: {account_id, workers_dev}`).
+- `.humble/` holds what must not be committed and ignores itself: `keys.json` (mode 600), the generated deploy
+  folder, logs and the local trial's data.
+
+## 3. Keys
+| key | form | can | where |
+|---|---|---|---|
+| owner key | `hb_owner_<32 base64url>` | everything: dashboard, tokens, admin endpoints | `.humble/keys.json` `owner`; **[platform]** stored as a secret (CF: `DASHBOARD_TOKEN`) |
+| read token | `hb_ro_<id8>_<32 alnum>` | the dashboard API v1 and the MCP tools, read-only; no raw data endpoints, no admin | `.humble/keys.json` `read`; any number, each revocable |
+
+- Read tokens are stored as SHA-256 hashes, created through `POST /_a/api/tokens` (the token is shown once),
+  listed through `GET` (ids, names, created, last_used, revoked; never the secret), and revoked through
+  `DELETE /_a/api/tokens/<id>`. A revoked token stops working within 60 s on every instance (at once on the instance that revoked it).
+- **[platform]** where the hashes live. Cloudflare: the SQLite of a dedicated Durable Object (`~install`).
+  Self-host: the server's SQLite. Vercel/Netlify: their KV or blob store.
+- A key travels as `Authorization: Bearer <key>`, or as `?key=` for URL-only MCP clients, or in the dashboard
+  link's `#token=` fragment (a fragment never reaches a server log; the dashboard moves it to localStorage).
+
+## 4. URLs (`<base>` = `https://<site>/_a/`)
+| URL | what | auth |
+|---|---|---|
+| `<base>` | the dashboard (`?site=` picks a site; default: the site whose domain it is on, else the first) | owner key or read token (none if `public`) |
+| `<base>script.js` | the tracker (~0.6 KB gz) | none |
+| `<base>api/event` | ingest (POST from the tracker) | none |
+| `<base>api/v1/*` | the dashboard API (dashboard-solid/CONTRACT.md) | owner or read |
+| `<base>api/mcp` | MCP (section 7) | read or owner for tools; none for initialize / tools/list |
+| `<base>api/auth` | `{role, sites, tz}` for the key sent | the key |
+| `<base>api/tokens[/<id>]` | read tokens | owner |
+| `<base>api/health` | liveness | none |
+| `<base>llms.txt`, `<base>skill.md` | the guide for users' agents, the agent skill | none (static) |
+
+## 5. Snippet
+```html
+<script defer src="/_a/script.js" data-site="blog.example.com"></script>
+```
+- One line before `</head>` on every page. `src` is root-relative when the dashboard shares the blog's domain,
+  else absolute (`https://humble.acct.workers.dev/_a/script.js`).
+- `data-site` is the hostname as configured. Optional attributes: `data-dnt` (respect DNT/GPC), `data-api`,
+  `data-allow-local` (count localhost; only the local trial's snippet carries it).
+- `init --patch FILE` (or interactively, the best `</head>` file found) inserts it. A re-run reports `present`,
+  or replaces an older humble line for the same site (`updated`, e.g. after moving from the local trial to live).
+- The same snippet on every platform. Only the `src` host differs **[platform]**.
+
+## 6. First-run screen
+A dashboard whose site has never logged a view (the overview's `config.no_data_yet`; no filters set) shows, in the
+place of the usual empty banner (which stays for a quiet period of a site that has had views):
+- the snippet for this site with a **Copy** button;
+- "**Waiting for the first view…**". It polls realtime every 5 s while visible (every 30 s after 15 min) and flips
+  to "**First view counted** /path" when the first view arrives. The header's "reading now" changes in the same
+  frame, and 1.5 s later the normal overview replaces the block;
+- "**Connect your agent**": `npx humble connect`, the MCP URL, and the `llms.txt` link.
+The installer prints the same three things and then waits for the first view itself (interactive mode).
+
+## 7. How an agent connects
+- **MCP**, streamable HTTP, stateless, answers are JSON (no SSE, no session id): `POST <base>api/mcp`.
+- Tools (read-only): `sites`, `overview` (always with the previous period and the change), `list`, `realtime`,
+  `export_day`. Answers are small named JSON (no positional arrays, lists capped at 10 by default). Every answer
+  names `site` and `tz`, and the dates are resolved into local `from`/`to`. Tool errors are `isError` results with
+  `{code, message, hint, valid_values}`. `initialize`, `tools/list` and `ping` never touch storage.
+- `init`/`connect` register it with Claude Code (`claude mcp add --transport http --scope user humble <url>
+  --header "Authorization: Bearer <read token>"`) and install the skill (`~/.claude/skills/humble/SKILL.md`).
+  For other agents, `connect --print` prints the commands for Codex (`codex mcp add … --bearer-token-env-var`),
+  Gemini CLI (`gemini mcp add --transport http … --header`), VS Code (`code --add-mcp {…}`), Cursor
+  (`~/.cursor/mcp.json`), and the URL form `…/api/mcp?key=<read token>` for claude.ai / ChatGPT connectors.
+- An agent that installs humble follows `llms.txt` (`<base>llms.txt`; `agent/llms.txt` in the repo). The skill
+  (`agent/skill/SKILL.md`) gives the reading rules: compare before concluding, the small-numbers caveat, per-day
+  visitors, bots.
+- **The same on every platform.** Only `<base>` differs.
+
+## 8. Data export format
+- **One day, aggregated** (MCP `export_day`; format `humble-day/1`):
+  `{format, site, tz, date, from, to, complete, totals{visitors,pageviews,sessions,bounce_rate_pct,avg_visit_s,events},
+  hours[24]{hour,visitors,pageviews}, lists{<dim>: [{key,visitors,pageviews,events}]}, distinct_keys{<dim>: n}, truncated}`.
+  `from`/`to` are local times with the UTC offset; `complete` is false for today.
+- **One day, raw** (`GET <base>api/v1/export?day=YYYY-MM-DD`, owner key; built by the v0.5 dash track): NDJSON,
+  one event per line. The fields this contract asks for are `ts` (local ISO time with offset), `type`
+  (`pageview`|`event`), `path`, `host`, `ref_host`, `ref_path`, `utm_source`, `utm_medium`, `utm_campaign`,
+  `utm_content`, `utm_term`, `country`, `city`, `browser`, `browser_version`, `os`, `os_version`, `device`,
+  `event`, `props` (JSON), `visitor` (the day's visitor hash, hex, which rotates daily; not a person id). Empty
+  strings are omitted.
+- Both are the same on every platform, so a user can move between adapters by re-importing raw days.
+
+## Platform differences (summary)
+| | Cloudflare (now) | Vercel / Netlify (next) | Rust self-host (later) |
+|---|---|---|---|
+| login | `wrangler login` / API token | `vercel login` / `netlify login` | none (your server) |
+| deploy | `wrangler deploy` (Worker + one SQLite DO per site) | their deploy; storage in their KV/Blob/Postgres | a binary + unit; reverse proxy `/_a/*` |
+| same-origin `/_a/` | zone route if the domain is a zone on the account, else workers.dev | rewrites in the blog's own project (same origin by default) | proxy rule in the blog's server |
+| owner key | Worker secret `DASHBOARD_TOKEN` | project env var | config file / env |
+| read-token store | `~install` DO SQLite | KV / DB table | SQLite |
+| compute | in the site's DO | in the function (or the browser compute build) | in-process |
+| local trial | `wrangler dev` (`--local`) | `vercel dev` / `netlify dev` | the binary itself |

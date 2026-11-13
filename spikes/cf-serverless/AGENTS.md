@@ -7,6 +7,22 @@ one SQLite Durable Object per site, no D1/R2/cron; dashboard and tracker are sta
 The v0.2 D1 mode (`wrangler.d1.jsonc`) is what `npm run setup` / `npm run dev` / DEPLOY.md use. Malformed or unknown-site API
 requests return 400 (`BadRequest`/`clientError` in src/core/http.ts), never 500.
 
+## Installing humble for a user (v0.5): `cli/`, not `npm run setup`
+If you are an agent installing humble on someone's blog, follow `agent/llms.txt` (also `cli/README.md`): `npx humble init
+--site <host> --yes --json [--patch FILE] [--local]`. The `npm run setup` flow below is the developers' v0.2 D1 path.
+- `cli/humble.mjs`: the installer (init, add-site, connect, wait, status, link, snippet, token, stop); `cli/pack.mjs`
+  builds `cli/humble-0.5.0.tgz` (runtime copied into `cli/runtime/`). Contract for every platform: `docs/INSTALL-CONTRACT.md`.
+- The agent door: `src/core/mcp.ts` (platform-neutral MCP: tools sites/overview/list/realtime/export_day),
+  `src/adapters/cloudflare/agent.ts` (`/_a/api/mcp`, `/_a/api/auth`, `/_a/api/tokens`; read-token check with a per-isolate
+  cache), `src/adapters/do/tokens.ts` (token hashes in the DO named `~install`; `~` names are never sites).
+  `agent/llms.txt` + `agent/skill/SKILL.md` are served as `/_a/llms.txt`, `/_a/skill.md`.
+- First run: `dashboard-solid/src/parts/FirstRun.tsx` (empty site: snippet, copy, live wait, connect your agent).
+- Checks: `node scripts/agent-test.mjs http://127.0.0.1:PORT/_a test-token` against a fresh test-mode worker (SITES a.test,b.test,
+  TZ Asia/Tbilisi, DASHBOARD_TOKEN test-token; it assumes empty state), `python3 -I scripts/agent-mutants.py WORKDIR [PORT]`;
+  proofs in `cli/proof/` (run.py: pty install + asciicast; browser.mjs: first-run flip). Headless Chrome's UA is
+  dropped as a bot: override it when a proof needs a counted view. `claude mcp add --scope user` writes to
+  `$CLAUDE_CONFIG_DIR` if set: give tests a throwaway one.
+
 ## Local run (no Cloudflare account; non-interactive)
 ```sh
 npm ci
