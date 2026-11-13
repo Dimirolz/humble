@@ -4,8 +4,8 @@
 //
 // Rules, per hit:
 //   1. a non-empty utm_medium decides: MEDIUM below, else Referral (somebody tagged a link);
-//   2. otherwise the referrer host (lower case, "www." / "m." dropped): AI assistants, Email, Search, Social by the
-//      lists below (exact host or a subdomain of it; Google/Yandex/... on any country domain), else Referral;
+//   2. otherwise the referrer host (lower case): AI assistants, Email, Search, Social by the lists below (the host or
+//      any subdomain of it, so www./m./l. need no rule; Google/Yandex/... on any country domain), else Referral;
 //   3. no utm_medium and no referrer host: Direct.
 // How the list is counted (the known over-count): the core counts visitors per list row, per day, and one reader can
 // have hits in several rows (two referrers in a day). Channels add those rows up, so a reader who came from Google
@@ -39,7 +39,6 @@ const SOCIAL = ["facebook.com", "fb.com", "instagram.com", "t.co", "twitter.com"
   "quora.com", "lobste.rs", "tumblr.com", "snapchat.com", "tildes.net", "lemmy.world", "weibo.com", "xing.com", "habr.com", "dev.to", "producthunt.com"];
 const PIN_RE = /(^|\.)pinterest\.[a-z]{2,3}(\.[a-z]{2})?$/;
 
-const norm = (h: string) => h.toLowerCase().replace(/^(www|m|l|lm|old|out|mobile)\./, "");
 const inList = (h: string, list: string[]) => list.some((d) => h === d || h.endsWith("." + d));
 
 /** the channel of a hit with this utm_medium ("" = none) */
@@ -52,7 +51,7 @@ export function channelOfMedium(medium: string): Channel {
 /** the channel of a hit without utm_medium, by its referrer host ("" = Direct) */
 export function channelOfHost(host: string): Channel {
   if (!host) return "Direct";
-  const h = norm(host);
+  const h = host.toLowerCase();
   if (inList(h, AI)) return "AI assistants";
   if (inList(h, EMAIL) || /^(web)?mail\./.test(h)) return "Email";
   if (inList(h, SEARCH) || SEARCH_RE.test(h)) return "Search";

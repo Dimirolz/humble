@@ -12,6 +12,7 @@
 // --flush-crash (the WAL write fails) lose the pending requests: then only the counting invariant is
 // checked, i.e. events counted = events acknowledged (none lost after an ack, none counted twice).
 import { parseOverview, parseList, parseExport, localDate, V1Error } from "../src/core/v1.ts";
+import { channelsCheck } from "./channels-check.ts";
 import { readFileSync, writeFileSync } from "node:fs";
 import { Core } from "../src/core/wasm.ts";
 import { runQueries, storageSource, currentDayRollup } from "../src/core/engine.ts";
@@ -336,6 +337,8 @@ writeFileSync(outf, JSON.stringify(out));
 // `v1-ref.mjs compare`
 let v1NotSame = 0, v1Cases = 0;
 if (rest.includes("--v1")) {
+  const chBad = channelsCheck(); // the table itself (the reference shares it, so the differential cannot see it)
+  if (chBad.length) throw new Error("channels table: " + chBad.join("; "));
   const cases = JSON.parse(readFileSync(sarg("--v1", ""), "utf8"));
   const res: any[] = [];
   for (const c of cases) {
@@ -363,8 +366,18 @@ if (rest.includes("--v1")) {
   // visitor ids, pageviews, events) and be in time order: the export decodes the stored records apart from the core
   const nx = +sarg("--export", "0");
   let xBad = 0, xEv = 0;
-  for (const [k, c] of cases.filter((c: any) => c.kind === "overview").slice(0, nx).entries()) {
-    const day = localDate(c.now - (k % 5) * 86_400e6, c.tz);
+  // the case days, plus the last 3 days with data of each site (the log tail lives there: records not yet in a segment)
+  const xdays: { site: string; tz: string; now: number; day: string }[] = cases.filter((c: any) => c.kind === "overview").slice(0, nx)
+    .map((c: any, k: number) => ({ site: c.site, tz: c.tz, now: c.now, day: localDate(c.now - (k % 5) * 86_400e6, c.tz) }));
+  if (nx) for (const site of new Set<string>(cases.map((c: any) => c.site))) {
+    const c = cases.filter((x: any) => x.site === site).reduce((a: any, b: any) => (b.now > a.now ? b : a));
+    const all = await get(site).v1(site, parseOverview({ period: "all", granularity: "day", now: c.now }, true), c.tz, c.now);
+    const last = [...all.series].reverse().find((p: any) => p.pageviews || p.events);
+    const end = last ? last.t.slice(0, 10) : all.range.to;
+    for (let i = 0; i < 3; i++) xdays.push({ site, tz: c.tz, now: c.now, day: localDate(Date.parse(end + "T12:00:00Z") * 1000 - i * 86_400e6, "UTC") });
+  }
+  for (const c of xdays) {
+    const day = c.day;
     const sl = get(c.site);
     const x = await sl.v1(c.site, parseExport(day, String(c.now), true), c.tz, c.now);
     const evs = x.ndjson.split("\n").filter(Boolean).map((l: string) => JSON.parse(l));
@@ -374,8 +387,8 @@ if (rest.includes("--v1")) {
       && evs.filter((e: any) => e.type === "event").length === o.totals.events && evs.every((e: any, i: number) => i === 0 || evs[i - 1].ts <= e.ts);
     if (!ok) xBad++;
   }
-  if (nx) console.error(JSON.stringify({ export_days: nx, export_events: xEv, export_bad: xBad }));
-  if (xBad) throw new Error(`export: ${xBad} of ${nx} days do not add up to the day's totals`);
+  if (nx) console.error(JSON.stringify({ export_days: xdays.length, export_events: xEv, export_bad: xBad }));
+  if (xBad) throw new Error(`export: ${xBad} of ${xdays.length} days do not add up to the day's totals`);
   if (v1NotSame) throw new Error(`v1: ${v1NotSame} overviews asked again with their etag were not "same" (or a wrong etag was)`);
 }
 // block cache: every entry was computed from segments that are still live in its day (commit evicts)

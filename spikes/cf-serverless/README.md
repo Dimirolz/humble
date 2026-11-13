@@ -387,6 +387,19 @@ DO CPU for long ranges (`/tmp/runs/v05/cpu.mjs`: block cache cleared, then the s
 Far under the DO's 30 s CPU limit. A 12-month view on the 1M-a-year site, Slow 4G: 2.49 s cold (after a cache
 clear), 1.18 s warm; on the blog year 1.30 / 1.20 s.
 
+Gate (rebased on v0.4.1, 04fa88d):
+- do-matrix `matrix: OK`: 40 strict runs, 0 diffs (v1 600 cases × 4 runs); the 2 lossy runs have acked = counted;
+- worker-diff `OK`, 47/47 compares at 0 diffs: v1 vs Go v3 (400 cases incl. the new periods, custom ranges,
+  granularity overrides, channel lists and parts), = `/api/query` 400/400, etag `same` 238/238, 400s 22/22, sites,
+  export 12/12 days = the day totals (no token 401); Chrome through the dashboard's adapter, cold and warm, 0 diffs;
+- access-test (v0.4.1 matrix + `sites` public, `export` owner-only): 4 configs, 0 fails;
+- `core/tests/mutants.py` (HB_TS_ONLY, no Rust in the container): 19 new mutants (periods, buckets, channels, export), all
+  caught (3 after adding `scripts/channels-check.ts` and the tail days to the export check); of the 22 earlier TS
+  mutants 20 caught, the 2 MemoryStorage ones need core-diff, which TS-only mode skips;
+- `scripts/local-proof.sh`: 9 / 3 / 3 / 1, v1 = `/api/query` on every period incl. custom, channels and cities;
+- smoke (`bench/smoke.mjs`, 25 + 20 checks): 45/45 on 1M, 44/44 on production's shape (no non-Direct channel there),
+  plus the site switcher on a 4-site Worker; motion (`bench/record.mjs`, + the "More → 12 months" step) 4/4 runs.
+
 Portability: `channels.ts`, `export.ts` and `v1.ts` are platform-neutral (no CF types): they take query rows and the
 `Storage` interface. On Vercel / Netlify (functions + a KV or Postgres store, no DO), the same plan runs in the
 function; the second channel pass is one more query in the same call, and the export reads the day's segments

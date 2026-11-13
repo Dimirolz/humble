@@ -98,7 +98,7 @@ M = [
  ("ch-medium-ignored", "src/core/channels.ts", "for (const r of mediums) if (r.key !== \"\") add(", "for (const r of []) if (r.key !== \"\") add("),
  ("ch-direct-not-clamped", "src/core/channels.ts", "visitors: Math.max(0, totals.visitors - v)", "visitors: totals.visitors"),
  ("ch-search-before-ai", "src/core/channels.ts", "  if (inList(h, AI)) return \"AI assistants\";\n", ""),
- ("ch-www-kept", "src/core/channels.ts", "const norm = (h: string) => h.toLowerCase().replace(/^(www|m|l|lm|old|out|mobile)\\./, \"\");", "const norm = (h: string) => h.toLowerCase();"),
+ ("ch-subdomain-ignored", "src/core/channels.ts", "list.some((d) => h === d || h.endsWith(\".\" + d))", "list.some((d) => h === d)"),
  ("ch-order-name-desc", "src/core/channels.ts", "b.visitors - a.visitors || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0);", "b.visitors - a.visitors || (a.key < b.key ? 1 : a.key > b.key ? -1 : 0);"),
  ("export-tail-skipped", "src/core/export.ts", "for (const t of snap.tail as LogRecord[]) if (", "for (const t of [] as LogRecord[]) if ("),
  ("export-day-utc", "src/adapters/do/sitelog.ts", "exportEvents(this.core, this.st, site, localMidnight(req.day, tz), localMidnight(addDays(req.day, 1), tz))", "exportEvents(this.core, this.st, site, localMidnight(req.day, \"UTC\"), localMidnight(addDays(req.day, 1), \"UTC\"))"),
