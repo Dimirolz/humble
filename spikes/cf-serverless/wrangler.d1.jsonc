@@ -26,7 +26,7 @@
   "vars": {
     "SITES": "blog.example.com",   // allow-list of data-site values, comma-separated; empty accepts any
     "TZ": "Europe/Berlin",     // dashboard day boundaries (today / 7d / 30d), IANA name
-    "PUBLIC_DASHBOARD": "true", // "true": dashboard + read-only stats API open to anyone; "false": DASHBOARD_TOKEN needed
+    "PUBLIC_DASHBOARD": "true", // "true": the dashboard open to anyone, raw reads still need DASHBOARD_TOKEN (DEPLOY.md); "false": all reads need it
     "PREFIX": "/_a",           // path prefix stripped when served from a zone route
     "PART_EVENTS": "2000",     // N: cut an L0 part at N waiting events ...
     "PART_AGE_MIN": "15",      // ... or T minutes after the last part

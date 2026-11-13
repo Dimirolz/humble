@@ -12,7 +12,7 @@ import { DurableObject, RpcTarget } from "cloudflare:workers";
 import wasm from "../../../core/hbcore.wasm";
 import { Core, OP, CoreError } from "../../core/wasm.ts";
 import { Engine, type Facts } from "../../core/engine.ts";
-import { handle, OBJECT_HEADERS, parseRange, parseQueryBody, queryBySite, BadRequest, clientError, denied, privatize, type Platform } from "../../core/http.ts";
+import { handle, OBJECT_HEADERS, CACHE_PUT, parseRange, parseQueryBody, queryBySite, BadRequest, clientError, denied, privatize, type Platform } from "../../core/http.ts";
 import type { Query } from "../../core/engine.ts";
 import type { ServeOpts } from "../../core/serve.ts";
 import type { Storage, LogRecord, State, DayRow, Versioned, LogPos } from "../../core/interfaces.ts";
@@ -628,7 +628,7 @@ async function serveR2(env: Env, ctx: ExecutionContext, req: Request, key: strin
   const r = (o as any).range as { offset?: number; length?: number; suffix?: number } | undefined;
   if (useCache) ctx.waitUntil((async () => {
     const full = await env.BLOBS!.get(key);
-    if (full) await caches.default.put(ckey.href, new Response(full.body, { headers: { ...headers, "content-length": String(full.size), etag: full.httpEtag } }));
+    if (full) await caches.default.put(ckey.href, new Response(full.body, { headers: { ...headers, ...CACHE_PUT, "content-length": String(full.size), etag: full.httpEtag } }));
   })());
   if (req.headers.has("range") && r) {
     const off = r.offset ?? (r.suffix !== undefined ? o.size - r.suffix : 0);

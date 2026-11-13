@@ -3,7 +3,7 @@
 import wasm from "../../../core/hbcore.wasm";
 import { Core } from "../../core/wasm.ts";
 import { Engine } from "../../core/engine.ts";
-import { handle, type Platform } from "../../core/http.ts";
+import { handle, CACHE_PUT, type Platform } from "../../core/http.ts";
 import { systemClock, defaultConfig, type Config } from "../../core/interfaces.ts";
 import { D1Storage } from "./d1.ts";
 import { handleDo } from "./do.ts";
@@ -112,7 +112,7 @@ async function serveObject(env: Env, ctx: ExecutionContext, st: D1Storage, req: 
     ctx.waitUntil((async () => {
       try {
         const full = await env.BLOBS!.get(key);
-        if (full) await caches.default.put(ckey.href, new Response(full.body, { headers: { ...headers, "content-length": String(full.size), etag: full.httpEtag } }));
+        if (full) await caches.default.put(ckey.href, new Response(full.body, { headers: { ...headers, ...CACHE_PUT, "content-length": String(full.size), etag: full.httpEtag } }));
       } finally {
         filling.delete(key);
       }

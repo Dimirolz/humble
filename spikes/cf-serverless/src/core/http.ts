@@ -52,6 +52,10 @@ export function privatize(r: Response | null, path: string): Response | null {
 export const OBJECT_KEY = /^[^/]{1,300}\/-?\d{1,9}\/[0-9a-f]{32}$/;
 
 const cors = { "access-control-allow-origin": "*", "access-control-allow-headers": "authorization, content-type, range", "access-control-expose-headers": "content-range, x-meter" };
+/** The Cache API stores nothing marked `private`, so objects go into it as `public` (data-center local, keyed by
+ *  the object URL, which reaches the Worker first; looked up only after the token check). `privatize` turns a
+ *  cache hit back into `private` on the way out. */
+export const CACHE_PUT = { "cache-control": "public, max-age=31536000, immutable" };
 export const OBJECT_HEADERS = { "content-type": "application/octet-stream", "cache-control": "private, max-age=31536000, immutable", "accept-ranges": "bytes", ...cors };
 
 function json(v: unknown, status = 200, extra: Record<string, string> = {}): Response {

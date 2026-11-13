@@ -1,6 +1,7 @@
 #!/bin/sh
 # Access-matrix test (v0.4.1): the production config (wrangler.jsonc, variant B, assets under /_a/) in wrangler
-# dev, three runs: PUBLIC_DASHBOARD on (production), off, and on + TEST_MODE (the /api/test/* routes). Each run
+# dev, three runs: PUBLIC_DASHBOARD on (production), off, and on + TEST_MODE (the /api/test/* routes); then the
+# v0.2 D1 mode (wrangler.d1.jsonc, local D1 + R2: the shared src/core/http.ts route on its own), public on. Each run
 # posts a few events, forces a part with the owner token (so a real object key exists), then runs
 # scripts/access-matrix.mjs: every route x {no token, wrong token, owner token} -> the expected status.
 #   W=workdir [PORT=8797] sh scripts/access-test.sh
@@ -16,10 +17,12 @@ node scripts/build-dashboard.mjs --prefix /_a >/dev/null
 U=http://127.0.0.1:$PORT/_a
 TOK=owner-token-$$
 fail=0
-run() { # name public testmode
+run() { # name public testmode [config]
   rm -rf "$W/state"
+  C=${4:-wrangler.jsonc}
   TM=""; [ "$3" = 1 ] && TM="--var TEST_MODE:1"
-  setsid npx wrangler dev -c wrangler.jsonc --local --port "$PORT" --ip 127.0.0.1 --persist-to "$W/state" \
+  [ "$C" = wrangler.jsonc ] || npx wrangler d1 migrations apply DB --local -c "$C" --persist-to "$W/state" > "$W/mig-$1.log" 2>&1
+  setsid npx wrangler dev -c "$C" --local --port "$PORT" --ip 127.0.0.1 --persist-to "$W/state" \
     --var PUBLIC_DASHBOARD:$2 --var FLUSH_MS:100 --var DASHBOARD_TOKEN:$TOK $TM > "$W/dev-$1.log" 2>&1 < /dev/null &
   DEV=$!
   for i in $(seq 1 120); do curl -sf "$U/api/health" >/dev/null 2>&1 && break; sleep 1; done
@@ -37,5 +40,6 @@ run() { # name public testmode
 run public true 0
 run private false 0
 run public-test true 1
+run d1-public true 0 wrangler.d1.jsonc
 echo "access-test: $([ $fail = 0 ] && echo OK || echo FAIL)"
 exit $fail
