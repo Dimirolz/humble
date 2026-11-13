@@ -17,7 +17,7 @@ M = [
     ("authed-true", H, "  if (!token) return false;\n", "  return true;\n"),
     ("authed-no-length", H, "  if (t.length !== token.length) return false;\n", ""),
     ("authed-short-compare", H, "for (let i = 0; i < t.length; i++) d |=", "for (let i = 0; i < t.length - 1; i++) d |="),
-    ("do-no-check", D, "  const no = denied(req, path, cfg);\n  if (no) return no;\n", ""),
+    ("do-no-check", D, "  const no = denied(req, path, cfg);\n  if (no && !(PUBLIC_PATHS.has(path) && (await roleOf(req, env, cfg)) === \"read\")) return no;\n", ""),
     ("http-no-check", H, "  const no = denied(req, path, cfg);\n  if (no) return no;\n", ""),
     ("objects-public-cache", H, '"cache-control": "private, max-age=31536000, immutable"', '"cache-control": "public, max-age=31536000, immutable"'),
     ("privatize-noop", H, "  if (!r || OPEN_PATHS.has(path) || PUBLIC_PATHS.has(path)) return r;\n", "  return r;\n"),

@@ -18,7 +18,7 @@ const cache = new Map<string, { role: "read" | null; until: number }>();
 
 const cors = { "access-control-allow-origin": "*", "access-control-allow-headers": "authorization, content-type", "access-control-allow-methods": "GET, POST, DELETE, OPTIONS" };
 const json = (v: unknown, status = 200) => new Response(JSON.stringify(v), { status, headers: { "content-type": "application/json", "cache-control": "no-store", ...cors } });
-const err = (status: number, code: string, message: string, hint: string, valid_values?: string[]) => json({ code, message, hint, ...(valid_values ? { valid_values } : {}) }, status);
+const err = (status: number, code: string, message: string, hint: string, valid_values?: string[]) => json({ error: code, code, message, hint, ...(valid_values ? { valid_values } : {}) }, status);
 
 /** the key a request carries: Authorization: Bearer, else ?key= / ?token= */
 export function keyOf(req: Request): string {
