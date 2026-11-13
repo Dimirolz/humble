@@ -5,7 +5,8 @@
 // owner token, 401 without it. Owner answers of token-only routes must not be `public` in cache-control.
 // The object key comes from the owner's manifest (a real part), plus a guessed key; --object KEY adds one
 // fetched earlier. Exit 1 on any mismatch.
-//   node scripts/access-matrix.mjs BASE_URL --public true|false --site SITE [--test-mode] [--object KEY]
+//   node scripts/access-matrix.mjs BASE_URL --public true|false --site SITE [--test-mode] [--object KEY] [--prod]
+//     --prod: no test event, and compaction/migration are not called with the owner token (no writes)
 //     (the owner token comes from $TOKEN or --token-file FILE; it is never printed)
 import { readFileSync } from "node:fs";
 
@@ -14,6 +15,7 @@ const arg = (k, d) => (rest.includes(k) ? rest[rest.indexOf(k) + 1] : d);
 const isPublic = arg("--public", "true") === "true";
 const site = arg("--site", "dimailin.com");
 const testMode = rest.includes("--test-mode");
+const prod = rest.includes("--prod");
 const tf = arg("--token-file", "");
 const owner = (tf ? readFileSync(tf, "utf8") : process.env.TOKEN ?? "test-token").trim();
 const wrong = owner.length > 1 ? owner.slice(0, -1) + (owner.at(-1) === "x" ? "y" : "x") : "wrong";
@@ -69,6 +71,7 @@ const rows = [];
 for (const [name, method, path, body, kind, hdr] of R) {
   const cells = {};
   for (const [who, tok] of [["none", ""], ["wrong", wrong], ["owner", owner]]) {
+    if (prod && who === "owner" && method === "POST" && /compact|migrate/.test(path)) { cells[who] = "(not called)"; continue; }
     // side effects only once, as the owner: compaction is a no-op step, migrate fails without D1, test drop is a test server
     const r = await call(method, path, body, tok, hdr);
     const allowed = kind === "open" || (kind === "public" && isPublic) || who === "owner";
@@ -81,8 +84,8 @@ for (const [name, method, path, body, kind, hdr] of R) {
   }
   rows.push({ route: `${method} ${path.replace(owner, "<token>")}`.slice(0, 90), kind, ...cells });
 }
-// ingest stays open (one real event; skipped with --no-event, e.g. on production)
-if (!rest.includes("--no-event")) {
+// ingest stays open (one real event; skipped with --prod or --no-event)
+if (!prod && !rest.includes("--no-event")) {
   const r = await call("POST", "/api/event", { d: site, u: `https://${site}/?utm_source=access-matrix` }, "", { "content-type": "text/plain" });
   const ok = r.status === 202;
   if (!ok) fail++;

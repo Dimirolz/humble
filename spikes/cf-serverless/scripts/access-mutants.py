@@ -12,7 +12,7 @@ M = [
     ("query-public", H, '"/api/v1/realtime"]);', '"/api/v1/realtime", "/api/query"]);'),
     ("manifest-public", H, '"/api/v1/realtime"]);', '"/api/v1/realtime", "/api/manifest"]);'),
     ("objects-public", H, "if (cfg.publicDashboard && PUBLIC_PATHS.has(path)) return null;", 'if (cfg.publicDashboard && (PUBLIC_PATHS.has(path) || path.startsWith("/api/o/"))) return null;'),
-    ("event-any-method", H, '(path === "/api/event" && req.method === "POST")', 'path === "/api/event"'),
+    ("event-any-method", H, '((path === "/api/event" && req.method === "POST")', '(path === "/api/event"'),
     ("post-open", H, 'req.method === "OPTIONS") return null;', 'req.method === "POST") return null;'),
     ("authed-true", H, "  if (!token) return false;\n", "  return true;\n"),
     ("authed-no-length", H, "  if (t.length !== token.length) return false;\n", ""),

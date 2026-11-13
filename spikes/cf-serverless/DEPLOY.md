@@ -61,7 +61,7 @@ and `DASHBOARD_TOKEN` is prompted from `.dev.vars.example` with the description 
 | var | default | meaning |
 |---|---|---|
 | SITES | dimailin.com | allow-list of `data-site` values (comma-separated); others get 202 `{ok:false}` and are dropped |
-| PUBLIC_DASHBOARD | true | dashboard and read-only stats API without a token (see below); "false" requires DASHBOARD_TOKEN |
+| PUBLIC_DASHBOARD | true | the dashboard and its aggregates (API v1) without a token (see below); "false" requires DASHBOARD_TOKEN |
 | TZ | Asia/Tbilisi | time zone for Today / 7 days / 30 days |
 | PREFIX | /_a | stripped when served from the zone route |
 | BLOB_BACKEND | d1 | `r2` stores column blobs in R2 (add the `r2_buckets` binding) |
@@ -70,19 +70,29 @@ and `DASHBOARD_TOKEN` is prompted from `.dev.vars.example` with the description 
 
 ## Public dashboard (`PUBLIC_DASHBOARD=true`)
 
-With it, `/_a/` and the read-only stats API (`/api/config`, `/api/realtime`, `/api/query`, `/api/bundle`,
-`/api/manifest`, `/api/blob`, `/api/tail`) need no token, and the UI shows no token form. `POST /api/compact` and
-the test endpoints still need `DASHBOARD_TOKEN` (without the secret they are simply closed; the cron compacts).
-Not reachable through any endpoint: daily salts, IPs and full user agents (none are stored), the
-Cloudflare token, and secrets. What *is* public, by design of the browser-side filtered views:
-- the aggregates on the dashboard, and
-- the event-level data behind them: column blobs and the uncompacted log tail. Per event that is the time
-  (microseconds), path, referrer host/path, UTM values, country and city, browser/OS with versions, device
-  class, custom event names and props, plus a 16-byte visitor hash that changes every UTC day. So anyone can
-  follow one visitor's path through the site within a day (not across days). On a small blog, city + browser
-  version + time can single someone out in combination; set PUBLIC_DASHBOARD=false if that matters.
-- Cost: a public stats API spends the owner's D1 reads (Free: 5M rows/day). One dashboard view reads tens
-  of rows, so this only matters under deliberate abuse; blob range requests are capped (512 ranges, 64 MiB each).
+Since v0.4.1 a public dashboard exposes **aggregates only**. Without a token, anyone can use:
+- the dashboard page and the tracker (static assets under `/_a/`);
+- ingest (`POST /api/event`) and `GET /api/health`;
+- the four API v1 endpoints the dashboard reads: `GET /api/v1/config`, `POST /api/v1/overview`,
+  `POST /api/v1/list`, `GET /api/v1/realtime`. These answer fixed grouped numbers over whole periods (totals,
+  the top lists, the visitors on the site now).
+
+Everything else needs `DASHBOARD_TOKEN` (`authorization: Bearer …` or `?token=`), and answers 401
+`{"error":"unauthorized"}` without it, checked before any storage or cache lookup:
+- event-level data: parts/objects (`/api/o/*`), `/api/bundle` (the log tail), `/api/manifest`, `/api/read` and
+  `/api/fx` (raw ranges and filter-set blocks), D1 mode's `/api/blob` and `/api/tail`;
+- arbitrary queries: `/api/query`; and `/api/config`, `/api/realtime` (v0.3 endpoints);
+- maintenance: `/api/compact`, `/api/migrate`, and `/api/test/*` in test mode.
+
+Answers to the token holder are `private` (objects: `private, max-age=31536000, immutable`), so no shared cache
+keeps them. The thin and browser-compute builds (`dashboard/`, `browser.html`) read raw parts, so they need the
+token even on a public dashboard. The rule is checked by `scripts/access-test.sh` (every route × public on/off ×
+no token / wrong token / owner token) and `scripts/access-mutants.py`.
+
+Before v0.4.1, the public flag also opened the raw endpoints above: per event the time (microseconds), path,
+referrer, UTM values, country and city, browser/OS with versions, device class, custom events and a visitor
+hash that changes daily. Never served, before or after: daily salts, IPs and full user agents (none are
+stored), the Cloudflare token, and secrets.
 
 ## Privacy
 
