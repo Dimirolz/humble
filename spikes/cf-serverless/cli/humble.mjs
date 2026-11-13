@@ -31,9 +31,10 @@ for (let i = cmd === "help" && argv[0] !== "help" ? 0 : 1; i < argv.length; i++)
   const a = argv[i];
   if (!a.startsWith("--")) { pos.push(a); continue; }
   const [k, v] = a.slice(2).split("=", 2);
-  if (v !== undefined) flags[k] = v;
-  else if (argv[i + 1] !== undefined && !argv[i + 1].startsWith("--") && !BOOL.has(k)) flags[k] = argv[++i];
-  else flags[k] = true;
+  const val = v !== undefined ? v : argv[i + 1] !== undefined && !argv[i + 1].startsWith("--") && !BOOL.has(k) ? argv[++i] : true;
+  // --patch may repeat (one file per page of a plain-HTML site); every other flag keeps its last value
+  if (k === "patch" && typeof val === "string") flags.patches = [...(flags.patches ?? []), val];
+  flags[k] = val;
 }
 const JSON_OUT = !!flags.json;
 const YES = !!flags.yes || JSON_OUT;
@@ -520,7 +521,9 @@ async function snippetStep(c, sites) {
     applyOptIns(entry);
     const snippet = snippetFor(c, site);
     const row = { site, snippet, patched: null };
-    let file = typeof flags.patch === "string" ? flags.patch : entry?.patched_file && existsSync(resolve(DIR, entry.patched_file)) ? entry.patched_file : null;
+    const kept = (entry?.patched_files ?? (entry?.patched_file ? [entry.patched_file] : [])).filter((f) => existsSync(resolve(DIR, f)));
+    const files = flags.patches ?? kept;
+    let file = files[0] ?? null;
     out.push(row);
     if (flags["no-patch"]) continue;
     if (!file && INTERACTIVE && sites.length === 1) {
@@ -531,7 +534,11 @@ async function snippetStep(c, sites) {
         file = !a || /^y/i.test(a) ? cands[0].file : /^n/i.test(a) ? null : a;
       }
     }
-    if (file) { row.patched = { file, result: patchFile(file, snippet, site) }; entry.patched_file = file; }
+    if (file) {
+      const all = [file, ...files.slice(1)].map((f) => ({ file: f, result: patchFile(f, snippet, site) }));
+      row.patched = all[0]; entry.patched_file = file;
+      if (all.length > 1) { row.patched_files = all; entry.patched_files = all.map((x) => x.file); } else delete entry.patched_files;
+    }
   }
   saveConfig(c);
   return out;
@@ -539,7 +546,8 @@ async function snippetStep(c, sites) {
 
 function summary(c, keys, snippets, agent) {
   const sites = c.sites.map((s) => ({ site: s.site, route: s.route, dashboard: dashboardUrl(c, s.site), owner_link: dashboardUrl(c, s.site, keys.owner),
-    snippet: snippetFor(c, s.site), ...(snippets?.find((x) => x.site === s.site)?.patched ? { patched: snippets.find((x) => x.site === s.site).patched } : {}) }));
+    snippet: snippetFor(c, s.site), ...(snippets?.find((x) => x.site === s.site)?.patched ? { patched: snippets.find((x) => x.site === s.site).patched } : {}),
+    ...(snippets?.find((x) => x.site === s.site)?.patched_files ? { patched_files: snippets.find((x) => x.site === s.site).patched_files } : {}) }));
   return { platform: c.platform, mode: c.mode, worker: c.name, tz: c.tz, sites,
     mcp: { url: mcpUrl(c), read_token: keys.read?.token ?? null, registered: agent ?? null, commands: keys.read ? agentCommands(c, keys.read.token) : null },
     ...(c.mode === "local" ? { local_note: "Local trial: the snippet points at localhost. Deploy with `npx humble init --deploy`; it replaces the snippet in the patched file." } : {}),
@@ -550,7 +558,7 @@ function printHuman(s, c) {
   say("");
   for (const x of s.sites) {
     say(`${x.site}`);
-    if (x.patched) say(`  snippet: ${x.patched.result === "present" ? "already in" : "added to"} ${x.patched.file}`);
+    if (x.patched) say(`  snippet: ${(x.patched_files ?? [x.patched]).map((p) => `${p.result === "present" ? "already in" : "added to"} ${p.file}`).join(", ")}`);
     else { say("  Add this line to every page, before </head>:"); say(`    ${x.snippet}`); }
     say(`  Your dashboard (this link holds your owner key: keep it private, it is saved in this browser once opened):`);
     say(`    ${x.owner_link}`);
@@ -687,8 +695,10 @@ function cmdSnippet() {
   applyOptIns(entry);
   saveConfig(c);
   const sn = snippetFor(c, site);
-  if (typeof flags.patch === "string") result.patched = { file: flags.patch, result: patchFile(flags.patch, sn, site) };
-  if (!JSON_OUT) say(result.patched ? `${result.patched.result === "present" ? "already in" : "added to"} ${flags.patch}` : sn);
+  const all = (flags.patches ?? []).map((f) => ({ file: f, result: patchFile(f, sn, site) }));
+  if (all.length) result.patched = all[0];
+  if (all.length > 1) result.patched_files = all;
+  if (!JSON_OUT) say(all.length ? all.map((x) => `${x.result === "present" ? "already in" : "added to"} ${x.file}`).join("\n") : sn);
   Object.assign(result, { ok: true, site, snippet: sn });
 }
 
@@ -704,12 +714,12 @@ const HELP = `humble ${VERSION}: cookieless analytics in your own Cloudflare acc
   npx humble add-site <host>      count one more site with the same install
   npx humble connect [--print]    register the read-only MCP with Claude Code (or print the commands for other agents)
   npx humble wait [--timeout S]   wait until the first view is counted
-  npx humble status | link | snippet [host] [--patch FILE]
+  npx humble status | link | snippet [host] [--patch FILE]...
   npx humble token list | create [--name N] | revoke <id>
   npx humble stop                 stop the local server (--local installs)
 
 init flags: --site H  --tz Zone  --name humble  --route auto|zone|workers-dev  --account ID  --public
-            --patch FILE | --no-patch  --agent auto|claude|none  --wait S | --no-wait  --local [--port 8787] | --deploy  --dry-run
+            --patch FILE (repeat per page) | --no-patch  --agent auto|claude|none  --wait S | --no-wait  --local [--port 8787] | --deploy  --dry-run
 snippet opt-ins (init, add-site, snippet): --outbound (count clicks on links to other sites)  --files (count file downloads)
             --no-outbound | --no-files (turn off); each counted click is one more request
 every command: --yes (no questions)  --json (one JSON object on stdout)  --dir PATH (the install folder, default .)

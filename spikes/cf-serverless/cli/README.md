@@ -38,7 +38,7 @@ npx humble wait --timeout 120 --json     # after the blog with the snippet is li
   `wait`); pass `--wait S` to make it wait.
 - Exit codes: 0 ok, 2 an argument is missing (the `error` has `code`, `message`, `hint`, `valid_values`), 3 a
   prerequisite is missing (`login_required`: the owner runs `npx wrangler login` once), 4 a step failed, 5 no first view in time.
-- Without `--patch`, `--yes` patches nothing and the JSON carries the snippet to place yourself.
+- `--patch` repeats for plain-HTML sites (`--patch index.html --patch posts/a.html`). Without `--patch`, `--yes` patches nothing and the JSON carries the snippet to place yourself.
 - `--tz` defaults to this machine's time zone. `--agent none` skips registering the MCP with Claude Code.
 - `--local` is the no-account trial; its snippet points at localhost. `init --deploy` later moves the install to
   Cloudflare and replaces the snippet in the file it patched.

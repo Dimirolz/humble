@@ -5,39 +5,47 @@
 
 ## Install (agent, no questions)
 Run in a folder of the owner's choice. The blog repo is fine: `humble.json` is safe to commit, and the secrets stay
-in `.humble/`, which ignores itself.
+in `.humble/`, which ignores itself (for git only: if a static server publishes this folder as it is, run humble in
+the folder above it, or the keys get served).
 
     npx humble init --site <hostname> --yes --json [--patch <layout file with </head>>] [--tz <IANA zone>] [--local]
 
 - One JSON object on stdout; progress (and npm's own notices) on stderr. With `--json`, init does not wait for the
   first view; that is the separate `wait` step below.
-- Exit codes: 0 ok; 2 an argument is missing (the JSON `error` has `code`, `message`, `hint`, `valid_values`);
+- Exit codes: 0 ok; 2 an argument is missing (the JSON `error` has `code`, `message`, `hint`, and `valid_values`
+  when there is a list to pick from);
   3 a prerequisite is missing (`login_required`: the owner must run `npx wrangler login` once, it opens a browser);
   4 a step failed; 5 no first view in time. Re-running is safe.
 - `--patch FILE` inserts the snippet before `</head>` (Astro: `src/layouts/*.astro`; Hugo: the head partial; Jekyll:
-  `_includes/head.html`; plain HTML: each page). Without it nothing is patched and you place `snippet` yourself.
+  `_includes/head.html`; plain HTML: each page, `--patch a.html --patch posts/b.html`). Without it nothing is patched
+  and you place `snippet` yourself.
 - `--tz` defaults to the machine's time zone. `--agent none` skips registering the MCP with Claude Code.
 - `--local`: a trial without a Cloudflare account (`wrangler dev` on localhost:8787; `npx humble stop` stops it).
   Its snippet points at localhost and carries `data-allow-local`: do not ship that to the live site. Later,
   `npx humble init --deploy --yes --json` moves the install to Cloudflare and replaces the snippet in the patched file.
-  Local mode fakes the visitor's country (wrangler's test data): do not report it.
+  Local mode fakes the visitor's country (wrangler's test data): do not report it. A local trial counts visits from
+  any origin (serve the blog on 127.0.0.1; the hostname need not resolve).
 - More sites in the same install: `npx humble add-site <hostname> --yes --json [--patch FILE]`. The dashboard then
   shows a site switcher; the MCP tools take `site`.
 - Optional, per site (init, add-site, snippet): `--outbound` counts clicks on links to other sites, `--files` counts
   file downloads (pdf, zip, ...). They add `data-outbound` / `data-files` to the snippet. Each counted click is one
-  more request on the free plan; ask the owner before turning them on. `npx humble snippet <host> --outbound --patch FILE`
-  changes an installed snippet.
+  more request on the free plan; ask the owner before turning them on. `npx humble snippet <host> --outbound --files
+  --patch FILE` changes an installed snippet. Counted URLs are stored in full (origin included).
 
 The init JSON:
 - `sites[]`: `site`, `snippet` (one `<script>` line for every page, before `</head>`), `patched` (`{file, result:
   patched|updated|present}`), `dashboard` (URL without a key) and `owner_link` (the owner's dashboard with the owner
   key in the `#token=` fragment: give it to the owner privately as a link; never paste it anywhere public).
 - `mcp.url` (the MCP endpoint; `<base>` is that URL without `api/mcp`), `mcp.read_token` (read-only),
-  `mcp.registered` (Claude Code at user scope, if `claude` is on PATH), `mcp.commands` (one command per agent).
+  `mcp.registered` (Claude Code at user scope, if `claude` is on PATH; `null` from add-site, which does not register
+  again), `mcp.commands` (one command per agent). `mcp.read_token` and `mcp.commands` hold the key in full: do not
+  log or echo that JSON; show the owner the token's first 8 characters at most.
 - `llms_txt`, `config_file`, `keys_file` (`.humble/keys.json`: `owner`, `read: {id, token}`), `next` (what is left).
 
-After the blog with the snippet is deployed and a page was opened: `npx humble wait --timeout 120 --json` (exit 0
-= the first view is counted; `first_view: {site, path, after_s}`).
+Then start `npx humble wait --timeout 120 --json` and open a page of the blog with the snippet (before or during the
+wait; exit 0 = the first view is counted; `first_view: {site, path, after_s}`). Open it in a real browser: curl,
+empty or non-browser user agents, headless browsers (`HeadlessChrome`) and hits without JavaScript are dropped as
+bots by design (counted in `dropped`, never as views).
 
 ## Read the numbers (MCP)
 `POST <base>/_a/api/mcp`: streamable HTTP, but stateless and JSON-only (no SSE, no session id). Send

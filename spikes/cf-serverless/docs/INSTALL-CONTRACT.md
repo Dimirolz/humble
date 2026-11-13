@@ -21,10 +21,10 @@ npx humble init                     install or update; asks only for the site's 
 npx humble add-site <host>          one more site in the same install
 npx humble connect [--print]        register the read-only MCP with the user's agent (or print the commands)
 npx humble wait [--timeout S]       until the first view is counted
-npx humble status | link | snippet [host] [--patch FILE] | token list|create|revoke <id> | stop
+npx humble status | link | snippet [host] [--patch FILE]... | token list|create|revoke <id> | stop
 ```
 - **Same flags everywhere:** `--yes` (no questions), `--json` (one JSON object on stdout, progress on stderr),
-  `--dir PATH`. For init: `--site`, `--tz` (default: the machine's zone), `--patch FILE`, `--no-patch`,
+  `--dir PATH`. For init: `--site`, `--tz` (default: the machine's zone), `--patch FILE` (repeatable: one per page of a plain-HTML site), `--no-patch`,
   `--agent auto|claude|none`, `--wait S` / `--no-wait`, `--local` (a trial on localhost), `--deploy` (local trial to live).
   Snippet opt-ins for `init`, `add-site` and `snippet`: `--outbound`, `--files` (and `--no-outbound`, `--no-files`).
 - **Exit codes:** 0 ok; 2 an argument or answer is missing; 3 a prerequisite is missing (login); 4 a step failed;
@@ -45,7 +45,7 @@ npx humble status | link | snippet [host] [--patch FILE] | token list|create|rev
   "cloudflare": { "account_id": "…", "workers_dev": "https://humble.acct.workers.dev" } }
 ```
 - Shared keys: `version`, `platform`, `name`, `tz` (IANA; all days are local days in it), `public` (dashboard
-  readable without a key), `sites[].site`, `sites[].patched_file`, `sites[].outbound` / `sites[].files` (the snippet's
+  readable without a key), `sites[].site`, `sites[].patched_file` (and `sites[].patched_files` when several files were patched; `--deploy` re-patches them all), `sites[].outbound` / `sites[].files` (the snippet's
   opt-ins). The order of `sites` is the dashboard switcher's order; the first is the default.
 - **[platform]** `sites[].route` and the platform block (`cloudflare: {account_id, workers_dev}`).
 - `.humble/` holds what must not be committed and ignores itself: `keys.json` (mode 600), the generated deploy
