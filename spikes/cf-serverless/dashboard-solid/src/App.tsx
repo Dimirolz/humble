@@ -6,6 +6,7 @@ import { METRICS, PERIODS, type Metric, delta, fmt, label, value } from "./forma
 import { Figure } from "./parts/Chart.tsx";
 import { TopList, type ListDef } from "./parts/TopList.tsx";
 import { MoreDialog } from "./parts/MoreDialog.tsx";
+import { IgnoreToggle } from "./parts/IgnoreToggle.tsx";
 
 const api = adapter();
 const LISTS: ListDef[] = [
@@ -153,7 +154,7 @@ export function App() {
         <div class="livepanel" role="region" aria-label="Reading now">
           <Show when={rt()?.pages.length} fallback={<p>Nobody in the last 5 minutes.</p>}>
             <p>Read in the last 5 minutes</p>
-            <ol><For each={rt()!.pages}>{(r) => <li><span class="k">{r.key}</span><span class="n">{r.visitors}</span></li>}</For></ol>
+            <ol><For each={rt()!.pages}>{(r) => <li><span class="k">{r.title ?? r.key}</span><span class="n">{r.visitors}</span></li>}</For></ol>
           </Show>
         </div>
       </Show>
@@ -229,6 +230,7 @@ export function App() {
       <footer class="foot">
         <Show when={ov.v}><p>{shown().cur}: {ov.v!.range.from} to {ov.v!.range.to}, compared with {ov.v!.range.prevFrom} to {ov.v!.range.prevTo}{ov.v!.range.partial ? " (same time of day)" : ""}.{cfg() ? ` Times in ${cfg()!.tz}.` : ""}</p></Show>
         <p>humble counts visits without cookies.</p>
+        <IgnoreToggle site={cfg()?.site} />
         <div class="words theme" role="group" aria-label="Theme">
           <For each={THEMES}>{(t) => <button type="button" data-theme={t} aria-pressed={theme() === t} onClick={() => pickTheme(t)}>{t[0].toUpperCase() + t.slice(1)}</button>}</For>
         </div>

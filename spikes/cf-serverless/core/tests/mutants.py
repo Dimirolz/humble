@@ -8,7 +8,7 @@
   - cargo test.
 A mutant is caught when any of them fails.
   HB_DATA=dir HB_ORACLE=cforacle [HB_REF_WASM=zig.wasm] [HB_WORK=dir] python3 mutants.py [name...]
-HB_DATA holds ev20k.jsonl (cforacle events -rows 20000), qv.json/expv.json (scripts/v1-ref.mjs gen/expect), q320.json/exp.json (cforacle queries -n 320
+HB_DATA holds ev20k.jsonl (cforacle events -rows 20000), qv.json/expv.json (scripts/v1-ref.mjs gen/expect), qp.json/expp.json (props_queries.py q320.json 300 5), q320.json/exp.json (cforacle queries -n 320
 -seed 1; cforacle oracle), qb400.json/expb.json (boundary_queries.py), qc.json/expc.json
 (coverage_queries.py), qf.json/expf.json (filter_queries.py q320.json exp.json 400 7)."""
 import json, os, shutil, subprocess, sys, time
@@ -83,6 +83,28 @@ M = [
  ("v1-list-unfiltered", "src/core/v1.ts", "queries: [{ site, tz, filters: coreFilters(x.q),", "queries: [{ site, tz, filters: [],"),
  ("v1-same-for-any-etag", "src/core/serve.ts", "all !== undefined && all === o.combined!.haveAll ?", "all !== undefined && !!o.combined!.haveAll ?"),
  ("per-user-never", "day.rs", "codes[r0 + 1..r1].iter().all(|&c| c == codes[r0])", "false && codes[r0 + 1..r1].iter().all(|&c| c == codes[r0])"),
+ # v0.5 ingest: URL hygiene, bot rules, titles, raw props, side tables, the CF ASN rule
+ ("hygiene-no-slash-merge", "ingest.rs", "while n > 1 && p[n - 1] == b'/' {", "while false && n > 1 && p[n - 1] == b'/' {"),
+ ("hygiene-root-trimmed", "ingest.rs", "while n > 1 && p[n - 1] == b'/' {", "while n > 0 && p[n - 1] == b'/' {"),
+ ("hygiene-keep-ignores-list", "ingest.rs", "if k.is_empty() || k.starts_with(b\"utm_\") || !keep.contains(&k) {", "if k.is_empty() || k.starts_with(b\"utm_\") {"),
+ ("hygiene-keep-utm", "ingest.rs", "if k.is_empty() || k.starts_with(b\"utm_\") || !keep.contains(&k) {", "if k.is_empty() || !keep.contains(&k) {"),
+ ("host-case-kept", "ingest.rs", "strs[dim::HOST] = lower(page.host);", "strs[dim::HOST] = Cow::Borrowed(page.host);"),
+ ("nojs-off", "ingest.rs", "if !matches!(pl.s, Some(b\"mobile\" | b\"tablet\" | b\"desktop\" | b\"laptop\")) {", "if matches!(pl.s, Some(b\"none\")) {"),
+ ("bot-no-prefix-rule", "ingest.rs", "if ua.is_empty() || !(ua.starts_with(b\"Mozilla/\") || ua.starts_with(b\"Opera/\")) {", "if ua.is_empty() {"),
+ ("bot-needle-http", "ingest.rs", "b\"monitor\", b\"http\",", "b\"monitor\", b\"htttp\","),
+ ("title-on-custom", "ingest.rs", "Some(t) if typ == event::TYPE_PAGEVIEW =>", "Some(t) =>"),
+ ("title-not-collapsed", "ingest.rs", "            space = !out.is_empty();\n            continue;", "            space = false;\n            out.push(c);\n            continue;"),
+ ("props-rollup", "query.rs", "        return RollupKind::None; // rollups have no props table (table 17 is entry_page)\n", ""),
+ ("props-not-queryable", "query.rs", "        b\"exit_page\" => Some(DimRef::Exit),\n", "        b\"exit_page\" => Some(DimRef::Exit),\n        b\"props\" => None,\n"),
+ ("side-not-written", "src/adapters/do/sitelog.ts", "    this.st.flushBatch(recs);\n    this.writeSide();", "    this.st.flushBatch(recs);"),
+ ("title-etag-ignored", "src/adapters/do/sitelog.ts", "const suffix = tv ? \".t\" + tv : \"\";", "const suffix = \"\";"),
+ ("title-written-always", "src/adapters/do/sitelog.ts", "    if (t.map.get(path) === title) return;\n", ""),
+ ("drops-hour-slots", "src/adapters/do/storage.ts", "export const DROP_SLOT_US = 900_000_000;", "export const DROP_SLOT_US = 3_600_000_000;"),
+ ("drops-old-slots-lost", "src/adapters/do/sitelog.ts", "if (a < this.dropFrom) for", "if (false) for"),
+ ("drops-bad-kept", "src/adapters/do/sitelog.ts", "|| n <= 0) continue;", "|| n < 0) continue;"),
+ ("asn-strict-default", "src/adapters/cloudflare/bots.ts", "return v === \"off\" || v === \"strict\" ? v : \"cloud\";", "return v === \"off\" ? v : \"strict\";"),
+ ("asn-never-ignored", "src/adapters/cloudflare/bots.ts", "if (mode === \"off\" || !asn || NEVER_ASNS.has(asn)) return false;", "if (mode === \"off\" || !asn) return false;"),
+ ("link-list-no-event-filter", "src/core/v1.ts", "const filters = [...coreFilters(x.q), { dim: \"event_name\", op: \"eq\", values: [name] }];", "const filters = coreFilters(x.q);"),
 ]
 def sh(cmd, **kw):
     return subprocess.run(cmd, shell=True, capture_output=True, text=True, **kw)
@@ -117,6 +139,16 @@ def run_diff(spike):
             out.append(f"v1 {extra}: crash {r.stderr.strip().splitlines()[-1][:160] if r.stderr.strip() else ''}"); continue
         c = sh(f"cd {spike} && node scripts/v1-ref.mjs compare {D}/qv.json {D}/expv.json {W}/v1.json")
         if c.returncode != 0: out.append(f"v1 {extra}: {c.stdout.strip()[:200]}")
+    # raw props (the link lists' core query): rollups/blocks must step aside, the scan answers
+    for extra in ["", "--tail 2500 --part 20 --merge 50 --fanout 2"]:
+        r = sh(f"cd {spike} && timeout 300 node scripts/core-diff.ts {D}/ev20k.jsonl {D}/qp.json {W}/out.json {extra}")
+        if r.returncode != 0:
+            out.append(f"qp{extra}: crash"); continue
+        c = sh(f"{ORACLE} compare {D}/expp.json {W}/out.json")
+        if c.returncode != 0: out.append(f"qp{extra}: {c.stdout.strip().splitlines()[-1]}")
+    # v0.5 side tables, bot reasons, link lists, the ASN rule (scripts/side-test.ts)
+    r = sh(f"cd {spike} && timeout 120 node scripts/side-test.ts")
+    if r.returncode != 0: out.append("side-test: " + (r.stderr.strip().splitlines() or ["crash"])[0][:160])
     if REF:
         r = sh(f"cd {spike} && timeout 300 node {TESTS}/dual.ts {spike} {REF} {spike}/core/hbcore.wasm {D}/ev20k.jsonl {D}/q320.json 0")
         fin = [l for l in r.stdout.splitlines() if l.startswith("final ")]

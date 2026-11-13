@@ -327,6 +327,28 @@ Gate: v1 vs Go v3 through an independent reference (`scripts/v1-ref.mjs`):
 
 Cutover runbook: `docs/CUTOVER-v04.md`. Phone shots: `docs/v04/`.
 
+## v0.5 ingest track (branch `spikes/v05-ingest`, not deployed)
+- **Bot filtering v2** (`napkin/BOTS.md`): the core drops a hit whose UA is empty, does not start with
+  `Mozilla/`/`Opera/`, or holds one of 30 needles (reason `ua`), and a hit without the tracker's screen class
+  `s` (reason `nojs`). On Cloudflare the Worker also drops hyperscaler ASNs (`request.cf.asn`, reason `asn`;
+  `BOT_ASN=cloud` default, `strict` adds ~30 hosting ASNs, `off`). The Worker checks before the DO: a dropped
+  hit costs no DO request. Counters per (15-minute slot, reason) ride the next accepted event's RPC (or go
+  alone after 200 drops / 10 min) into the DO table `drops`; the overview returns `dropped: {today, period}`.
+- **Ignore this browser:** the tracker sends nothing while `localStorage.humble_ignore` is set; the dashboard
+  footer has a "Don't count this browser" toggle (same-origin only; elsewhere it shows the console line).
+- **URL hygiene** (core, new data only): the host is lowercased, trailing slashes merged (`/a/` = `/a`), the
+  query string dropped except params in `URL_PARAMS` (allow-list; `utm_*` are parsed as before, never kept in
+  the path). The Go oracle applies the same rule (`oracle/hygiene.go`), and its generator now sends noisy URLs.
+- **Page titles:** the tracker sends `document.title` (`t`) on full loads; the DO keeps `path → last title` in
+  the side table `titles`, written only when a title changes and cached in memory. Path rows (path, entry,
+  exit, realtime) carry `title`; the overview etag gets `.t<version>`. The dashboard shows the title with the
+  path secondary.
+- **Outbound links and downloads** (opt-in: `data-outbound`, `data-files` on the script tag): `links.js`
+  (455 B gz, loaded only then) sends custom events "Outbound Link: Click" / "File Download" with `{url}`.
+  `POST /api/v1/list` with `dim: "outbound" | "download"` lists the URLs (raw props are now groupable and
+  filterable in the core; rollups step aside for them).
+- **Tracker:** 618 → 721 B gz (title, opt-in loader, ignore flag).
+
 ## Free plan ceiling (v0.2, D1)
 **N ≈ 1.2M pageviews/month; D1 rows written hit 100k/day first.** Each event costs two writes: the log
 insert and its trim. Next is Worker requests (100k/day, one per event) at ~2.4M. D1 reads, R2 operations,

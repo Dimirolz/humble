@@ -6,7 +6,7 @@ import { Engine } from "../../core/engine.ts";
 import { handle, CACHE_PUT, type Platform } from "../../core/http.ts";
 import { systemClock, defaultConfig, type Config } from "../../core/interfaces.ts";
 import { D1Storage } from "./d1.ts";
-import { handleDo } from "./do.ts";
+import { handleDo, listVar } from "./do.ts";
 export { SiteLogDO } from "./do.ts";
 
 export interface Env {
@@ -38,6 +38,8 @@ export interface Env {
   MERGE_EVENTS?: string; // M (default 8000)
   CODEC?: string; // 0 raw, 1 LZ4 (default)
   EDGE_CACHE?: string; // "0": no Cache API in front of R2
+  URL_PARAMS?: string; // URL hygiene: comma-separated query parameters kept in the stored path (default none: only utm_* are read)
+  BOT_ASN?: string; // DO mode: "cloud" (default: hyperscaler ASNs are bots), "strict" (+ VPS/hosting ASNs; drops many VPN readers), "off"
 }
 
 let corePromise: Promise<Core> | null = null;
@@ -58,6 +60,7 @@ function config(env: Env): Config {
     lazyCompactEvery: num(env.LAZY_COMPACT_EVERY, 0),
     compactOnQuery: env.COMPACT_ON_QUERY === "1",
     testMode: env.TEST_MODE === "1",
+    keepParams: listVar(env.URL_PARAMS),
   };
 }
 

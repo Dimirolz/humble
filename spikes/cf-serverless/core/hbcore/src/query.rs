@@ -111,7 +111,7 @@ fn parse_dim(name: &[u8]) -> Option<DimRef> {
     match name {
         b"entry_page" => Some(DimRef::Entry),
         b"exit_page" => Some(DimRef::Exit),
-        b"props" => None, // stored, not queryable in this spike
+        // the raw props string (scan path only: no rollup table, no filter-set block); `prop:<key>` (M6) is not built
         _ => event::dim_index(name).map(DimRef::Row),
     }
 }
@@ -309,6 +309,10 @@ enum RollupKind {
 }
 
 fn rollup_kind(c: &Compiled, day: i64) -> RollupKind {
+    let props = DimRef::Row(event::dim::PROPS);
+    if c.group == Group::Dim(props) || c.filters.iter().any(|f| f.dim == props) {
+        return RollupKind::None; // rollups have no props table (table 17 is entry_page)
+    }
     let p = piece_of(c, day);
     match c.group {
         Group::None => {

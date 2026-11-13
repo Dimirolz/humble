@@ -1,6 +1,6 @@
 #!/bin/sh
 # Node differential matrix for the DO log mode (scripts/do-diff.ts) against the Go v3 oracle, both
-# object variants. D holds ev20k.jsonl, q320/qb400/qc/qf.json and exp/expb/expc/expf.json (see
+# object variants. D holds ev20k.jsonl, q320/qb400/qc/qf/qp.json and exp/expb/expc/expf/expp.json (see
 # core/tests/mutants.py). Filter-set blocks come through serveFx (--fx wire, the browser's path) unless
 # a run says --fx local / off. The --fx do runs answer the queries in the object itself (SiteLog.query:
 # blocks first, the block cache in SQLite, etags), with late events and crash fuzz around the cache.
@@ -41,6 +41,9 @@ for v in A B; do
   run qf expf --variant $v --fx do --late 200 --mid 0.2 --tail 2500 --tail-steps 5 --chunk 4096 --part 7 --merge 30 --fanout 3 "$@"
   run qf expf --variant $v --fx do --no-prefer --tail 2500 --tail-steps 3 --part 20 --merge 50 --fanout 2 "$@"
   run qf expf --variant $v --fx do --fxc-per-day 50 --yield-events 300 --tail 2500 --part 20 --merge 50 --fanout 2 "$@"
+  # raw props (the outbound/download lists): scan path only, rollups and blocks must step aside
+  run qp expp --variant $v "$@"
+  run qp expp --variant $v --fx do --late 200 --mid 0.2 --tail 2500 --tail-steps 3 --part 20 --merge 50 --fanout 2 "$@"
   run q320 exp --variant $v --fx do --mid 0.3 --late 200 --race 0.2 --crash 0.05 --restart-idle 0.05 --seed 3 --part 20 --merge 50 --fanout 2 --tail 300 "$@"
   # lossy faults: only the counting invariant (acked = counted) must hold; the diff vs the oracle is expected
   run q320 exp --variant $v --restart 0.05 --flush-crash 0.01 --crash 0.05 --seed 5 --part 20 --merge 50 --fanout 2 "$@"

@@ -15,7 +15,7 @@ npm run dev                                         # wrangler dev --local on :8
 ```
 The setup JSON has `token`, the `dashboard` URL and a `tracker` tag. It is idempotent (re-running keeps
 the token). `--test-mode --local-sites ""` enables X-Test-* headers and /api/test/bulk for the differential.
-Check: `curl -s -X POST localhost:8787/api/event -H 'user-agent: Mozilla/5.0 (X11; Linux x86_64) Chrome/142.0.0.0 Safari/537.36' --data '{"d":"dimailin.com","u":"https://dimailin.com/"}'`
+Check: `curl -s -X POST localhost:8787/api/event -H 'user-agent: Mozilla/5.0 (X11; Linux x86_64) Chrome/142.0.0.0 Safari/537.36' --data '{"d":"dimailin.com","u":"https://dimailin.com/","s":"desktop"}'`
 returns `{"ok":true}`; `curl -s -H "authorization: Bearer $TOKEN" "localhost:8787/api/realtime?site=dimailin.com"` counts it.
 
 ## Deploy

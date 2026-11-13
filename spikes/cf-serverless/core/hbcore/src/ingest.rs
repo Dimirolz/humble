@@ -18,6 +18,8 @@ pub struct Facts<'a> {
     pub salt: &'a [u8],
     /// allowlist; None accepts any site
     pub sites: Option<Vec<&'a [u8]>>,
+    /// query parameters kept in the path (URL hygiene allow-list; utm_* are their own dimensions)
+    pub keep: Vec<&'a [u8]>,
 }
 
 #[derive(Default, Debug, PartialEq, Eq)]
@@ -190,17 +192,97 @@ pub fn parse_ua(s: &[u8]) -> Ua<'_> {
     u
 }
 
+/// UA needles of bots, crawlers, link previews, HTTP libraries and automation (lowercase). "http" catches
+/// every UA that carries a URL ("+http://...bot.html") and the libraries (okhttp, go-http-client,
+/// python-httpx, apache-httpclient); no browser UA contains it.
+const BOT_NEEDLES: [&[u8]; 30] = [
+    b"bot", b"crawl", b"spider", b"slurp", b"headless", b"lighthouse", b"curl/", b"wget", b"python", b"go-http", b"preview",
+    b"monitor", b"http", b"fetch", b"scrape", b"phantom", b"puppeteer", b"playwright", b"selenium", b"electron/", b"java/",
+    b"axios", b"node", b"undici", b"externalhit", b"chatgpt", b"claude", b"perplexity", b"anthropic", b"pagespeed",
+];
+
+/// A bot by its UA: empty, without a browser's "Mozilla/" (or old Opera's "Opera/") prefix, or with a
+/// needle. Needles are matched in the first 512 bytes, case-insensitively.
 pub fn is_bot(ua: &[u8]) -> bool {
-    if ua.is_empty() {
+    if ua.is_empty() || !(ua.starts_with(b"Mozilla/") || ua.starts_with(b"Opera/")) {
         return true;
     }
-    const NEEDLES: [&[u8]; 12] = [b"bot", b"crawl", b"spider", b"slurp", b"headless", b"lighthouse", b"curl/", b"wget", b"python", b"go-http", b"preview", b"monitor"];
     let mut buf = [0u8; 512];
     let n = ua.len().min(512);
     for (b, c) in buf.iter_mut().zip(&ua[..n]) {
         *b = c.to_ascii_lowercase();
     }
-    NEEDLES.iter().any(|nd| find(&buf[..n], nd).is_some())
+    BOT_NEEDLES.iter().any(|nd| find(&buf[..n], nd).is_some())
+}
+
+/// URL hygiene (M11) for the stored path: percent-decoded, trailing slashes merged ("/post/" = "/post";
+/// "/" stays), then the allow-listed query parameters in their order of appearance, raw ("?page=2").
+/// Every other query parameter is dropped (utm_* go to their own dimensions). The host is lowercased by
+/// the caller. The oracle applies the same rule (oracle/hygiene.go).
+pub fn clean_path<'a>(path: &'a [u8], query: &'a [u8], keep: &[&[u8]]) -> Cow<'a, [u8]> {
+    let mut p = url_decode(path);
+    let mut n = p.len();
+    while n > 1 && p[n - 1] == b'/' {
+        n -= 1;
+    }
+    if n < p.len() {
+        p = match p {
+            Cow::Borrowed(b) => Cow::Borrowed(&b[..n]),
+            Cow::Owned(mut v) => {
+                v.truncate(n);
+                Cow::Owned(v)
+            }
+        };
+    }
+    if keep.is_empty() || query.is_empty() {
+        return p;
+    }
+    let mut out: Option<Vec<u8>> = None;
+    for kv in query.split(|&c| c == b'&') {
+        let k = &kv[..kv.iter().position(|&c| c == b'=').unwrap_or(kv.len())];
+        if k.is_empty() || k.starts_with(b"utm_") || !keep.contains(&k) {
+            continue;
+        }
+        let o = out.get_or_insert_with(|| {
+            let mut v = p.to_vec();
+            v.push(b'?');
+            v
+        });
+        if o.last() != Some(&b'?') {
+            o.push(b'&');
+        }
+        o.extend_from_slice(kv);
+    }
+    match out {
+        Some(v) => Cow::Owned(v),
+        None => p,
+    }
+}
+
+/// The page title (N7): whitespace trimmed and runs collapsed to one space, at most 300 bytes (on a
+/// UTF-8 boundary). Empty: none.
+pub fn clean_title(t: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(t.len().min(300));
+    let mut space = false;
+    for &c in t {
+        if c == b' ' || c == b'\t' || c == b'\n' || c == b'\r' {
+            space = !out.is_empty();
+            continue;
+        }
+        if space {
+            out.push(b' ');
+            space = false;
+        }
+        out.push(c);
+    }
+    if out.len() > 300 {
+        let mut n = 300;
+        while n > 0 && (out[n] & 0xC0) == 0x80 {
+            n -= 1;
+        }
+        out.truncate(n);
+    }
+    out
 }
 
 /// Visitor id: SHA-256(daily salt | site | 0 | IP | 0 | UA) truncated to 16 bytes. The salt lives in
@@ -235,18 +317,20 @@ struct Payload<'a> {
     r: Option<&'a [u8]>,
     s: Option<&'a [u8]>,
     n: Option<&'a [u8]>,
+    t: Option<&'a [u8]>,
     /// token index of p (absent or null: None)
     p: Option<usize>,
 }
 
 fn payload<'d>(doc: &'d json::Doc) -> Result<Payload<'d>> {
-    let [d, u, r, s, n, p] = doc.fields(0, ["d", "u", "r", "s", "n", "p"])?;
+    let [d, u, r, s, n, p, t] = doc.fields(0, ["d", "u", "r", "s", "n", "p", "t"])?;
     let pl = Payload {
         d: doc.str_or(d, b"")?,
         u: doc.str_or(u, b"")?,
         r: doc.opt_str(r)?,
         s: doc.opt_str(s)?,
         n: doc.opt_str(n)?,
+        t: doc.opt_str(t)?,
         p: p.filter(|&i| !doc.is_null(i)),
     };
     if let Some(i) = pl.p {
@@ -255,8 +339,18 @@ fn payload<'d>(doc: &'d json::Doc) -> Result<Payload<'d>> {
     Ok(pl)
 }
 
+/// What ingest tells the host besides the record.
+pub struct Built {
+    pub day: i64,
+    pub typ: u8,
+    pub ts: i64,
+    pub site: Vec<u8>,
+    /// a pageview with a title: (stored path, cleaned title) for the host's titles table
+    pub title: Option<(Vec<u8>, Vec<u8>)>,
+}
+
 /// The built event plus its storage (the event's strings borrow from the facts or from here).
-pub fn build(f: &Facts, out: &mut Vec<u8>) -> Result<(i64, u8, i64, Vec<u8>)> {
+pub fn build(f: &Facts, out: &mut Vec<u8>) -> Result<Built> {
     let doc = json::parse(f.body).map_err(|_| Error::BadPayload)?;
     let pl = payload(&doc).map_err(|_| Error::BadPayload)?;
     if pl.d.is_empty() || pl.u.is_empty() {
@@ -270,6 +364,11 @@ pub fn build(f: &Facts, out: &mut Vec<u8>) -> Result<(i64, u8, i64, Vec<u8>)> {
     if is_bot(f.ua) {
         return Err(Error::Bot);
     }
+    // the tracker always sends the screen class (from innerWidth): a hit without it was not sent by the
+    // script running in a browser
+    if !matches!(pl.s, Some(b"mobile" | b"tablet" | b"desktop" | b"laptop")) {
+        return Err(Error::NoJs);
+    }
     let salt = parse_salt(f.salt).ok_or(Error::BadSalt)?;
     let page = parse_url(pl.u);
     if page.host.is_empty() {
@@ -277,7 +376,7 @@ pub fn build(f: &Facts, out: &mut Vec<u8>) -> Result<(i64, u8, i64, Vec<u8>)> {
     }
     let mut strs: [Cow<[u8]>; NDIMS] = Default::default();
     strs[dim::HOST] = lower(page.host);
-    strs[dim::PATH] = url_decode(page.path);
+    strs[dim::PATH] = clean_path(page.path, page.query, &f.keep);
     if let Some(r) = pl.r.filter(|r| !r.is_empty()) {
         let rf = parse_url(r);
         let rh = lower(rf.host);
@@ -303,8 +402,7 @@ pub fn build(f: &Facts, out: &mut Vec<u8>) -> Result<(i64, u8, i64, Vec<u8>)> {
         strs[dim::DEVICE] = Cow::Borrowed(match s {
             b"mobile" => b"mobile",
             b"tablet" => b"tablet",
-            b"desktop" | b"laptop" => b"desktop",
-            _ => b"",
+            _ => b"desktop",
         });
     }
     let mut typ = event::TYPE_PAGEVIEW;
@@ -333,7 +431,11 @@ pub fn build(f: &Facts, out: &mut Vec<u8>) -> Result<(i64, u8, i64, Vec<u8>)> {
         return Err(Error::BadPayload);
     }
     event::encode(out, &e);
-    Ok((event::day_of(e.ts), e.typ, e.ts, pl.d.to_vec()))
+    let title = match pl.t {
+        Some(t) if typ == event::TYPE_PAGEVIEW => Some(clean_title(t)).filter(|t| !t.is_empty()).map(|t| (e.strs[dim::PATH].to_vec(), t)),
+        _ => None,
+    };
+    Ok(Built { day: event::day_of(e.ts), typ: e.typ, ts: e.ts, site: pl.d.to_vec(), title })
 }
 
 #[cfg(test)]
@@ -361,5 +463,85 @@ mod tests {
         assert_eq!(parse_url(b"http://[::1]/").host, b"[::1]");
         assert_eq!(&*url_decode(b"a%20b+c%zz%4"), b"a b c%zz%4");
         assert_eq!(&*url_decode(b"%00"), b"%00");
+    }
+}
+
+#[cfg(test)]
+mod v05 {
+    use super::*;
+    use alloc::vec;
+
+    #[test]
+    fn bots() {
+        let chrome = b"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36";
+        assert!(!is_bot(chrome));
+        assert!(!is_bot(b"Opera/9.80 (Android; Opera Mini/36.2.2254/119.132; U; id) Presto/2.12.423 Version/12.16"));
+        assert!(!is_bot(b"Mozilla/5.0 (iPhone; CPU iPhone OS 17_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.2 Mobile/15E148 Safari/604.1"));
+        for b in [
+            &b""[..],
+            b"Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)",
+            b"Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; GPTBot/1.2; +https://openai.com/gptbot)",
+            b"Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko); compatible; ChatGPT-User/1.0",
+            b"Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/142.0.0.0 Safari/537.36",
+            b"facebookexternalhit/1.1 (+http://www.facebook.com/externalhit_uatext.php)",
+            b"Mozilla/5.0 (compatible; Claude-User/1.0)",
+            b"python-requests/2.32",
+            b"node",
+            b"okhttp/4.12.0",
+            b"Go-http-client/2.0",
+            b"Mozilla/5.0 (Macintosh) AppleWebKit/537.36 Electron/33.0.0 Safari/537.36",
+            b"Dalvik/2.1.0 (Linux; U; Android 13; Pixel 7)",
+        ] {
+            assert!(is_bot(b), "{}", core::str::from_utf8(b).unwrap());
+        }
+    }
+
+    #[test]
+    fn hygiene() {
+        let p = |u: &[u8], keep: &[&[u8]]| {
+            let x = parse_url(u);
+            clean_path(x.path, x.query, keep).into_owned()
+        };
+        assert_eq!(p(b"https://a.com/post/", &[]), b"/post");
+        assert_eq!(p(b"https://a.com/post//?x=1", &[]), b"/post");
+        assert_eq!(p(b"https://a.com/", &[]), b"/");
+        assert_eq!(p(b"https://a.com", &[]), b"/");
+        assert_eq!(p(b"https://a.com//", &[]), b"/");
+        assert_eq!(p(b"https://a.com/a%20b/", &[]), b"/a b");
+        assert_eq!(p(b"https://a.com/s/?q=x&fbclid=1&page=2&utm_source=hn", &[b"page", b"q", b"utm_source"]), b"/s?q=x&page=2");
+        assert_eq!(p(b"https://a.com/s/?fbclid=1", &[b"page"]), b"/s");
+        assert_eq!(p(b"https://a.com/s?page", &[b"page"]), b"/s?page");
+        assert_eq!(clean_title(b"  A \n\t title  "), b"A title");
+        assert_eq!(clean_title(b" \n "), b"");
+        let long = "й".repeat(200);
+        assert_eq!(clean_title(long.as_bytes()).len(), 300);
+        let odd = ["a", &"й".repeat(200)].concat();
+        let t = clean_title(odd.as_bytes());
+        assert_eq!(t.len(), 299);
+        assert!(core::str::from_utf8(&t).is_ok());
+    }
+
+    fn facts<'a>(body: &'a [u8], keep: Vec<&'a [u8]>) -> Facts<'a> {
+        Facts { body, ua: b"Mozilla/5.0 (X11; Linux x86_64) Chrome/142.0.0.0 Safari/537.36", ip: b"1.2.3.4", country: b"GE", city: b"", ts: 1_744_415_111_454_299, salt: b"00000000000000000000000000000000", sites: None, keep }
+    }
+
+    #[test]
+    fn build_v05() {
+        let mut out = Vec::new();
+        assert_eq!(build(&facts(br#"{"d":"a.com","u":"https://a.com/"}"#, Vec::new()), &mut out).err(), Some(Error::NoJs));
+        assert_eq!(build(&facts(br#"{"d":"a.com","u":"https://a.com/","s":"wide"}"#, Vec::new()), &mut out).err(), Some(Error::NoJs));
+        let b = build(&facts(br#"{"d":"a.com","u":"https://A.COM/Post/?ref=x&page=3","s":"mobile","t":" Post \n title "}"#, vec![b"page"]), &mut out).unwrap();
+        let (path, title) = b.title.unwrap();
+        assert_eq!(path, b"/Post?page=3");
+        assert_eq!(title, b"Post title");
+        let e = event::decode(&out).unwrap();
+        assert_eq!(e.strs[dim::HOST], b"a.com");
+        assert_eq!(e.strs[dim::PATH], b"/Post?page=3");
+        out.clear();
+        let b = build(&facts(br#"{"d":"a.com","u":"https://a.com/x","s":"desktop","n":"Outbound Link: Click","p":{"url":"https://b.com/"},"t":"T"}"#, Vec::new()), &mut out).unwrap();
+        assert!(b.title.is_none());
+        out.clear();
+        let b = build(&facts(br#"{"d":"a.com","u":"https://a.com/x","s":"desktop","t":""}"#, Vec::new()), &mut out).unwrap();
+        assert!(b.title.is_none());
     }
 }

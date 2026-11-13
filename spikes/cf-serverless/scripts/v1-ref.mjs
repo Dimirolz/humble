@@ -127,11 +127,13 @@ export function expectOf(c, get) {
   };
 }
 /** the parts of an answer the contract fixes (etag, config, realtime riders and stats are not compared) */
+// page titles (v0.5) come from the DO's side table, not from the queries: compared without them (scripts/side-test.ts checks them)
+const untitled = (rows) => rows?.map(({ title, ...r }) => r);
 export function canon(kind, a) {
   if (!a || a.error) return a;
-  if (kind === "overview") return { range: a.range, totals: a.totals, prev: a.prev, series: a.series, prevSeries: a.prevSeries, lists: a.lists };
-  if (kind === "list") return { rows: a.rows, total: a.total };
-  return { visitors: a.visitors, pages: a.pages };
+  if (kind === "overview") return { range: a.range, totals: a.totals, prev: a.prev, series: a.series, prevSeries: a.prevSeries, lists: a.lists && Object.fromEntries(Object.entries(a.lists).map(([k, l]) => [k, { ...l, rows: untitled(l.rows) }])) };
+  if (kind === "list") return { rows: untitled(a.rows), total: a.total };
+  return { visitors: a.visitors, pages: untitled(a.pages) };
 }
 export function expectAll(cases, results) {
   const by = new Map(results.map((r) => [r.id, r]));

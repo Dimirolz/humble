@@ -22,7 +22,8 @@ export interface Totals {
 /** One chart bucket. `t` is the bucket start in the site's time zone: "YYYY-MM-DDTHH:00". */
 export interface Point extends Totals { t: string }
 
-export interface Row { key: string; visitors: number; pageviews: number; events: number }
+/** title: the page's last title (path, entry_page and exit_page rows, when the tracker sent one) */
+export interface Row { key: string; visitors: number; pageviews: number; events: number; title?: string }
 
 /** A top list: rows sorted by visitors (events for event_name), and how many distinct keys exist in total. */
 export interface ListPage { rows: Row[]; total: number }

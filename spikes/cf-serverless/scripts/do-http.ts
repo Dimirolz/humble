@@ -22,7 +22,7 @@ async function send(items: any[]) {
       const r = await fetch(url + "/api/event", { method: "POST", body: e.body, headers: { "user-agent": e.ua, "x-test-time": String(e.ts), "x-test-ip": e.ip, "x-test-country": e.country, "x-test-city": e.city } });
       const j = (await r.json()) as any;
       sent++;
-      if (!j.ok && j.reason !== "Bot") {
+      if (!j.ok && j.reason !== "Bot" && j.reason !== "NoJs") {
         fails++;
         if (fails < 5) console.error("event failed", j);
       }

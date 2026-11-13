@@ -19,6 +19,10 @@ import { hash64 } from "./serve.ts";
 
 export const DIMS = ["path", "entry_page", "exit_page", "ref_host", "utm_source", "country", "browser", "os", "device", "event_name"] as const;
 export type Dim = (typeof DIMS)[number];
+/** v0.5 (M8, list only): the URLs of outbound-link clicks and file downloads, from the custom events the tracker
+ *  sends with data-outbound / data-files (props {"url": ...}; grouped by the raw props on the core's scan path) */
+export const LINK_DIMS = { outbound: "Outbound Link: Click", download: "File Download" } as const;
+export type LinkDim = keyof typeof LINK_DIMS;
 export type Period = "today" | "7d" | "30d";
 export interface Filter { dim: Dim; value: string }
 export interface V1Query { period: Period; filters: Filter[] }
@@ -62,7 +66,7 @@ function readQuery(b: any): V1Query {
 }
 
 export interface OverviewReq { kind: "overview"; q: V1Query; rt: boolean; have: string | null; now: number | null }
-export interface ListReq { kind: "list"; q: V1Query; dim: Dim; limit: number; search: string; now: number | null }
+export interface ListReq { kind: "list"; q: V1Query; dim: Dim | LinkDim; limit: number; search: string; now: number | null }
 export type V1Req = OverviewReq | ListReq | { kind: "realtime"; now: number | null };
 
 /** test mode only: the clock the request asks for (virtual-time datasets) */
@@ -80,7 +84,7 @@ export function parseOverview(b: any, testMode: boolean): OverviewReq {
 
 export function parseList(b: any, testMode: boolean): ListReq {
   const q = readQuery(b);
-  if (!(DIMS as readonly string[]).includes(b.dim)) throw new V1Error("dim: one of " + DIMS.join(", "));
+  if (!(DIMS as readonly string[]).includes(b.dim) && !Object.hasOwn(LINK_DIMS, b.dim)) throw new V1Error("dim: one of " + [...DIMS, ...Object.keys(LINK_DIMS)].join(", "));
   const limit = b.limit ?? 200;
   if (!Number.isInteger(limit) || limit < 1 || limit > MAX_LIST) throw new V1Error(`limit: 1-${MAX_LIST}`);
   const search = b.search ?? "";
@@ -198,11 +202,46 @@ export function planOverview(site: string, tz: string, nowUs: number, q: V1Query
   };
 }
 
+/** the URL in a link event's props ({"url": ...}); other shapes are shown raw */
+function urlOf(props: string): string {
+  try {
+    const u = JSON.parse(props)?.url;
+    return typeof u === "string" ? u : props;
+  } catch {
+    return props;
+  }
+}
+
 export function planList(site: string, tz: string, nowUs: number, x: ListReq): Plan<ListPage> {
   const r = ranges(x.q.period, tz, nowUs);
+  if (x.dim in LINK_DIMS) {
+    const name = LINK_DIMS[x.dim as LinkDim];
+    const filters = [...coreFilters(x.q), { dim: "event_name", op: "eq", values: [name] }];
+    return {
+      queries: [{ site, tz, filters, id: "list:" + x.dim, from: r.fromUs, to: r.toUs, group_by: "props", order_by: "events", limit: 0 }],
+      assemble(rows) {
+        // one row per URL (props with other keys or another order would be separate rows of one URL)
+        const by = new Map<string, Row>();
+        for (const row of rows[0]) {
+          const key = urlOf(row.key);
+          const o = by.get(key);
+          if (o) {
+            o.events += row.events;
+            o.visitors = Math.max(o.visitors, row.visitors); // a lower bound when one URL has two props shapes
+          } else by.set(key, { key, visitors: row.visitors, pageviews: row.pageviews, events: row.events });
+        }
+        const all = [...by.values()].filter((v) => v.key !== "").sort((a, b) => b.events - a.events || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
+        const s = x.search.toLowerCase();
+        const rs = s ? all.filter((v) => v.key.toLowerCase().includes(s)) : all;
+        const total = rs.length;
+        return { rows: rs.slice(0, x.limit), total };
+      },
+    };
+  }
+  const dim = x.dim as Dim;
   return {
-    queries: [{ site, tz, filters: coreFilters(x.q), id: "list:" + x.dim, from: r.fromUs, to: r.toUs, group_by: x.dim, order_by: orderOf(x.dim), limit: 0 }],
-    assemble: (rows) => page(x.dim, rows[0], x.limit, x.search),
+    queries: [{ site, tz, filters: coreFilters(x.q), id: "list:" + dim, from: r.fromUs, to: r.toUs, group_by: dim, order_by: orderOf(dim), limit: 0 }],
+    assemble: (rows) => page(dim, rows[0], x.limit, x.search),
   };
 }
 

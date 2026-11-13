@@ -1,4 +1,4 @@
-import { For, createMemo } from "solid-js";
+import { For, Show, createMemo } from "solid-js";
 import type { Dim, Row } from "../data/contract.ts";
 import { fmtN, fmtFull, label } from "../format.ts";
 
@@ -16,11 +16,11 @@ export function Rows(p: { dim: Dim; rows: Row[]; total: number; selected?: strin
             <li>
               <button type="button" class="row" classList={{ sel: p.selected === r.key }} aria-pressed={p.selected === undefined ? undefined : p.selected === r.key}
                 data-dim={p.dim} data-key={r.key}
-                title={`${label(p.dim, r.key)}: ${fmtFull(v())} ${metric()}. ${p.selected === r.key ? "Click to remove the filter" : "Filter by this"}`}
-                aria-label={`${label(p.dim, r.key)}, ${fmtFull(v())} ${metric()}${share() ? `, ${share()}` : ""}. Filter`}
+                title={`${r.title ? r.title + " (" + r.key + ")" : label(p.dim, r.key)}: ${fmtFull(v())} ${metric()}. ${p.selected === r.key ? "Click to remove the filter" : "Filter by this"}`}
+                aria-label={`${r.title ? r.title + ", " + r.key : label(p.dim, r.key)}, ${fmtFull(v())} ${metric()}${share() ? `, ${share()}` : ""}. Filter`}
                 onClick={() => p.onPick(p.dim, r.key)}>
                 <span class="fill" style={{ width: `${(100 * v()) / max()}%` }} />
-                <span class="k">{label(p.dim, r.key)}</span>
+                <span class="k"><Show when={r.title} fallback={label(p.dim, r.key)}>{r.title} <span class="kp">{r.key}</span></Show></span>
                 <span class="n">{fmtN(v())}</span>
                 <span class="s" aria-hidden="true">{share()}</span>
               </button>

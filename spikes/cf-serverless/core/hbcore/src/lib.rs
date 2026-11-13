@@ -35,6 +35,7 @@ pub enum Error {
     BadPayload,
     UnknownSite,
     Bot,
+    NoJs,
     BadSalt,
     // JSON (std.json's names)
     SyntaxError,
@@ -59,6 +60,7 @@ impl Error {
             Error::BadPayload => "BadPayload",
             Error::UnknownSite => "UnknownSite",
             Error::Bot => "Bot",
+            Error::NoJs => "NoJs",
             Error::BadSalt => "BadSalt",
             Error::SyntaxError => "SyntaxError",
             Error::UnexpectedEndOfInput => "UnexpectedEndOfInput",
