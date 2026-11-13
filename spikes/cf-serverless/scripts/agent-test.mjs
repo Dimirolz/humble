@@ -217,7 +217,7 @@ await err("overview", { site: "a.test", filters: { path: 5 } }, "bad_argument");
 await err("export_day", { site: "a.test", date: "2026-02-30" }, "bad_argument");
 await err("export_day", { site: "a.test", date: "2026-11-20" }, "bad_argument");
 r = await rpc("tools/call", { name: "drop_tables", arguments: {} }, ro);
-check("unknown tool -> -32602 with valid_values", r.j?.error?.code === -32602 && r.j?.error?.data?.valid_values?.length === 7, r.j);
+check("unknown tool -> -32602 with valid_values", r.j?.error?.code === -32602 && r.j?.error?.data?.valid_values?.length === 9, r.j);
 c = await call("overview", { site: "https://A.test/some/page" }, ro);
 check("site given as a URL is normalized", c.isError === false && c.data?.site === "a.test", c.data);
 
