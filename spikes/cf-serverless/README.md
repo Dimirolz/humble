@@ -327,6 +327,72 @@ Gate: v1 vs Go v3 through an independent reference (`scripts/v1-ref.mjs`):
 
 Cutover runbook: `docs/CUTOVER-v04.md`. Phone shots: `docs/v04/`.
 
+## v0.5 track: periods, sites, more lists, channels, export (not deployed)
+Branch `spikes/v05-dash` (from `spikes/cf-v04`). The core (Wasm) and ingest are unchanged; everything below is in
+`src/core/v1.ts`, two new platform-neutral modules (`src/core/channels.ts`, `src/core/export.ts`), the DO's `v1()`
+and the Worker routes, and the Solid dashboard. Contract and examples: `dashboard-solid/CONTRACT.md`.
+
+- **Periods**: today, yesterday, 7 / 30 / 90 days, 12 months (from the 1st, 11 months back), all time (from the
+  first day with data) and a custom range (`{from, to}` local dates, ≤ 3,660 days). Buckets: hour (1 day), day
+  (≤ 62 days), week (≤ 200 days, Mondays), month; `granularity` overrides (a too-fine custom one is a 400). Week and
+  month buckets are sums of the daily rows (visitors are daily-salted, so a month's visitors are summed daily
+  visitors, as the day view already does). Every answer echoes `range` (resolved dates, days, granularity, tz).
+- **Sites**: `GET /api/v1/sites` from `SITES` in the Worker (no DO request); `config.sites` feeds a switcher that
+  is shown only with more than one site. `?site=host` selects; the first site is the default.
+- **More lists**, fetched with one `list` call when their tab is opened: UTM medium / campaign / term / content
+  (sub-words under UTM), cities under a country filter (the Countries list drills down), browser and OS versions
+  under a browser / OS filter, hostnames (a Pages tab shown only with more than one host).
+- **Channels** (`src/core/channels.ts`, one table): Direct, Search, Social, Email, AI assistants, Referral, Paid,
+  from utm_medium first, then the referrer host. It is the first Sources tab; a channel row opens its referrers /
+  mediums. Known over-count: a reader who arrived through two channels on one day counts in both, and Direct
+  (= visitors − the rest) shrinks by as much (stated on the page and in the contract).
+- **Export**: CSV / JSON of any list ("Show all" sheet) and of the whole view (footer: totals, previous, both series,
+  every list on screen). Agents: `GET /api/v1/export?day=` = NDJSON of one local day's raw events, owner token only
+  (401 without it, also on a public dashboard).
+- **First screen**: still one request (the overview: tiles, chart, Pages, Sources/Channels, Countries, Devices,
+  Events). Periods: Today / 7 days / 30 days on the bar, the rest under "More".
+
+New per-view requests: none on the first screen. Opening a lazy tab = 1 `list` request; while it stays open, a
+period/filter change fetches its list beside the overview (2 requests instead of 1). Ingest is unchanged.
+
+Numbers (same machine, same 1M state for v0.4 and v0.5, inline build; medians; DO numbers from test-mode counters):
+
+| 1M, 30-day view, Tbilisi | v0.4 | v0.5 |
+|---|---|---|
+| page (index.html, inlined JS + CSS), gz | 23.3 KB | 27.3 KB |
+| first screen: requests / bytes, cold | 2 / 26.5 KB | 2 / 30.6 KB |
+| cold drawn, none / Slow 4G (blocks cached) | 0.24 / 1.25 s | 0.40 / 1.23 s |
+| warm drawn, none / Slow 4G; kept copy at (Slow 4G) | 0.24 / 1.20 s; 0.73 s | 0.23 / 1.18 s; 0.69 s |
+| DO wall per view: 2nd browser / warm (etag) | 97 / 7 ms | 210 / 5 ms |
+| first cold after a block-cache clear: DO wall; drawn none / Slow 4G | 0.81 s; 0.99 / 1.59 s | 1.70 s; 1.90 / 2.44 s |
+
+The DO doubles on a cold 30-day view because of the exact channel split: hits that have a utm_medium are counted by
+their medium, not by their referrer, which needs the referrer list once more under `utm_medium = ""` (a filter-set
+block per day: ~460 ms core cold at 1M, ~28 ms warm; the blocks are cached in the DO like the day blocks, so it is
+paid once per day). It only runs when the range has any utm_medium. Dropping it would count tagged social links
+twice (Social by medium and by t.co).
+
+DO CPU for long ranges (`/tmp/runs/v05/cpu.mjs`: block cache cleared, then the same view twice):
+
+| dataset | view | cold core / wall | warm core / wall |
+|---|---|---|---|
+| 1M over 360 days (~3k events/day) | 12 months (month buckets) | 1.64 / 3.30 s | 0.28 / 0.69 s |
+| | all time (360 days) | 1.50 / 3.00 s | 0.28 / 0.69 s |
+| | custom 365 days | 1.48 / 2.65 s | 0.24 / 0.69 s |
+| | channel list, 12 months | 1.35 / 2.37 s | 0.18 / 0.41 s |
+| 1M in 30 days | 12 months / all time | 1.01 / 1.72 s; 0.96 / 1.59 s | 0.09 / 0.22 s; 0.09 / 0.14 s |
+| blog year (114k events, 360 days) | 12 months / all time | 0.28 / 0.54 s; 0.28 / 0.59 s | 0.08 / 0.20 s |
+| production shape (11 events) | 12 months / all time | 1 / 74 ms; 0 / 3 ms | 0 / 67 ms |
+
+Far under the DO's 30 s CPU limit. A 12-month view on the 1M-a-year site, Slow 4G: 2.49 s cold (after a cache
+clear), 1.18 s warm; on the blog year 1.30 / 1.20 s.
+
+Portability: `channels.ts`, `export.ts` and `v1.ts` are platform-neutral (no CF types): they take query rows and the
+`Storage` interface. On Vercel / Netlify (functions + a KV or Postgres store, no DO), the same plan runs in the
+function; the second channel pass is one more query in the same call, and the export reads the day's segments
+through the adapter's `Storage`. The Rust self-host needs the table in Rust (moving it into the core would leave one copy for every adapter)
+and reads export records straight from its segment files with the core's own decoder; `sites` comes from its config file instead of `SITES`.
+
 ## Free plan ceiling (v0.2, D1)
 **N ≈ 1.2M pageviews/month; D1 rows written hit 100k/day first.** Each event costs two writes: the log
 insert and its trim. Next is Worker requests (100k/day, one per event) at ~2.4M. D1 reads, R2 operations,

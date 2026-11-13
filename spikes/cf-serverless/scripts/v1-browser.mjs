@@ -5,6 +5,7 @@
 //   node scripts/v1-browser.mjs CHROME_BIN BASE_URL CASES.json OUT [--token test-token]
 // Writes OUT.cold.json and OUT.warm.json = [{id, answer|error}] for `v1-ref.mjs compare`.
 import { spawn } from "node:child_process";
+import { badCase } from "./v1-ref.mjs";
 import { mkdtempSync, readFileSync, writeFileSync, existsSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -56,26 +57,28 @@ try {
   const cold = [], warm = [];
   let same = 0, overviews = 0;
   const t0 = Date.now();
-  const call = (c) => c.kind === "overview" ? `humbleApi.overview(${JSON.stringify(c.body)})`
-    : c.kind === "list" ? `humbleApi.list(${JSON.stringify({ period: c.body.period, filters: c.body.filters })}, ${JSON.stringify(c.body.dim)}, ${JSON.stringify({ limit: c.body.limit, search: c.body.search })})`
+  // a case body as the dashboard's Query (a custom range: period "custom" + from/to)
+  const qOf = (b) => ({ period: b.from ? "custom" : b.period, ...(b.from ? { from: b.from, to: b.to } : {}), ...(b.granularity ? { granularity: b.granularity } : {}), filters: b.filters });
+  const call = (c) => c.kind === "overview" ? `humbleApi.overview(${JSON.stringify(qOf(c.body))})`
+    : c.kind === "list" ? `humbleApi.list(${JSON.stringify(qOf(c.body))}, ${JSON.stringify(c.body.dim)}, ${JSON.stringify({ limit: c.body.limit, search: c.body.search, channel: c.body.channel })})`
     : `humbleApi.realtime()`;
   const run = (cs) => evalJs(`(async () => { const out = []; for (const [id, f] of ${"["}${cs.map((c) => `[${JSON.stringify(c.id)}, () => ${call(c)}]`).join(",")}]) {
       try { const s0 = window.__same; const answer = await f(); out.push({ id, answer, same: window.__same - s0 }); } catch (e) { out.push({ id, error: String(e && e.message || e) }); } } return out; })()`);
   for (const cs of groups.values()) {
     await open(cs[0].site, cs[0].now);
-    await evalJs(`(() => { for (const k of Object.keys(localStorage)) if (k.startsWith("humble-ov:")) localStorage.removeItem(k); return 1; })()`);
+    await evalJs(`(() => { for (const k of Object.keys(localStorage)) if (k.startsWith("humble-ov")) localStorage.removeItem(k); return 1; })()`);
     cold.push(...(await run(cs)));
     await open(cs[0].site, cs[0].now); // a reload: the etags are in localStorage now
     const w = await run(cs);
     warm.push(...w);
-    const ov = new Set(cs.filter((c) => c.kind === "overview").map((c) => c.id));
+    const ov = new Set(cs.filter((c) => c.kind === "overview" && !badCase(c)).map((c) => c.id)); // a 400 has no etag
     overviews += ov.size;
     same += w.filter((x) => ov.has(x.id) && x.same >= 1).length;
   }
   const byId = (a) => a.sort((x, y) => (x.id < y.id ? -1 : 1));
   writeFileSync(`${out}.cold.json`, JSON.stringify(byId(cold)));
   writeFileSync(`${out}.warm.json`, JSON.stringify(byId(warm)));
-  console.log(JSON.stringify({ cases: cases.length, pages: groups.size * 2, errors: cold.filter((x) => x.error).length + warm.filter((x) => x.error).length, overviews, warm_same: same, seconds: (Date.now() - t0) / 1000 }));
+  console.log(JSON.stringify({ cases: cases.length, pages: groups.size * 2, errors: [...cold, ...warm].filter((x) => x.error && !/\b400\b/.test(x.error)).length, bad_400: [...cold, ...warm].filter((x) => x.error && /\b400\b/.test(x.error)).length, overviews, warm_same: same, seconds: (Date.now() - t0) / 1000 }));
   ws.close();
   process.exitCode = same === overviews ? 0 : 1; // every overview reloaded with its etag got `same`
 } finally {

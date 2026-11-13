@@ -1,7 +1,7 @@
 import type { Adapter, Dim, ListPage, Overview, Query, Realtime, Config } from "./contract.ts";
 
 /** The adapter in use: the fixture one when a fixture script set it (spikes/dashboard-design), else the HTTP API. */
-export function adapter(): Adapter & { peek?(q: Query): Overview | null } {
+export function adapter(): Adapter & { peek?(q: Query): Overview | null; setSite?(s: string): void } {
   const fx = (window as unknown as { humbleFixture?: Adapter }).humbleFixture;
   const a = fx ?? http(new URL("./api/v1/", location.href).href);
   (window as unknown as { humbleApi: Adapter }).humbleApi = a; // the differential drives it (scripts/v1-browser.mjs)
@@ -10,12 +10,14 @@ export function adapter(): Adapter & { peek?(q: Query): Overview | null } {
 
 /** the cache key of an overview: the site (?site=, "" = the Worker's first) and the query; index.html computes
  * the same string for the early request */
-export const keyOf = (q: Query, site = "") => JSON.stringify([site, q.period, q.filters.map((f) => [f.dim, f.value])]);
+export const keyOf = (q: Query, site = "") => JSON.stringify([site, (q.period === "custom" ? `${q.from}..${q.to}` : q.period) + (q.granularity ? "/" + q.granularity : ""), q.filters.map((f) => [f.dim, f.value])]);
+/** the request body of a view: a preset period, or from/to for a custom range */
+export const viewBody = (q: Query) => ({ ...(q.period === "custom" ? { from: q.from, to: q.to } : { period: q.period }), ...(q.granularity ? { granularity: q.granularity } : {}), filters: q.filters });
 
 type Answer = Overview & { etag?: string; same?: boolean; config?: Config; realtime?: Realtime };
 interface Boot { key: string; data: Promise<Answer | { status: number }> }
 
-const STORE = "humble-ov:";
+const STORE = "humble-ov2:"; // v2: the v0.5 overview (channel and host lists); v0.4 copies are left to expire
 const MAX_KEPT = 24;
 
 /**
@@ -24,7 +26,7 @@ const MAX_KEPT = 24;
  * nothing it reads changed (one small request on a warm load). The overview also carries the config and the
  * first realtime numbers, so a cold load is one request; index.html starts that request before the JS runs.
  */
-export function http(base: string): Adapter & { peek(q: Query): Overview | null; load(q: Query): Promise<Overview> } {
+export function http(base: string): Adapter & { peek(q: Query): Overview | null; load(q: Query): Promise<Overview>; setSite(s: string): void } {
   const u = new URLSearchParams(location.search);
   const hash = new URLSearchParams(location.hash.slice(1));
   if (hash.get("token")) {
@@ -33,7 +35,7 @@ export function http(base: string): Adapter & { peek(q: Query): Overview | null;
   }
   const token = localStorage.getItem("humble-token");
   const now = u.get("now") ? +u.get("now")! : undefined; // test mode: the server's clock for this page
-  const site = u.get("site") || undefined; // a Worker with several sites (SITES); default: the first one
+  let site = u.get("site") || undefined; // a Worker with several sites (SITES); default: the first one
   const headers: Record<string, string> = { "content-type": "application/json", ...(token ? { authorization: "Bearer " + token } : {}) };
   const fail = (status: number) => new Error(status === 401 ? "This dashboard needs a token (open it with #token=…)." : `The analytics API answered HTTP ${status}.`);
   const req = async <T>(path: string, body?: unknown): Promise<T> => {
@@ -77,6 +79,8 @@ export function http(base: string): Adapter & { peek(q: Query): Overview | null;
   return {
     config: async () => config ?? (first ? configP : req<Config>("config")),
     peek: (q) => read(keyOf(q, site))?.data ?? null,
+    /** the site switcher: later calls go to this site ("" = the default) */
+    setSite(s: string) { site = s || undefined; rider = null; },
     overview(q: Query) {
       const p = this.load(q);
       if (first && !firstDone) firstDone = p.catch(() => {});
@@ -91,7 +95,7 @@ export function http(base: string): Adapter & { peek(q: Query): Overview | null;
         const b = await boot.data;
         if ("status" in b && !("range" in b) && !("same" in b)) throw fail(b.status);
         a = b as Answer;
-      } else a = await req<Answer>("overview", { period: q.period, filters: q.filters, rt: first, have: held?.etag ?? null });
+      } else a = await req<Answer>("overview", { ...viewBody(q), rt: first, have: held?.etag ?? null });
       first = false;
       take(a);
       if (!config) req<Config>("config").then((c) => { config = c; waitConfig?.(c); }, () => {});
@@ -101,7 +105,7 @@ export function http(base: string): Adapter & { peek(q: Query): Overview | null;
       if (a.etag) write(k, a.etag, o);
       return o;
     },
-    list: (q: Query, dim: Dim, opts) => req<ListPage>("list", { period: q.period, filters: q.filters, dim, limit: opts.limit, search: opts.search ?? "" }),
+    list: (q: Query, dim: Dim, opts) => req<ListPage>("list", { ...viewBody(q), dim, limit: opts.limit, search: opts.search ?? "", ...(opts.channel ? { channel: opts.channel } : {}) }),
     async realtime() {
       if (firstDone) { await firstDone; firstDone = null; }
       if (rider && Date.now() - rider.at < 10_000) { const r = rider.rt; rider = null; return r; }

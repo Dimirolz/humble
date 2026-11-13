@@ -16,7 +16,8 @@
 // hibernation happen at the virtual instants the real object would see, the SQL runs for real (so the
 // rows-read/written counters are the runtime's), and the billed duration is accounted from the request
 // lifetimes the policy implies (see Acct).
-import { planOverview, planList, realtimeOf, configOf, combinedEtag, type V1Req } from "../../core/v1.ts";
+import { planOverview, planList, realtimeOf, configOf, combinedEtag, localDate, localMidnight, addDays, type V1Req } from "../../core/v1.ts";
+import { exportEvents, eventJson, decodeEvent } from "../../core/export.ts";
 import { Core, OP, CoreError } from "../../core/wasm.ts";
 import { Engine, type Facts, type StepStats } from "../../core/engine.ts";
 import type { Config, LogRecord, State } from "../../core/interfaces.ts";
@@ -343,10 +344,12 @@ export class SiteLog {
    * Dashboard and agent queries, computed here over the object's own storage (src/core/serve.ts): one
    * snapshot, filter-set blocks through the block cache (memory, then SQLite for sealed days).
    */
-  async query(site: string, qs: Query[], o: Pick<ServeOpts, "useRollups" | "have" | "rt" | "meta" | "combined"> = {}): Promise<ServeReply> {
-    this.acct.requests++;
-    this.acct.read_requests++;
-    this.acct.query_requests++;
+  async query(site: string, qs: Query[], o: Pick<ServeOpts, "useRollups" | "have" | "rt" | "meta" | "combined"> = {}, again = false): Promise<ServeReply> {
+    if (!again) { // a second pass inside the same request is not another DO request
+      this.acct.requests++;
+      this.acct.read_requests++;
+      this.acct.query_requests++;
+    }
     const t0 = this.now();
     const w0 = coreNow();
     const c0 = this.core.coreMs;
@@ -376,16 +379,42 @@ export class SiteLog {
       const r = await this.query(site, [], { rt: { now: nowUs } });
       return realtimeOf(r.rt!);
     }
-    if (req.kind === "list") {
-      const plan = planList(site, tz, nowUs, req);
-      const r = await this.query(site, plan.queries);
-      return { ...plan.assemble(r.results.map((x) => x.rows ?? [])), stats: r.stats };
+    if (req.kind === "export") {
+      // the raw events of one local day (owner token only; the Worker checks)
+      this.acct.requests++;
+      this.acct.read_requests++;
+      const evs = await exportEvents(this.core, this.st, site, localMidnight(req.day, tz), localMidnight(addDays(req.day, 1), tz));
+      return { ndjson: evs.map(eventJson).join("\n") + (evs.length ? "\n" : ""), n: evs.length };
     }
-    const plan = planOverview(site, tz, nowUs, req.q);
+    // "all": from the site's first local date with data (the oldest stored event)
+    const first = req.q.period === "all" ? await this.firstDate(site, tz) : null;
+    if (req.kind === "list") {
+      const plan = planList(site, tz, nowUs, req, first);
+      const r = await this.query(site, plan.queries);
+      const rows = r.results.map((x) => x.rows ?? []);
+      const q2 = plan.ch?.second(rows);
+      const extra = q2 ? (await this.query(site, [q2], {}, true)).results[0].rows ?? [] : null;
+      return { ...plan.assembleWith(rows, extra), stats: r.stats };
+    }
+    const plan = planOverview(site, tz, nowUs, req.q, first);
     const r = await this.query(site, plan.queries, { rt: req.rt ? { now: nowUs } : undefined, combined: { hashOf: combinedEtag, haveAll: req.have } });
     const head = { etag: r.etag, config: configOf(site, tz, nowUs), ...(r.rt ? { realtime: realtimeOf(r.rt) } : {}), stats: r.stats };
     if (r.etag === req.have) return { ...head, same: true };
-    return { ...head, ...plan.assemble(r.results.map((x) => x.rows ?? [])) };
+    // the channel list's second pass (referrers of hits without utm_medium), only when the range has utm_medium;
+    // the combined etag already covers it (the same days)
+    const rows = r.results.map((x) => x.rows ?? []);
+    const q2 = plan.ch.second(rows);
+    const extra = q2 ? (await this.query(site, [q2], {}, true)).results[0].rows ?? [] : null;
+    return { ...head, ...plan.assembleWith(rows, extra) };
+  }
+
+  /** the local date of the site's oldest stored event (null: no data) */
+  private async firstDate(site: string, tz: string): Promise<string | null> {
+    const snap = await this.st.snapshot(site, -1e9, 1e9);
+    let t = Infinity;
+    for (const r of snap.rows) if (r.site === site) for (const g of r.segs) if (!g.rollupOnly && g.n) t = Math.min(t, g.tmin);
+    for (const x of snap.tail) if (x.site === site) t = Math.min(t, decodeEvent(x.data).ts);
+    return Number.isFinite(t) ? localDate(t, tz) : null;
   }
 
   // ---------------------------------------------------------------- virtual-time replay (test mode)

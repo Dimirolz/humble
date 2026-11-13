@@ -8,10 +8,12 @@ spikes/dashboard-design (`public/fake/api.js`, sets `window.humbleFixture`) stil
 
 | call | when | endpoint | returns |
 |---|---|---|---|
-| `config()` | once at start | `GET /api/v1/config` (the Worker answers; no DO request) | `{ site, tz, today }` |
-| `overview(q)` | start; every period or filter change | `POST /api/v1/overview` body `{period, filters, rt?, have?, site?}` | `Overview`: everything on the first screen |
-| `list(q, dim, {limit, search})` | "Show all" sheet, typing in its search | `POST /api/v1/list` body `{period, filters, dim, limit (1-1000, default 200), search?, site?}` | `ListPage` for one dimension |
+| `config()` | once at start | `GET /api/v1/config` (the Worker answers; no DO request) | `{ site, tz, today, sites }` |
+| `sites()` | agents; the dashboard reads `config.sites` | `GET /api/v1/sites` (the Worker answers from `SITES`; no DO request) | `{ sites: [{host, default}], tz }` |
+| `overview(q)` | start; every period or filter change | `POST /api/v1/overview` body `{period \| from+to, granularity?, filters, rt?, have?, site?}` | `Overview`: everything on the first screen |
+| `list(q, dim, {limit, search, channel})` | a tab whose list is not in the overview (UTM medium, cities, versions); "Show all"; its search | `POST /api/v1/list` body `{period \| from+to, granularity?, filters, dim, limit (1-1000, default 200), search?, channel?, site?}` | `ListPage` for one dimension, with `range` |
 | `realtime()` | every 30 s while the tab is visible (5 min after 10 min without input) | `GET /api/v1/realtime[?site=]` | `{ visitors, pages: Row[] }` (last 5 min, top 5 pages) |
+| (agents) | raw events of one local day | `GET /api/v1/export?day=YYYY-MM-DD[&site=]` with `Authorization: Bearer <token>`, **also in public mode** (401 without) | NDJSON, one event per line, time order; header `x-events` |
 
 Each answer is one Worker request + one DO request (a bad request is a 400 from the Worker, no DO request).
 `site` defaults to the Worker's first configured site (`SITES`). In test mode (`TEST_MODE=1`) `now` (µs, body or
@@ -29,31 +31,65 @@ same ~100k/day budget that ingest uses. So:
 - realtime polls every 30 s (not 5 s), only while the tab is visible, every 5 min after 10 min without input.
 
 A typical visit is 1 overview + 1-3 more overviews + a few realtime polls, i.e. under 10 requests.
+Opening a tab whose list is not in the overview (UTM medium/campaign/term/content, cities under a country,
+browser/OS versions under a browser/OS) costs one `list` request, fetched once per view; while such a tab stays
+open, each later view fetches its list in parallel with the overview (two requests per view instead of one).
+
+Examples (token as `Authorization: Bearer`; `site` may be omitted for the default site):
+```sh
+curl -s $W/api/v1/sites                                    # {"sites":[{"host":"dimailin.com","default":true}],"tz":"Asia/Tbilisi"}
+curl -s $W/api/v1/overview -d '{"period":"12mo","filters":[]}'          # month buckets
+curl -s $W/api/v1/overview -d '{"from":"2026-01-01","to":"2026-03-31","granularity":"week","filters":[]}'
+curl -s $W/api/v1/list -d '{"period":"30d","dim":"channel","filters":[]}'                    # Direct, Search, ...
+curl -s $W/api/v1/list -d '{"period":"30d","dim":"channel","channel":"Search","filters":[]}'  # its referrers / mediums
+curl -s $W/api/v1/list -d '{"period":"all","dim":"city","filters":[{"dim":"country","value":"GE"}]}'
+curl -s "$W/api/v1/export?day=2026-11-08" -H "authorization: Bearer $TOKEN"   # NDJSON
+```
+Every overview and list answer carries `range: {period, from, to, prevFrom, prevTo, days, granularity, partial, tz}`:
+the resolved local dates and the time zone.
 
 ## Types (abridged; see contract.ts)
 
 ```ts
-type Period = "today" | "7d" | "30d";               // "custom" later: { from, to } local dates
-interface Query { period: Period; filters: { dim: Dim; value: string }[] }   // AND; one value per dim
+type Period = "today" | "yesterday" | "7d" | "30d" | "90d" | "12mo" | "all" | "custom";
+type Granularity = "hour" | "day" | "week" | "month";
+interface Query { period: Period; from?: string; to?: string;   // custom: local dates YYYY-MM-DD, both inclusive
+  granularity?: Granularity; filters: { dim: Dim; value: string }[] }   // AND; one value per dim
 interface Totals { visitors; pageviews; sessions; bounces; duration_us; events }   // sums only
-interface Point extends Totals { t: "YYYY-MM-DDTHH:00" }                     // bucket start, site time zone
-interface Row { key; visitors; pageviews; events }
+interface Point extends Totals { t: "YYYY-MM-DDTHH" | "YYYY-MM-DD" }      // bucket start, site time zone
+interface Row { key; visitors; pageviews; events; dim? }  // dim: a channel's part (ref_host | utm_medium)
 interface ListPage { rows: Row[]; total: number }    // total = distinct keys (for "Show all 1,718")
 interface Overview {
-  range: { from, to, prevFrom, prevTo: "YYYY-MM-DD"; granularity: "hour" | "day"; partial: boolean };
+  range: { period; from; to; prevFrom; prevTo: "YYYY-MM-DD"; days; granularity; partial: boolean; tz };
   totals: Totals; prev: Totals;                      // prev = the comparison period
   series: Point[]; prevSeries: Point[];              // every bucket, zeros included, aligned 1:1
-  lists: Record<Dim, ListPage>;                      // top 10 per dimension
+  lists: Record<OvDim, ListPage>;                    // top 10 per dimension (the ten + host + channel)
 }
 ```
 
 ## Semantics the DO must follow
-- **Dimensions**: `path, entry_page, exit_page, ref_host, utm_source, country, browser, os, device, event_name`.
+- **Dimensions**: the overview has `path, entry_page, exit_page, ref_host, utm_source, country, browser, os, device,
+  event_name, host, channel`; `list` also takes `utm_medium, utm_campaign, utm_term, utm_content, city,
+  browser_version, os_version`. All but `channel` are filters too.
   Key `""` means none or unknown (direct traffic, no UTM). It is a valid filter value. `event_name` omits `""`.
+- **Channels** (`src/core/channels.ts`, the one table): Direct, Search, Social, Email, AI assistants, Referral, Paid.
+  A non-empty utm_medium decides (cpc/paid/... Paid, email/newsletter Email, social Social, organic Search, ai AI,
+  any other Referral); without one, the referrer host (lists of AI assistants, webmail, search engines, social
+  sites; anything else Referral). Direct = visitors − the other channels, at least 0. **Known over-count**: visitors
+  are counted per referrer row and day, so a reader who came from two channels on one day counts in both, the
+  channels can add up to more than the visitors total, and Direct shrinks by the same amount. A hit with
+  utm_source but no utm_medium and no referrer is Direct.
 - **Order**: lists are sorted by visitors desc, then key asc; `event_name` is sorted by events desc.
 - **Periods** are local days in the site's time zone. `today` is local midnight to now, with 24 hourly buckets
-  (future hours are 0). `7d`/`30d` cover the last N days *including today*, with daily buckets.
-- **Comparison**: the previous range has the same length and ends where the current one starts.
+  (future hours are 0); `yesterday` is the day before. `7d`/`30d`/`90d` cover the last N days *including today*;
+  `12mo` starts on the 1st of the month 11 months ago; `all` starts on the first local day with data (at most
+  3,660 days); `custom` is `from..to` (≤ 3,660 days, 2000-2099).
+- **Buckets** (unless `granularity` is given): 1 day hourly, ≤ 62 days daily, ≤ 200 days weekly (Monday starts),
+  longer monthly (the 1st). The first and last buckets may be partial weeks/months; `t` is the bucket's first day
+  inside the range. A custom range with a granularity finer than allowed (hour > 7 days, day > 800 days) is a 400;
+  a preset asked too fine is coarsened. Visitors in a week/month bucket are the sum of daily visitors.
+- **Comparison**: the previous range has the same length and ends where the current one starts (for `all`:
+  the same number of days before the first day).
   - Because the current range ends "now", `prev` totals stop at the same time of day: today until 14:00 is
     compared with yesterday until 14:00 (`partial: true`). Otherwise every delta is negative until midnight.
   - `prevSeries` holds the full buckets (it is the chart's dashed line), aligned with `series` by index.
@@ -67,18 +103,29 @@ interface Overview {
   (not 500; see the probe).
 
 ## Size
-`overview` at 1M (30 days) is ~13 KB of JSON before compression (~3-4 KB gzip). Series for 30 days carry 6
-numbers × 30 × 2 periods. That is the whole data payload of a cold load.
+`overview` at 1M (30 days) is ~14 KB of JSON before compression (~4 KB gzip). Series for 30 days carry 6
+numbers × 30 × 2 periods; 12 months are 12 month buckets (~10 KB). That is the whole data payload of a cold load.
+
+## Export
+The dashboard downloads any list ("Show all" sheet: CSV/JSON, as searched, up to 1,000 rows) and the whole view
+(footer: totals, previous totals, both series and every list on screen; CSV in long form `section,key,...`).
+CSV cells starting with `= + - @` are prefixed with `'`. Agents use `GET /api/v1/export?day=`: the raw events of
+one local day, decoded from the stored records (`src/core/export.ts`): `{t, ts, type, visitor, path, ...}` with
+`visitor` the day's salted id (rotates daily, not a person); empty fields are omitted.
 
 ## How the DO answers (src/core/v1.ts)
-The overview is planned as 14 `/api/query` queries run through the same path (`serveQueries`: day blocks, the
+The overview is planned as 16 `/api/query` queries run through the same path (`serveQueries`: day blocks, the
 block cache in DO SQLite, per-query etags), so v1 and `/api/query` cannot disagree:
 - `totals` and `series` (`group_by: time:hour|day`) on the current range;
 - `totals` on the previous range, clipped to the same time of day (rounded down to 5 minutes);
 - `series` on the full previous range;
-- 10 × `group_by: <dim>, limit: 0, order_by: visitors|events`: the full list, so `total` = distinct keys;
-  only the top 10 travel. `list` is the same query for one dimension; its search is case-insensitive (in TS).
+- 12 × `group_by: <dim>, limit: 0, order_by: visitors|events` (the ten, host, utm_medium): the full list, so
+  `total` = distinct keys; only the top 10 travel. `list` is the same query for one dimension; its search is
+  case-insensitive (in TS);
+- `channel`: totals + the full ref_host and utm_medium lists, then, only if the range has a utm_medium, a second
+  pass: ref_host filtered to `utm_medium = ""` (a hit with a medium is counted by its medium, not its referrer);
+- week/month buckets are summed from the daily series in TS (`bucketOffsets`).
 
-The combined etag = hash of the 14 query etags and `V1_VERSION`. Differential: `scripts/v1-ref.mjs` (an
+The combined etag = hash of the query etags and `V1_VERSION`. Differential: `scripts/v1-ref.mjs` (an
 independent reference from this document) against Go v3, in Node (`do-diff --v1`), the Worker
 (`scripts/v1-http.mjs`, also vs `/api/query`) and Chrome through this adapter (`scripts/v1-browser.mjs`).

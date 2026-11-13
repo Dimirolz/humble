@@ -11,7 +11,7 @@
 // both are lossless, so the differential must stay at 0. --restart (also with a batch pending) and
 // --flush-crash (the WAL write fails) lose the pending requests: then only the counting invariant is
 // checked, i.e. events counted = events acknowledged (none lost after an ack, none counted twice).
-import { parseOverview, parseList } from "../src/core/v1.ts";
+import { parseOverview, parseList, parseExport, localDate, V1Error } from "../src/core/v1.ts";
 import { readFileSync, writeFileSync } from "node:fs";
 import { Core } from "../src/core/wasm.ts";
 import { runQueries, storageSource, currentDayRollup } from "../src/core/engine.ts";
@@ -354,11 +354,28 @@ if (rest.includes("--v1")) {
         if (w.same || JSON.stringify(w.totals) !== JSON.stringify(a.totals)) v1NotSame++;
       }
     } catch (e: any) {
-      res.push({ id: c.id, error: String(e?.message ?? e) });
+      res.push({ id: c.id, error: (e instanceof V1Error ? "400 " : "") + String(e?.message ?? e) });
     }
     v1Cases++;
   }
   writeFileSync(sarg("--v1-out", outf + ".v1.json"), JSON.stringify(res));
+  // --export N: the raw NDJSON of N case days must add up to v1's totals for that day (distinct
+  // visitor ids, pageviews, events) and be in time order: the export decodes the stored records apart from the core
+  const nx = +sarg("--export", "0");
+  let xBad = 0, xEv = 0;
+  for (const [k, c] of cases.filter((c: any) => c.kind === "overview").slice(0, nx).entries()) {
+    const day = localDate(c.now - (k % 5) * 86_400e6, c.tz);
+    const sl = get(c.site);
+    const x = await sl.v1(c.site, parseExport(day, String(c.now), true), c.tz, c.now);
+    const evs = x.ndjson.split("\n").filter(Boolean).map((l: string) => JSON.parse(l));
+    xEv += evs.length;
+    const o = await sl.v1(c.site, parseOverview({ from: day, to: day, now: c.now }, true), c.tz, c.now);
+    const ok = x.n === evs.length && new Set(evs.map((e: any) => e.visitor)).size === o.totals.visitors && evs.filter((e: any) => e.type === "pageview").length === o.totals.pageviews
+      && evs.filter((e: any) => e.type === "event").length === o.totals.events && evs.every((e: any, i: number) => i === 0 || evs[i - 1].ts <= e.ts);
+    if (!ok) xBad++;
+  }
+  if (nx) console.error(JSON.stringify({ export_days: nx, export_events: xEv, export_bad: xBad }));
+  if (xBad) throw new Error(`export: ${xBad} of ${nx} days do not add up to the day's totals`);
   if (v1NotSame) throw new Error(`v1: ${v1NotSame} overviews asked again with their etag were not "same" (or a wrong etag was)`);
 }
 // block cache: every entry was computed from segments that are still live in its day (commit evicts)

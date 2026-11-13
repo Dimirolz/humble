@@ -1,6 +1,6 @@
 // Access matrix (v0.4.1): every API route x {no token, wrong token, owner token} against a
 // running Worker, with the expected status for PUBLIC_DASHBOARD on or off. The rule: ingest and health are open;
-// a public dashboard adds only the four v1 aggregate endpoints; everything else (objects/parts, bundles,
+// a public dashboard adds only the v1 aggregate endpoints (config, sites, overview, list, realtime; not export); everything else (objects/parts, bundles,
 // manifests, raw ranges, /api/query, config, the v0.3 realtime, compaction, migration, test routes) needs the
 // owner token, 401 without it. Owner answers of token-only routes must not be `public` in cache-control.
 // The object key comes from the owner's manifest (a real part), plus a guessed key; --object KEY adds one
@@ -46,6 +46,9 @@ const R = [
   ["v1 overview", "POST", "/api/v1/overview", { period: "30d" }, "public"],
   ["v1 list", "POST", "/api/v1/list", { period: "30d", dim: "path" }, "public"],
   ["v1 realtime", "GET", "/api/v1/realtime", undefined, "public"],
+  ["v1 sites", "GET", "/api/v1/sites", undefined, "public"],
+  ["v1 list channel", "POST", "/api/v1/list", { period: "12mo", dim: "channel" }, "public"],
+  ["v1 export (raw events)", "GET", "/api/v1/export?day=2026-01-01", undefined, "owner"],
   ["v1 unknown", "GET", "/api/v1/nope", undefined, "owner"],
   ["config", "GET", "/api/config", undefined, "owner"],
   ["realtime (v0.3)", "GET", `/api/realtime?site=${site}`, undefined, "owner"],

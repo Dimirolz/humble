@@ -1,17 +1,23 @@
 // The data contract the dashboard needs. Plain JSON, one call per view of the screen, so it can be wired to the
 // real API (the DO computes everything; the browser only renders) without touching components. See CONTRACT.md.
 
-export type Dim =
+/** The overview's lists (top 10 each, on the first screen). */
+export type OvDim =
   | "path" | "entry_page" | "exit_page" | "ref_host" | "utm_source"
-  | "country" | "browser" | "os" | "device" | "event_name";
+  | "country" | "browser" | "os" | "device" | "event_name" | "host" | "channel";
+/** Lists fetched with `list` when their tab is opened. */
+export type LazyDim = "utm_medium" | "utm_campaign" | "utm_term" | "utm_content" | "city" | "browser_version" | "os_version";
+export type Dim = OvDim | LazyDim;
 
-/** Today = local midnight to now (hourly buckets); 7d / 30d = the last N local days including today (daily buckets). */
-export type Period = "today" | "7d" | "30d";
+/** Presets end today; "custom" = Query.from..to (local dates, inclusive). */
+export type Period = "today" | "yesterday" | "7d" | "30d" | "90d" | "12mo" | "all" | "custom";
+export type Granularity = "hour" | "day" | "week" | "month";
 
-/** One filter per dimension; filters are ANDed. value "" means "(none)" (direct traffic, no UTM, ...). */
-export interface Filter { dim: Dim; value: string }
+/** One filter per dimension; filters are ANDed. value "" means "(none)" (direct traffic, no UTM, ...). channel is not a filter. */
+export interface Filter { dim: Exclude<Dim, "channel">; value: string }
 
-export interface Query { period: Period; filters: Filter[] }
+/** granularity: the dashboard lets the server pick; agents and the differential may ask */
+export interface Query { period: Period; from?: string; to?: string; granularity?: Granularity; filters: Filter[] }
 
 /** Sums over the range. Derived metrics are computed by the client:
  *  bounce rate = bounces / sessions, visit duration = duration_us / sessions. */
@@ -22,35 +28,42 @@ export interface Totals {
 /** One chart bucket. `t` is the bucket start in the site's time zone: "YYYY-MM-DDTHH:00". */
 export interface Point extends Totals { t: string }
 
-export interface Row { key: string; visitors: number; pageviews: number; events: number }
+/** `dim`: only in a channel's parts (the referrer host or the utm_medium the row is) */
+export interface Row { key: string; visitors: number; pageviews: number; events: number; dim?: "ref_host" | "utm_medium" }
+
+export interface Range {
+  period: Period;
+  from: string; to: string;           // local dates "YYYY-MM-DD", inclusive
+  prevFrom: string; prevTo: string;   // the comparison range: same length, directly before
+  days: number;
+  granularity: Granularity;
+  /** the range reaches today: prev is clipped to the same elapsed time, so deltas compare like with like */
+  partial: boolean;
+  tz: string;
+}
 
 /** A top list: rows sorted by visitors (events for event_name), and how many distinct keys exist in total. */
-export interface ListPage { rows: Row[]; total: number }
+export interface ListPage { rows: Row[]; total: number; range?: Range }
 
 export interface Overview {
-  range: {
-    from: string; to: string;           // local dates "YYYY-MM-DD", inclusive
-    prevFrom: string; prevTo: string;   // the comparison range: same length, directly before
-    granularity: "hour" | "day";
-    /** the range ends "now": prev is clipped to the same elapsed time, so deltas compare like with like */
-    partial: boolean;
-  };
+  range: Range;
   totals: Totals;
   prev: Totals;
   series: Point[];      // every bucket of the range, zeros included
   prevSeries: Point[];  // aligned 1:1 with series (bucket i of prev = bucket i of current, shifted)
-  lists: Record<Dim, ListPage>; // top 10 per dimension
+  lists: Record<OvDim, ListPage>; // top 10 per dimension
 }
 
 export interface Realtime { visitors: number; pages: Row[] } // last 5 minutes
 
-export interface Config { site: string; tz: string; today: string }
+/** sites: every site of this Worker (the first is the default), when it has a list */
+export interface Config { site: string; tz: string; today: string; sites?: string[] }
 
 export interface Adapter {
   config(): Promise<Config>;
   /** Everything on the first screen in ONE request (each request costs Worker + DO budget on CF Free). */
   overview(q: Query): Promise<Overview>;
-  /** "Show more": the full list for one dimension, optionally searched (substring, case-insensitive). */
-  list(q: Query, dim: Dim, opts: { limit: number; search?: string }): Promise<ListPage>;
+  /** One list (a tab, "Show all", a channel's parts), optionally searched (substring, case-insensitive). */
+  list(q: Query, dim: Dim, opts: { limit: number; search?: string; channel?: string }): Promise<ListPage>;
   realtime(): Promise<Realtime>;
 }

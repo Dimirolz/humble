@@ -23,11 +23,11 @@ export interface Platform {
 }
 
 /** Access rule (v0.4.1). Open to anyone: ingest and health. With PUBLIC_DASHBOARD, also the
- *  dashboard's aggregates: the four v1 endpoints (fixed grouped answers over whole periods). Everything else
+ *  dashboard's aggregates: the v1 endpoints but export (fixed grouped answers over whole periods; sites is config). Everything else
  *  needs the owner token: objects/parts, bundles, manifests, raw ranges (`/api/read`, `/api/fx`), arbitrary
  *  `/api/query` ops, config, the v0.3 realtime, compaction, migration and the test routes. A public dashboard
  *  must never expose event-level data (paths per visitor, city, browser version). Salts are never served. */
-export const PUBLIC_PATHS: ReadonlySet<string> = new Set(["/api/v1/config", "/api/v1/overview", "/api/v1/list", "/api/v1/realtime"]);
+export const PUBLIC_PATHS: ReadonlySet<string> = new Set(["/api/v1/config", "/api/v1/sites", "/api/v1/overview", "/api/v1/list", "/api/v1/realtime"]);
 export const OPEN_PATHS: ReadonlySet<string> = new Set(["/api/event", "/api/health"]);
 
 /** null if the request may proceed; otherwise the 401 answer. Checked before any storage or cache lookup. */

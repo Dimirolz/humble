@@ -7,7 +7,7 @@
 //   read endpoints    one RPC `session` per HTTP request (an RpcTarget: every call on it belongs to the
 //                     same billed request), the shared handlers run in the Worker over it;
 //   /api/o/<key>      variant A: R2 range stream (+ edge cache), no DO; variant B: one DO request.
-import { parseOverview, parseList, configOf, V1Error, type V1Req } from "../../core/v1.ts";
+import { parseOverview, parseList, parseExport, configOf, V1Error, type V1Req } from "../../core/v1.ts";
 import { DurableObject, RpcTarget } from "cloudflare:workers";
 import wasm from "../../../core/hbcore.wasm";
 import { Core, OP, CoreError } from "../../core/wasm.ts";
@@ -526,12 +526,17 @@ async function routeDo(req: Request, orig: Request, env: Env, ctx: ExecutionCont
     if (path.startsWith("/api/v1/")) {
       const nocache = { "cache-control": "no-store" };
       const clock = (v: number | null) => v ?? Date.now() * 1000;
-      if (path === "/api/v1/config" && req.method === "GET") return json(configOf(site, cfg.tz, clock(cfg.testMode && url.searchParams.has("now") ? +url.searchParams.get("now")! : null)), 200, nocache);
+      if (path === "/api/v1/config" && req.method === "GET") return json(configOf(site, cfg.tz, clock(cfg.testMode && url.searchParams.has("now") ? +url.searchParams.get("now")! : null), cfg.sites), 200, nocache);
+      // the sites of this Worker, from its config (no DO request); the first is the default
+      if (path === "/api/v1/sites" && req.method === "GET") return json({ sites: (cfg.sites ?? [site]).map((host, i) => ({ host, default: i === 0 })), tz: cfg.tz }, 200, nocache);
       let r: V1Req;
       try {
         if (path === "/api/v1/overview" && req.method === "POST") r = parseOverview(await req.json(), cfg.testMode);
         else if (path === "/api/v1/list" && req.method === "POST") r = parseList(await req.json(), cfg.testMode);
-        else if (path === "/api/v1/realtime" && req.method === "GET") {
+        else if (path === "/api/v1/export" && req.method === "GET") {
+          // raw events: not in PUBLIC_PATHS, so `denied` above already asked for the owner token (also on a public dashboard)
+          r = parseExport(url.searchParams.get("day"), url.searchParams.get("now"), cfg.testMode);
+        } else if (path === "/api/v1/realtime" && req.method === "GET") {
           const n = url.searchParams.get("now");
           r = { kind: "realtime", now: cfg.testMode && n !== null && Number.isFinite(+n) ? +n : null };
         } else return json({ error: "not found" }, 404);
@@ -541,6 +546,11 @@ async function routeDo(req: Request, orig: Request, env: Env, ctx: ExecutionCont
       }
       const x = (await (stub(site) as any).v1(site, r, cfg.tz, clock(r.now))) as any;
       if (x.badRequest) throw new BadRequest(x.badRequest);
+      if (r.kind === "export") {
+        const name = `${site}-${r.day}.ndjson`.replace(/[^\w.-]/g, "_");
+        return new Response(x.ndjson, { headers: { "content-type": "application/x-ndjson; charset=utf-8", "content-disposition": `attachment; filename="${name}"`, "x-events": String(x.n), ...cors, ...nocache } });
+      }
+      if (x.config && cfg.sites) x.config.sites = cfg.sites;
       if (!cfg.testMode) delete x.stats;
       return json(x, 200, { ...nocache, "x-meter": JSON.stringify({ do_requests: 1 }) });
     }

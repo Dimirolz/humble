@@ -2,7 +2,7 @@
 // page's clock comes from ?now=). From spikes/dashboard-design (fixtures) points it at a Worker.
 //   node bench/smoke.mjs --base http://127.0.0.1:8797/_a/ --now 1744415111454299 [--data 1m|prod] [--search slug]
 //        [--site site-a] [--token test-token] [--no-shots]
-// 25 checks on either dataset: --data 1m expects >= 10 rows per list; prod (scripts/prod-shape.mjs) >= 1; the
+// 25 checks (+ 15 for v0.5: periods, lazy tabs, drill-down, channels, export, sites) on either dataset: --data 1m expects >= 10 rows per list; prod (scripts/prod-shape.mjs) >= 1; the
 // --search term must match a path. Saves shots/<data>-light.png, -dark.png (full page), plus state shots. Prints JSON checks; exit 1 on failure.
 // The empty state is a view with no data (a clock in 2030); the error state is the first overview request
 // failing (a fetch wrapper injected before the page's scripts), then the Retry button.
@@ -68,12 +68,12 @@ try {
   expect("tabKeys", /^Entry selected=true first=entry_page/.test(checks.tabKeys));
   await b.evalJs(`document.querySelector('.list [role=tab]').click()`);
   {
-    // click to filter (the first country row), focus kept on the clicked row
-    const cc = await b.evalJs(`document.querySelector('.list .row[data-dim=country]').dataset.key`);
-    await b.evalJs(`(()=>{const r=document.querySelector('.list .row[data-dim=country]'); r.focus(); r.click();})()`);
+    // click to filter (the first page row), focus kept on the clicked row
+    const cc = await b.evalJs(`document.querySelector('.list .row[data-dim=path]').dataset.key`);
+    await b.evalJs(`(()=>{const r=document.querySelector('.list .row[data-dim=path]'); r.focus(); r.click();})()`);
     await settle();
     await c("chip", `[...document.querySelectorAll('.chip')].map(x=>x.getAttribute('aria-label')).join(' | ') + ' / ' + location.search`);
-    expect("chip", /Remove filter Country: /.test(checks.chip) && checks.chip.includes("f=country%3A" + cc));
+    expect("chip", /Remove filter Page: /.test(checks.chip) && checks.chip.includes("f=path%3A" + encodeURIComponent(cc)));
     await c("afterFilter", `document.querySelector('[data-tile=visitors] .v').textContent + ' focus=' + (document.activeElement.dataset.key||document.activeElement.tagName)`);
     expect("afterFilter", checks.afterFilter.endsWith("focus=" + cc));
     await shot(`${data}-filtered-light`, false);
@@ -82,7 +82,13 @@ try {
     await b.evalJs(`document.querySelector('.row.sel').click()`); await settle();
     await c("toggleOff", `document.querySelectorAll('.chip').length`);
     expect("toggleOff", checks.toggleOff === 0);
-    await b.evalJs(`document.querySelector('.list .row[data-dim=country]').click()`); await settle();
+    // drill-down: a country filter turns the Countries list into its cities (fetched with the overview), the
+    // keyboard lands on the new chip (the tapped row is gone)
+    const ctry = await b.evalJs(`document.querySelector('.list .row[data-dim=country]').dataset.key`);
+    await b.evalJs(`(()=>{const r=document.querySelector('.list .row[data-dim=country]'); r.focus(); r.click();})()`); await settle();
+    await c("drillCity", `[...document.querySelectorAll('.list h2, .list [role=tab][aria-selected=true]')].map(h=>h.textContent).filter(t=>/Cities/.test(t)).join() + ' rows=' + document.querySelectorAll('.list .row[data-dim=city]').length + ' focus=' + document.activeElement.className + ':' + document.activeElement.dataset.dim + ' ctry=' + ${JSON.stringify(ctry)}`);
+    expect("drillCity", /^Cities rows=[1-9]\d* focus=chip:country/.test(checks.drillCity));
+    await shot(`${data}-cities-light`, false);
     await b.evalJs(`document.querySelector('.list .row[data-dim=path]').click()`); await settle();
     await c("twoChips", `document.querySelectorAll('.chip').length + ' clearAll=' + !!document.querySelector('.filters .clear')`);
     await b.evalJs(`document.querySelector('.chip').click()`); await settle();
@@ -169,6 +175,78 @@ try {
   await c("theme", `document.documentElement.dataset.mode + ' ' + getComputedStyle(document.body).backgroundColor + ' ' + localStorage.getItem('humble-theme')`);
   expect("theme", checks.theme === "dark rgb(14, 16, 20) dark");
   await b.evalJs(`document.querySelector('[data-theme=auto]').click()`);
+  // ---- v0.5 ----
+  // the first screen is one API request (the overview); a tab whose list is not in it fetches one list on open
+  await goto(b, url("&p=30d")); await settle();
+  const apiN = `performance.getEntriesByType('resource').filter(e=>/\\/api\\/v1\\/(overview|list)/.test(e.name)).length`;
+  await c("firstReq", apiN);
+  expect("firstReq", checks.firstReq === 1);
+  const card = (word) => `[...document.querySelectorAll('.list')].find(l=>[...l.querySelectorAll('[role=tab]')].some(t=>t.textContent===${JSON.stringify(word)}))`;
+  await b.evalJs(`[...${card("UTM")}.querySelectorAll('[role=tab]')].find(t=>t.textContent==='UTM').click()`); await sleep(50);
+  await b.evalJs(`${card("UTM")}.querySelector('[data-sub=utm_medium]').click()`);
+  await until(b, `!!${card("UTM")}.querySelector('[data-sub=utm_medium][aria-pressed=true]') && (${card("UTM")}.querySelectorAll('.row[data-dim=utm_medium]').length > 0 || /Nothing in this period/.test(${card("UTM")}.textContent))`);
+  await c("lazyTab", `${apiN} + ' rows=' + ${card("UTM")}.querySelectorAll('.row[data-dim=utm_medium]').length`);
+  expect("lazyTab", /^2 rows=\d+/.test(checks.lazyTab) && (data === "prod" || !/rows=0/.test(checks.lazyTab)));
+  await shot(`${data}-utm-light`, false);
+  // channels: the seven names only; a channel row opens its sources (referrers, utm_medium values)
+  await b.evalJs(`[...${card("Channels")}.querySelectorAll('[role=tab]')].find(t=>t.textContent==='Channels').click()`); await sleep(80);
+  await c("channels", `[...${card("Channels")}.querySelectorAll('.row[data-dim=channel]')].map(r=>r.dataset.key).join(',')`);
+  expect("channels", checks.channels.length > 0 && checks.channels.split(",").every((k) => ["Direct", "Search", "Social", "Email", "AI assistants", "Referral", "Paid"].includes(k)));
+  const dlHook = `(()=>{ window.__dl=[]; const oc=URL.createObjectURL.bind(URL); URL.createObjectURL=(x)=>{ x.text().then(t=>window.__dl.push(t)); return oc(x); };
+    const ck=HTMLAnchorElement.prototype.click; HTMLAnchorElement.prototype.click=function(){ if(this.download){ window.__dlName=this.download; return; } return ck.call(this); }; })()`;
+  await b.evalJs(dlHook);
+  const nonDirect = await b.evalJs(`[...${card("Channels")}.querySelectorAll('.row[data-dim=channel]')].map(r=>r.dataset.key).find(k=>k!=='Direct') || ''`);
+  if (nonDirect) {
+    await b.evalJs(`${card("Channels")}.querySelector('.row[data-dim=channel][data-key=${JSON.stringify(nonDirect)}]').click()`);
+    await until(b, `document.querySelectorAll('dialog.more .row').length > 0`);
+    await c("channelSheet", `document.querySelector('#more-h').textContent + ' rows=' + document.querySelectorAll('dialog.more .row').length + ' chips=' + document.querySelectorAll('.chip').length`);
+    expect("channelSheet", checks.channelSheet.startsWith(nonDirect + ": sources rows=") && checks.channelSheet.endsWith("chips=0"));
+    await shot(`${data}-channel-light`, false);
+    await b.evalJs(`document.querySelector('dialog.more [data-export=csv]').click()`);
+    await until(b, `window.__dl.length === 1`);
+    await c("exportList", `window.__dlName + ' ' + window.__dl[0].split(/\\r?\\n/)[0] + ' lines=' + window.__dl[0].trim().split(/\\r?\\n/).length`);
+    expect("exportList", /\.csv dim,key,visitors,pageviews,events lines=\d+/.test(checks.exportList) && !/lines=1$/.test(checks.exportList));
+    await b.evalJs(`document.querySelector('dialog.more .btn').click()`); await sleep(100);
+  } else checks.channelSheet = "only Direct";
+  // the whole view: totals, previous, both series and every list on screen
+  await b.evalJs(`window.__dl=[]; document.querySelector('[data-export=view-csv]').click()`);
+  await until(b, `window.__dl.length === 1`);
+  await c("exportView", `window.__dlName + ' ' + window.__dl[0].split(/\\r?\\n/)[0] + ' series=' + (window.__dl[0].match(/^series,/mg)||[]).length + ' utm_medium=' + /^list:utm_medium,/m.test(window.__dl[0])`);
+  expect("exportView", /^humble-.*\.csv section,key,visitors,pageviews,sessions,bounces,duration_us,events series=30 utm_medium=(true|false)$/.test(checks.exportView));
+  await b.evalJs(`window.__dl=[]; document.querySelector('[data-export=view-json]').click()`);
+  await until(b, `window.__dl.length === 1`);
+  await c("exportJson", `(()=>{const j=JSON.parse(window.__dl[0]); return j.range.from+'..'+j.range.to+' '+j.range.tz+' series='+j.series.length+' lists='+Object.keys(j.lists).length})()`);
+  expect("exportJson", /^\d{4}-\d\d-\d\d\.\.\d{4}-\d\d-\d\d \S+ series=30 lists=1[2-9]/.test(checks.exportJson));
+  // more periods: 12 months in month buckets, all time (since the first day), a custom range
+  await b.evalJs(`document.querySelector('.pmore').click()`); await sleep(50);
+  await c("menu", `[...document.querySelectorAll('.pmenu button')].map(x=>x.textContent).join('|')`);
+  expect("menu", checks.menu === "Yesterday|90 days|12 months|All time|Custom range…");
+  await shot(`${data}-menu-light`, false);
+  await b.evalJs(`document.querySelector('.pmenu [data-period="12mo"]').click()`); await settle();
+  await c("p12mo", `document.querySelectorAll('.plot .bar').length + ' ' + document.querySelector('#chart-h').textContent + ' / ' + document.querySelector('.pmore').textContent + ' / ' + location.search + ' menu=' + !!document.querySelector('.pmenu')`);
+  expect("p12mo", /^12 Visitors per month \/ 12 months/.test(checks.p12mo) && /p=12mo/.test(checks.p12mo) && /menu=false$/.test(checks.p12mo));
+  await shot(`${data}-12mo-light`, false);
+  await b.evalJs(`document.querySelector('.pmore').click()`); await sleep(50);
+  await b.evalJs(`document.querySelector('.pmenu [data-period=all]').click()`); await settle();
+  await c("pall", `document.querySelector('.figure').textContent.match(/Since [^.]*?\\d{4}/)?.[0] + ' / ' + document.querySelector('.pmore').textContent`);
+  expect("pall", /^Since .*\d{4} \/ All time/.test(checks.pall));
+  await b.evalJs(`document.querySelector('.pmore').click()`); await sleep(50);
+  await b.evalJs(`document.querySelector('.pmenu [data-period=custom]').click()`); await sleep(50);
+  const range = await b.evalJs(`(()=>{const [f,t]=document.querySelectorAll('.custom input[type=date]'); const to=f.max; const d=new Date(to+'T00:00:00Z'); d.setUTCDate(d.getUTCDate()-6);
+    const set=(i,v)=>{ Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(i,v); i.dispatchEvent(new Event('input',{bubbles:true})); };
+    set(f,d.toISOString().slice(0,10)); set(t,to); return f.value+'..'+t.value; })()`);
+  await shot(`${data}-custom-light`, false);
+  await b.evalJs(`document.querySelector('.custom button[type=submit]').click()`); await settle();
+  await c("custom", `document.querySelectorAll('.plot .bar').length + ' ' + document.querySelector('.pmore').textContent + ' ' + location.search.replace(/.*?(from=[^&]*&to=[^&]*).*/, '$1') + ' want=' + ${JSON.stringify(range)}`);
+  expect("custom", (() => { const m = checks.custom.match(/^7 Custom.* from=(\S+)&to=(\S+) want=(\S+)\.\.(\S+)$/); return !!m && m[1] === m[3] && m[2] === m[4]; })());
+  // the site switcher: hidden with one site; switching drops the filters and puts ?site= in the URL
+  await c("sites", `document.querySelector('select.site')?.options.length ?? 0`);
+  expect("sites", checks.sites !== 1);
+  if (checks.sites > 1) {
+    await b.evalJs(`(()=>{const s=document.querySelector('select.site'); s.value=s.options[1].value; s.dispatchEvent(new Event('change',{bubbles:true}));})()`); await settle();
+    await c("siteSwitch", `location.search.match(/site=([^&]*)/)?.[1] + ' ' + document.querySelector('select.site').value + ' chips=' + document.querySelectorAll('.chip').length`);
+    expect("siteSwitch", /^(\S+) \1 chips=0$/.test(checks.siteSwitch));
+  }
 } catch (e) { fails.push("exception: " + e.message); }
 finally { b.close(); }
 const errors = b.errors.filter((e) => !/favicon/.test(e));
