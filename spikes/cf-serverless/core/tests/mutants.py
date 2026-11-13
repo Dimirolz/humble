@@ -126,7 +126,7 @@ M = [
  ("drops-bad-kept", "src/adapters/do/sitelog.ts", "|| n <= 0) continue;", "|| n < 0) continue;"),
  ("asn-strict-default", "src/adapters/cloudflare/bots.ts", "return v === \"off\" || v === \"strict\" ? v : \"cloud\";", "return v === \"off\" ? v : \"strict\";"),
  ("asn-relay-in-hosting", "src/adapters/cloudflare/bots.ts", "  46562, // Performive\n", "  46562, // Performive\n  13335,\n"),
- ("link-list-no-event-filter", "src/core/v1.ts", "const filters = [...coreFilters(x.q), { dim: \"event_name\", op: \"eq\", values: [name] }];", "const filters = coreFilters(x.q);"),
+ ("link-list-no-event-filter", "src/core/v1.ts", "filters: [...base.filters, { dim: \"event_name\", op: \"eq\", values: [name] }]", "filters: base.filters"),
 ]
 def sh(cmd, **kw):
     return subprocess.run(cmd, shell=True, capture_output=True, text=True, **kw)
