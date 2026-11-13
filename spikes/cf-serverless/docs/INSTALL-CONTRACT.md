@@ -56,6 +56,7 @@ npx humble status | link | snippet [host] [--patch FILE]... | token list|create|
 |---|---|---|---|
 | owner key | `hb_owner_<32 base64url>` | everything: dashboard, tokens, admin endpoints | `.humble/keys.json` `owner`; **[platform]** stored as a secret (CF: `DASHBOARD_TOKEN`) |
 | read token | `hb_ro_<id8>_<32 alnum>` | the dashboard API v1 aggregates (config, sites, overview, list, realtime) and the MCP tools, read-only; no raw data (not `export`), no admin | `.humble/keys.json` `read`; any number, each revocable |
+| raw token | `hb_ro_<id8>_<32 alnum>` (scope `raw`, kept on the server) | what a read token can, plus the raw day files `api/v1/raw/…` and the MCP `raw_export` (per-visit rows: the owner grants it, `npx humble token create --raw`) | not in `keys.json`; made on demand, revocable |
 
 - Read tokens are stored as SHA-256 hashes, created through `POST /_a/api/tokens` (the token is shown once),
   listed through `GET` (ids, names, created, last_used, revoked; never the secret), and revoked through
@@ -74,6 +75,7 @@ npx humble status | link | snippet [host] [--patch FILE]... | token list|create|
 | `<base>api/event` | ingest (POST from the tracker) | none |
 | `<base>api/v1/config\|sites\|overview\|list\|realtime` | the dashboard API, aggregates only (dashboard-solid/CONTRACT.md) | owner or read (none if `public`) |
 | `<base>api/v1/export?day=` | one local day's raw events, NDJSON (section 8) | owner only, also when `public` |
+| `<base>api/v1/raw/<site>/<YYYY-MM-DD>.parquet\|.ndjson.gz\|.ndjson` | one local day's events with visit ids and channels, for DuckDB/pandas (`humble-raw/1`; HEAD and Range work) | owner or raw token, also when `public` |
 | `<base>api/mcp` | MCP (section 7) | read or owner for tools; none for initialize / tools/list |
 | `<base>api/auth` | `{role, sites, tz}` for the key sent | the key |
 | `<base>api/tokens[/<id>]` | read tokens | owner |

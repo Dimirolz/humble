@@ -12,7 +12,7 @@ M = [
   ("src/adapters/cloudflare/agent.ts", '(await roleOf(req, env, cfg)) !== "owner"', '(await roleOf(req, env, cfg)) === null', "a read token manages tokens"),
   ("src/adapters/cloudflare/agent.ts", "cache.clear(); // this isolate", "// this isolate", "revocation waits for the cache"),
   ("src/adapters/cloudflare/agent.ts", "if (!/^hb_ro_[a-z0-9]{8}_[A-Za-z0-9_-]{20,64}$/.test(k)) return null;", "", "no token shape check (any string costs a DO request)"),
-  ("src/adapters/cloudflare/do.ts", 'if (no && !(PUBLIC_PATHS.has(path) && (await', 'if (no && !(true && (await', "read tokens open raw endpoints"),
+  ("src/adapters/cloudflare/do.ts", 'if (!((PUBLIC_PATHS.has(path) && (role', 'if (!((true && (role', "read tokens open raw endpoints"),
   ("src/adapters/cloudflare/do.ts", 'site.startsWith("~") || ', "", "~install readable as a site"),
   ("src/core/mcp.ts", "if (!role) return toolResult", "if (false) return toolResult", "tools without a token"),
   ("src/core/mcp.ts", "previous: nice(p)", "previous: nice(t)", "previous = current"),
@@ -36,6 +36,19 @@ M = [
   ("src/core/mcp.ts", "const DAY_DIMS: readonly Dim[] = FILTER_DIMS;", "const DAY_DIMS: readonly Dim[] = DIMS;", "export_day without the new lists"),
   ("src/core/mcp.ts", '...(r.title ? { title: r.title } : {}),\n    ...(r.dim', '\n    ...(r.dim', "titles dropped from lists"),
   ("src/core/http.ts", '"/api/v1/realtime"]);', '"/api/v1/realtime", "/api/v1/export"]);', "read tokens open the raw export"),
+  # v0.5 agentq: the query tool, raw scope, raw_export, raw day files
+  ("src/adapters/cloudflare/do.ts", '(raw && role === "raw")', '(raw && role !== null)', "read tokens open the raw files"),
+  ("src/adapters/cloudflare/do.ts", 'if (day > today) return json({ error: "future_day"', 'if (false) return json({ error: "future_day"', "future raw days accepted"),
+  ("src/adapters/cloudflare/do.ts", 'if (req.method === "HEAD") return new Response(null, { headers: { ...h, "content-length": String(size) } });', '', "HEAD without content-length"),
+  ("src/adapters/cloudflare/do.ts", "if (!r) return new Response(null, { status: 416, headers: { ...h,", "if (false) return new Response(null, { status: 416, headers: { ...h,", "bad ranges not 416"),
+  ("src/adapters/cloudflare/agent.ts", 'const role = r ? (r.scope === "raw" ? "raw" : "read") : null;', 'const role = r ? "raw" : null;', "every token is raw"),
+  ("src/adapters/cloudflare/agent.ts", "if (!TOKEN_SCOPES.includes(b.scope as TokenScope)) return err(", "if (false) return err(", "any scope string accepted"),
+  ("src/core/agentq.ts", 'if (role !== "raw" && role !== "owner")', "if (role === null)", "raw_export for read tokens"),
+  ("src/core/agentq.ts", "...(days <= 7 ? { urls:", "...(days <= 31 ? { urls:", "raw_export lists 30 urls"),
+  ("src/core/agentq.ts", 'if (c === "Direct") throw bad(', "if (false) throw bad(", "Direct accepted as a filter"),
+  ("src/core/raw.ts", "e.ts - p.ts > GAP_US", "e.ts - p.ts > 0", "every hit its own visit"),
+  ("src/core/raw.ts", "all[i].ts >= fromUs && all[i].ts < toUs", "all[i].ts >= 0 && all[i].ts < toUs", "raw day leaks the previous UTC day"),
+  ("src/core/raw.ts", "(e.strs[I_MEDIUM] ? channelOfMedium(e.strs[I_MEDIUM]) :", "(false ? channelOfMedium(e.strs[I_MEDIUM]) :", "utm_medium ignored for channel"),
 ]
 
 def copy(dst):

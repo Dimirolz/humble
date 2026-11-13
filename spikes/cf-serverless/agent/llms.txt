@@ -83,7 +83,9 @@ Tools, all read-only:
     `""` = none; `{"country": "DE"}` is shorthand for eq. `channel` takes eq/in with channel names (not Direct).
   - Semantics: a filter matches single hits; visitors = distinct visitors with a matching pageview; sessions,
     bounce_rate and avg_visit_s describe the whole visits that contain a matching pageview. A referrer or channel
-    filter therefore matches the landing hit (inner pages carry no referrer), and entry_page/exit_page are visit-level:
+    filter matches every hit that came from outside: usually only the landing hit, but a reader who comes back from
+    another site within 30 minutes stays in the same visit, so "visits *landed* from X" is approximate here (exact via
+    `raw_export`: the first pageview's ref_host). entry_page/exit_page are visit-level:
     `{"group_by": "path", "filters": {"entry_page": "/"}}` = pages read in visits that started on the home page.
   - Answers: `totals` for the filtered range, `rows` (named by the group), `distinct_keys`, `notes`.
   - Not expressible: order inside a visit ("the page after X"), per-visit counts of a subset of pages, sums of a
@@ -91,7 +93,7 @@ Tools, all read-only:
 - `raw_export {site?, period?|from+to, format?}` (the escape hatch): every stored event, one file per local day:
   `GET <base>/_a/api/v1/raw/<site>/<YYYY-MM-DD>.parquet` (or `.ndjson.gz`, `.ndjson`) with
   `Authorization: Bearer <token>`. Needs a token with the **raw** scope (`npx humble token create --raw`; the owner
-  decides: these are per-visit rows). A read token gets `forbidden_scope`. The tool returns the URLs and this recipe:
+  decides: these are per-visit rows). A token without the raw scope gets `forbidden_scope`. The tool returns the URLs and this recipe:
 
       INSTALL httpfs; LOAD httpfs;
       CREATE OR REPLACE SECRET humble (TYPE http, EXTRA_HTTP_HEADERS MAP {'Authorization': 'Bearer <token>'},
@@ -127,6 +129,7 @@ site's UTC offset. Errors: a tool result with `isError: true` and `{code, messag
 ## Keys
 - Owner key: admin (`.humble/keys.json` → `owner`); it opens the dashboard as `#token=<key>`. Agents never need it.
 - Read token (`hb_ro_…`): what agents use. It opens the MCP and the aggregate API (`/_a/api/v1/overview|list|realtime|sites|config`), nothing raw.
-- Raw token (`npx humble token create --raw`): a read token that also opens the raw day files (`raw_export`). Only
+- Raw token (`npx humble token create --raw`; same `hb_ro_…` look, the scope lives on the server, so just call
+  `raw_export` to find out): a read token that also opens the raw day files (`raw_export`). Only
   the owner creates one; ask for it when `query` cannot answer, and say why. `npx humble token list` (ids and scopes, never secrets) | `create --name N [--raw]`
   (shows the new token once) | `revoke <id>` (stops working within a minute).

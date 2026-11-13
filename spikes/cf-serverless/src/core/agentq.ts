@@ -38,7 +38,7 @@ export const QUERY_TOOL = {
     "{\"group_by\": \"path\", \"filters\": [{\"dim\": \"entry_page\", \"value\": \"/\"}]} (pages read in visits that started on the home page); " +
     "{\"group_by\": \"channel\", \"metrics\": [\"sessions\", \"bounce_rate\"]}; {\"group_by\": \"ref_host\", \"from\": \"2026-10-01\", \"to\": \"2026-10-31\", \"limit\": 200}. " +
     "Semantics: filters match single hits (pageviews/events); visitors = distinct visitors with a matching pageview; sessions, bounce_rate and avg_visit_s describe the whole visits that have a matching pageview. " +
-    "So a referrer or channel filter matches the landing hit (inner pages carry no referrer), and the session metrics then describe those visits. " +
+    "A referrer or channel filter matches hits that came from outside: usually the landing hit, but a return from another site within 30 min stays in the same visit, so \"visits that landed from X\" is approximate (exact: raw_export, the first pageview's ref_host). " +
     "entry_page/exit_page are visit-level. Visitors are per day: summed time buckets (week, month, hour_of_day, weekday) count a reader once per day. " +
     "Not expressible here (use raw_export): sequences inside a visit, per-visit counts of a subset of pages, cross-day retention.",
   inputSchema: { type: "object", properties: {
