@@ -8,7 +8,7 @@ const URL_ = () => `${arg("--base", "http://127.0.0.1:8798/_a/")}?n=${++nav}&now
 const PAIRS = [ // [fg, bg, under-bg (unused here: all tokens are opaque), min ratio, what]
   ["--ink", "--bg", null, 4.5, "text, values"], ["--ink2", "--bg", null, 4.5, "secondary text"], ["--ink3", "--bg", null, 4.5, "tertiary text (labels, axis)"],
   ["--accent", "--bg", null, 4.5, "accent: links (text), bars, dots, selection, focus"],
-  ["--ink", "--fill", null, 4.5, "row text on the tint"], ["--ink2", "--fill", null, 4.5, "share on the tint"],
+  ["--ink", "--fill", null, 4.5, "row text on the tint"], ["--ink2", "--fill", null, 4.5, "share on the tint"], ["--ink2", "--fill", null, 4.5, "path under a page title, on the tint (as the share)"],
   ["--ink", "--fill2", null, 4.5, "row text on the selected / hovered tint"], ["--ink2", "--fill2", null, 4.5, "share on the selected tint"],
   ["--accent", "--fill", null, 3, "bar over the highlighted column (non-text)"],
   ["--prev", "--bg", null, 3, "previous-period tick (non-text)"],

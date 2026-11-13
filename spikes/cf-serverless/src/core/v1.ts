@@ -23,10 +23,14 @@ export const DIMS = ["path", "entry_page", "exit_page", "ref_host", "utm_source"
 /** lists the `list` call serves on top of DIMS: fetched when a tab is opened, not on the first screen */
 export const MORE_DIMS = ["channel", "host", "utm_medium", "utm_campaign", "utm_term", "utm_content", "city", "browser_version", "os_version"] as const;
 export type Dim = (typeof DIMS)[number] | Exclude<(typeof MORE_DIMS)[number], "channel">;
-export type ListDim = Dim | "channel";
-export const LIST_DIMS: readonly ListDim[] = [...DIMS, ...MORE_DIMS];
-/** dimensions a filter can use (channel is not one: it is an OR of hosts and mediums) */
-export const FILTER_DIMS: readonly Dim[] = LIST_DIMS.filter((d): d is Dim => d !== "channel");
+/** v0.5 (M8, list only): the URLs of outbound-link clicks and file downloads, from the custom events the tracker
+ *  sends with data-outbound / data-files (props {"url": ...}; grouped by the raw props on the core's scan path) */
+export const LINK_DIMS = { outbound: "Outbound Link: Click", download: "File Download" } as const;
+export type LinkDim = keyof typeof LINK_DIMS;
+export type ListDim = Dim | "channel" | LinkDim;
+export const LIST_DIMS: readonly ListDim[] = [...DIMS, ...MORE_DIMS, ...(Object.keys(LINK_DIMS) as LinkDim[])];
+/** dimensions a filter can use (channel is not one: it is an OR of hosts and mediums; the link lists are props) */
+export const FILTER_DIMS: readonly Dim[] = LIST_DIMS.filter((d): d is Dim => d !== "channel" && !Object.hasOwn(LINK_DIMS, d));
 export const PERIODS = ["today", "yesterday", "7d", "30d", "90d", "12mo", "all"] as const;
 export type Period = (typeof PERIODS)[number] | "custom";
 export type Granularity = "hour" | "day" | "week" | "month";
@@ -320,12 +324,43 @@ export function planOverview(site: string, tz: string, nowUs: number, q: V1Query
   return { r, queries, ch, assembleWith, assemble: (rows) => assembleWith(rows, null) };
 }
 
+/** the URL in a link event's props ({"url": ...}); other shapes are shown raw */
+function urlOf(props: string): string {
+  try {
+    const u = JSON.parse(props)?.url;
+    return typeof u === "string" ? u : props;
+  } catch {
+    return props;
+  }
+}
+
 export type ListPlan = Plan<ListPage> & { ch: ChannelPlan | null; assembleWith(rows: any[][], extra: any[] | null): ListPage };
 
 export function planList(site: string, tz: string, nowUs: number, x: ListReq, first: string | null = null): ListPlan {
   const r = ranges(x.q, tz, nowUs, first);
   const base = { site, tz, filters: coreFilters(x.q.filters) };
   const one = (d: Dim): Query => ({ ...base, id: "list:" + d, from: r.fromUs, to: r.toUs, group_by: d, order_by: orderOf(d), limit: 0 });
+  if (Object.hasOwn(LINK_DIMS, x.dim)) {
+    const name = LINK_DIMS[x.dim as LinkDim];
+    const q: Query = { ...base, filters: [...base.filters, { dim: "event_name", op: "eq", values: [name] }], id: "list:" + x.dim, from: r.fromUs, to: r.toUs, group_by: "props", order_by: "events", limit: 0 };
+    const assembleWith = (rows: any[][]): ListPage => {
+      // one row per URL (props with other keys or another order would be separate rows of one URL)
+      const by = new Map<string, Row>();
+      for (const row of rows[0]) {
+        const key = urlOf(row.key);
+        const o = by.get(key);
+        if (o) {
+          o.events += row.events;
+          o.visitors = Math.max(o.visitors, row.visitors); // a lower bound when one URL has two props shapes
+        } else by.set(key, { key, visitors: row.visitors, pageviews: row.pageviews, events: row.events });
+      }
+      const all = [...by.values()].filter((v) => v.key !== "").sort((a, b) => b.events - a.events || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
+      const s = x.search.toLowerCase();
+      const rs = s ? all.filter((v) => v.key.toLowerCase().includes(s)) : all;
+      return { rows: rs.slice(0, x.limit), total: rs.length, range: rangeOf(r) };
+    };
+    return { ch: null, queries: [q], assembleWith, assemble(rows) { return assembleWith(rows); } };
+  }
   if (x.dim !== "channel") {
     return { ch: null, queries: [one(x.dim)], assembleWith: (rows) => ({ ...page(x.dim, rows[0], x.limit, x.search), range: rangeOf(r) }), assemble(rows) { return this.assembleWith(rows, null); } };
   }

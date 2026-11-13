@@ -23,9 +23,16 @@ import { Engine, type Facts, type StepStats } from "../../core/engine.ts";
 import type { Config, LogRecord, State } from "../../core/interfaces.ts";
 import { DAY_US } from "../../core/interfaces.ts";
 import { TRASH_GRACE_US } from "../../core/engine.ts";
-import { DoStorage, newMeter, type Sql, type DoStorageOptions } from "./storage.ts";
+import { DoStorage, newMeter, DROP_SLOT_US, type Sql, type DoStorageOptions } from "./storage.ts";
 import { serveQueries, type ServeOpts, type ServeReply } from "../../core/serve.ts";
 import type { Query } from "../../core/engine.ts";
+
+/** bot hits the Worker dropped: [15-minute slot (UTC), reason, count] (src/adapters/cloudflare/bots.ts) */
+export type Drop = [slot: number, reason: string, n: number];
+/** the drop counters kept in memory: the last 40 days (any period the dashboard asks for) */
+const DROP_MEM_SLOTS = 40 * 96;
+/** dimensions whose keys are paths: their rows carry the page title when one is known */
+const PATH_DIMS = new Set(["path", "entry_page", "exit_page"]);
 
 export const HIBERNATE_IDLE_MS = 10_000; // lifecycle doc: hibernatable objects are hibernated after 10 s idle
 
@@ -129,6 +136,100 @@ export class SiteLog {
     this.st.dropCache();
     this.salts.clear();
     this.state = null;
+    this.titles = null;
+    this.drops = null;
+  }
+
+  // ---------------------------------------------------------------- side tables (titles, bot drops)
+  // Kept in memory (loaded once per wake) and written with the next group commit: a title only when it
+  // changes, drop counters as one upsert per (slot, reason) per flush.
+  private titles: { map: Map<string, string>; ver: number } | null = null;
+  private drops: Map<string, number> | null = null;
+  private sideTitles: [string, string, number][] = [];
+  private sideDrops = new Map<string, number>();
+
+  private titleMap() {
+    return (this.titles ??= this.st.loadTitles());
+  }
+  /** the titles version (0: none stored): part of the v1 etag, so a changed title is not answered `same` */
+  titlesVer(): number {
+    return this.titleMap().ver;
+  }
+  private noteTitle(path: string, title: string) {
+    const t = this.titleMap();
+    if (t.map.get(path) === title) return;
+    t.map.set(path, title);
+    this.sideTitles.push([path, title, ++t.ver]);
+  }
+  private dropFrom = 0;
+  private dropMem() {
+    if (this.drops) return this.drops;
+    const { from, m } = this.st.loadDrops(DROP_MEM_SLOTS);
+    this.dropFrom = from;
+    return (this.drops = m);
+  }
+  /** counters from the Worker: written with the next flush (or now, see dropsNow) */
+  addDrops(ds: Drop[]) {
+    const mem = this.dropMem();
+    for (const [slot, reason, n] of ds) {
+      if (!Number.isInteger(slot) || typeof reason !== "string" || reason.length > 16 || !Number.isInteger(n) || n <= 0) continue;
+      const k = slot + "|" + reason;
+      this.sideDrops.set(k, (this.sideDrops.get(k) ?? 0) + n);
+      if (slot >= this.dropFrom) mem.set(k, (mem.get(k) ?? 0) + n); // older slots are read from SQLite once written
+    }
+  }
+  /** a Worker isolate's batch with no event to ride on: one DO request, one row per (slot, reason) */
+  dropsNow(ds: Drop[]) {
+    this.acct.requests++;
+    this.acct.other_requests++;
+    this.addDrops(ds);
+    this.writeSide();
+  }
+  private writeSide() {
+    if (!this.sideTitles.length && !this.sideDrops.size) return;
+    const t = this.sideTitles, d = this.sideDrops;
+    this.sideTitles = [];
+    this.sideDrops = new Map();
+    try {
+      this.st.writeSide(t, d);
+    } catch (e) {
+      this.titles = null; // memory may hold titles that were not written: reload on the next use
+      this.drops = null;
+      throw e;
+    }
+  }
+  /** bot hits dropped in [fromUs, toUs), by reason, plus total */
+  droppedIn(fromUs: number, toUs: number): Record<string, number> {
+    const a = Math.floor(fromUs / DROP_SLOT_US), b = Math.ceil(toUs / DROP_SLOT_US);
+    const out: Record<string, number> = { total: 0 };
+    const mem = this.dropMem();
+    // older than the in-memory window (or before it, on a replayed clock): SQLite. Rows written since the load
+    // are both in memory and in SQLite, so the SQL part stops where the window starts.
+    if (a < this.dropFrom) for (const r of this.st.sumDrops(a, Math.min(b, this.dropFrom))) {
+      out[r.reason] = (out[r.reason] ?? 0) + r.n;
+      out.total += r.n;
+    }
+    for (const [k, n] of mem) {
+      const i = k.indexOf("|"), s = +k.slice(0, i);
+      if (s < a || s >= b) continue;
+      const r = k.slice(i + 1);
+      out[r] = (out[r] ?? 0) + n;
+      out.total += n;
+    }
+    return out;
+  }
+  private titledRt<T extends { pages: { key: string }[] }>(rt: T): T {
+    return { ...rt, pages: this.titled("path", rt.pages) };
+  }
+  /** path rows get their page title (when one is known) */
+  private titled<T extends { key: string }>(dim: string, rows: T[]): (T & { title?: string })[] {
+    if (!PATH_DIMS.has(dim)) return rows;
+    const m = this.titleMap().map;
+    if (!m.size) return rows;
+    return rows.map((r) => {
+      const t = m.get(r.key);
+      return t === undefined ? r : { ...r, title: t };
+    });
   }
 
   private addActive(a: number, b: number) {
@@ -181,7 +282,8 @@ export class SiteLog {
     const day = Math.floor(tsUs / DAY_US);
     const salt = await this.salt(day);
     try {
-      const r = this.core.call(OP.ingest, { ...f, ts: tsUs, salt, sites: this.cfg.sites });
+      const r = this.core.call(OP.ingest, { ...f, ts: tsUs, salt, sites: this.cfg.sites, keep: this.cfg.keepParams ?? null });
+      if (typeof r.json.title === "string") this.noteTitle(r.json.path, r.json.title);
       return { site: r.json.site, day: r.json.day, data: r.bufs[0] };
     } catch (e) {
       if (e instanceof CoreError) return { rejected: e.message };
@@ -214,6 +316,7 @@ export class SiteLog {
   private flush(recs: LogRecord[], t: number) {
     this.hit("flush");
     this.st.flushBatch(recs);
+    this.writeSide();
     this.lastFlush = t;
     this.acct.flushes++;
     this.acct.flushed_events += recs.length;
@@ -248,13 +351,15 @@ export class SiteLog {
   }
 
   /** One tracker request (the Worker already rejected bots and unknown sites with its own core call). */
-  async ingest(f: Facts, tsUs?: number): Promise<{ ok: true } | { ok: false; reason: string }> {
+  async ingest(f: Facts, tsUs?: number, drops?: Drop[]): Promise<{ ok: true } | { ok: false; reason: string }> {
     this.acct.requests++;
     this.acct.ingest_requests++;
     const t0 = this.now();
+    if (drops?.length) this.addDrops(drops);
     const r = await this.parse(f, tsUs ?? t0 * 1000);
     if ("rejected" in r) {
       this.acct.rejected++;
+      if (drops?.length) this.writeSide();
       return { ok: false, reason: r.rejected };
     }
     const s = this.submit(r, this.now());
@@ -375,9 +480,11 @@ export class SiteLog {
    * request; with `have` = the etag of the answer the client holds, an unchanged overview is {same: true}.
    */
   async v1(site: string, req: V1Req, tz: string, nowUs: number): Promise<any> {
+    // v0.5: path rows carry titles (the titles version joins the etag), and the overview carries the bot
+    // hits the Worker dropped (outside the etag, like realtime)
     if (req.kind === "realtime") {
       const r = await this.query(site, [], { rt: { now: nowUs } });
-      return realtimeOf(r.rt!);
+      return this.titledRt(realtimeOf(r.rt!));
     }
     if (req.kind === "export") {
       // the raw events of one local day (owner token only; the Worker checks)
@@ -394,18 +501,27 @@ export class SiteLog {
       const rows = r.results.map((x) => x.rows ?? []);
       const q2 = plan.ch?.second(rows);
       const extra = q2 ? (await this.query(site, [q2], {}, true)).results[0].rows ?? [] : null;
-      return { ...plan.assembleWith(rows, extra), stats: r.stats };
+      const page = plan.assembleWith(rows, extra);
+      return { ...page, rows: this.titled(req.dim, page.rows), stats: r.stats };
     }
     const plan = planOverview(site, tz, nowUs, req.q, first);
-    const r = await this.query(site, plan.queries, { rt: req.rt ? { now: nowUs } : undefined, combined: { hashOf: combinedEtag, haveAll: req.have } });
-    const head = { etag: r.etag, config: configOf(site, tz, nowUs), ...(r.rt ? { realtime: realtimeOf(r.rt) } : {}), stats: r.stats };
-    if (r.etag === req.have) return { ...head, same: true };
+    // a title change alone must change the etag: ".t<ver>" rides on the data etag
+    const tv = this.titlesVer();
+    const suffix = tv ? ".t" + tv : "";
+    const have = req.have === null || !suffix ? req.have : req.have.endsWith(suffix) ? req.have.slice(0, -suffix.length) : null;
+    const r = await this.query(site, plan.queries, { rt: req.rt ? { now: nowUs } : undefined, combined: { hashOf: combinedEtag, haveAll: have } });
+    const today = localMidnight(localDate(nowUs, tz), tz);
+    const dropped = { today: this.droppedIn(today, nowUs + 1), period: this.droppedIn(plan.r.fromUs, Math.min(plan.r.toUs, nowUs + 1)) };
+    const head = { etag: r.etag + suffix, config: configOf(site, tz, nowUs), ...(r.rt ? { realtime: this.titledRt(realtimeOf(r.rt)) } : {}), dropped, stats: r.stats };
+    if (r.etag === have) return { ...head, same: true };
     // the channel list's second pass (referrers of hits without utm_medium), only when the range has utm_medium;
     // the combined etag already covers it (the same days)
     const rows = r.results.map((x) => x.rows ?? []);
     const q2 = plan.ch.second(rows);
     const extra = q2 ? (await this.query(site, [q2], {}, true)).results[0].rows ?? [] : null;
-    return { ...head, ...plan.assembleWith(rows, extra) };
+    const ov = plan.assembleWith(rows, extra);
+    for (const d of Object.keys(ov.lists) as (keyof typeof ov.lists)[]) ov.lists[d] = { ...ov.lists[d], rows: this.titled(d, ov.lists[d].rows) };
+    return { ...head, ...ov };
   }
 
   /** the local date of the site's oldest stored event (null: no data) */

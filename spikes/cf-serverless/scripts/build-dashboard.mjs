@@ -62,6 +62,8 @@ if (process.argv.includes("--with-browser")) {
 if (ui === "thin") for (const f of readdirSync(join(root, "dashboard"))) if (/\.(html|css|svg)$/.test(f)) copyFileSync(join(root, "dashboard", f), join(pub, f));
 // the tracker, minified (target: under 1.5 KB gzipped)
 await build({ entryPoints: [join(root, "tracker/script.js")], minify: true, outfile: join(pub, "script.js"), logLevel: "warning" });
+// its opt-in add-on (data-outbound / data-files): loaded only by sites that ask
+await build({ entryPoints: [join(root, "tracker/links.js")], minify: true, outfile: join(pub, "links.js"), logLevel: "warning" });
 if (compute === "browser") copyFileSync(join(root, "core/hbcore.wasm"), join(pub, "hbcore.wasm"));
 // the self-host binary embeds the same files (go:embed cannot reach outside its module); it serves /api/query
 // only, so it gets the thin dashboard (a solid build leaves its last copy alone)
@@ -72,10 +74,11 @@ if (ui === "thin") {
   for (const f of readdirSync(pub, { withFileTypes: true })) if (f.isFile() && f.name !== "q.json") copyFileSync(join(pub, f.name), join(sh, f.name));
 }
 const tr = readFileSync(join(pub, "script.js"));
+const trLinks = readFileSync(join(pub, "links.js"));
 const app = readFileSync(join(pub, appFile));
 const html = readFileSync(join(pub, "index.html"));
 const wasm = compute === "browser" ? readFileSync(join(pub, "hbcore.wasm")) : new Uint8Array(0);
-console.log(JSON.stringify({ ok: true, ui, inline, compute, html_bytes: html.length, html_gzip: gzipSync(html, { level: 9 }).length, out: pub, app_bytes: app.length, app_gzip: gzipSync(app, { level: 9 }).length, wasm_bytes: wasm.length, wasm_gzip: wasm.length ? gzipSync(wasm, { level: 9 }).length : 0, prefix: prefix ? "/" + prefix : "", tracker_bytes: tr.length, tracker_gzip: gzipSync(tr, { level: 9 }).length }));
+console.log(JSON.stringify({ ok: true, ui, inline, compute, html_bytes: html.length, html_gzip: gzipSync(html, { level: 9 }).length, out: pub, app_bytes: app.length, app_gzip: gzipSync(app, { level: 9 }).length, wasm_bytes: wasm.length, wasm_gzip: wasm.length ? gzipSync(wasm, { level: 9 }).length : 0, prefix: prefix ? "/" + prefix : "", tracker_bytes: tr.length, tracker_gzip: gzipSync(tr, { level: 9 }).length, links_gzip: gzipSync(trLinks, { level: 9 }).length }));
 
 /** vite build of dashboard-solid into pub (index.html + assets/), or one index.html with the JS and CSS inlined.
  * Returns the path (under pub) of the main JS, for the size report. */

@@ -28,7 +28,7 @@ run() { # name public testmode [config]
   for i in $(seq 1 120); do curl -sf "$U/api/health" >/dev/null 2>&1 && break; sleep 1; done
   for i in 1 2 3 4 5; do
     curl -s -o /dev/null "$U/api/event" -H 'content-type: text/plain' -A 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36' \
-      -H "x-forwarded-for: 10.0.0.$i" --data "{\"d\":\"dimailin.com\",\"u\":\"https://dimailin.com/p$i\"}"
+      -H "x-forwarded-for: 10.0.0.$i" --data "{\"d\":\"dimailin.com\",\"u\":\"https://dimailin.com/p$i\",\"s\":\"desktop\"}"
   done
   sleep 1
   curl -s -o /dev/null -X POST "$U/api/compact?site=dimailin.com&force=1" -H "authorization: Bearer $TOK"

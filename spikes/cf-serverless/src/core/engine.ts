@@ -109,7 +109,7 @@ export class Engine {
     const salt = await this.salt(day);
     let r;
     try {
-      r = this.core.call(OP.ingest, { ...f, ts: tsUs, salt, sites: this.cfg.sites });
+      r = this.core.call(OP.ingest, { ...f, ts: tsUs, salt, sites: this.cfg.sites, keep: this.cfg.keepParams ?? null });
     } catch (e) {
       if (e instanceof CoreError) return { rejected: e.message };
       throw e;
@@ -125,7 +125,7 @@ export class Engine {
       const day = Math.floor(it.ts / DAY_US);
       const salt = await this.salt(day);
       try {
-        const r = this.core.call(OP.ingest, { ...it, salt, sites: this.cfg.sites });
+        const r = this.core.call(OP.ingest, { ...it, salt, sites: this.cfg.sites, keep: this.cfg.keepParams ?? null });
         recs.push({ site: r.json.site, day: r.json.day, data: r.bufs[0] });
       } catch (e) {
         if (!(e instanceof CoreError)) throw e;

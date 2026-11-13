@@ -120,10 +120,14 @@ fn dispatch(op: u32, req: &[u8]) -> Result<Vec<u8>> {
 
 fn op_ingest(m: &Msg) -> Result<Vec<u8>> {
     let doc = json::parse(m.json)?;
-    let [body, ua, ip, country, city, ts, salt, sites] = doc.fields(0, ["body", "ua", "ip", "country", "city", "ts", "salt", "sites"])?;
+    let [body, ua, ip, country, city, ts, salt, sites, keep] = doc.fields(0, ["body", "ua", "ip", "country", "city", "ts", "salt", "sites", "keep"])?;
     let sites = match sites.filter(|&i| !doc.is_null(i)) {
         None => None,
         Some(i) => Some(doc.elems(i)?.into_iter().map(|e| doc.string(e)).collect::<Result<Vec<_>>>()?),
+    };
+    let keep = match keep.filter(|&i| !doc.is_null(i)) {
+        None => Vec::new(),
+        Some(i) => doc.elems(i)?.into_iter().map(|e| doc.string(e)).collect::<Result<Vec<_>>>()?,
     };
     let f = ingest::Facts {
         body: doc.str_or(body, b"")?,
@@ -134,18 +138,25 @@ fn op_ingest(m: &Msg) -> Result<Vec<u8>> {
         ts: doc.i64_or(ts, 0)?,
         salt: doc.str_or(salt, b"")?,
         sites,
+        keep,
     };
     let mut rec = Vec::new();
-    let (day, typ, ts, site) = ingest::build(&f, &mut rec)?;
+    let b = ingest::build(&f, &mut rec)?;
     let mut j = Vec::new();
     j.extend_from_slice(b"{\"site\":");
-    json::write_str(&mut j, &site);
+    json::write_str(&mut j, &b.site);
     j.extend_from_slice(b",\"day\":");
-    write_int(&mut j, day);
+    write_int(&mut j, b.day);
     j.extend_from_slice(b",\"type\":");
-    write_int(&mut j, typ as i64);
+    write_int(&mut j, b.typ as i64);
     j.extend_from_slice(b",\"ts\":");
-    write_int(&mut j, ts);
+    write_int(&mut j, b.ts);
+    if let Some((path, title)) = &b.title {
+        j.extend_from_slice(b",\"path\":");
+        json::write_str(&mut j, path);
+        j.extend_from_slice(b",\"title\":");
+        json::write_str(&mut j, title);
+    }
     j.push(b'}');
     Ok(write_msg(&j, &[&rec]))
 }

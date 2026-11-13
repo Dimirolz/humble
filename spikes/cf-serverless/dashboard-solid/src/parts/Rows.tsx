@@ -1,4 +1,4 @@
-import { For, createMemo } from "solid-js";
+import { For, Show, createMemo } from "solid-js";
 import type { Dim, Row } from "../data/contract.ts";
 import { fmtN, fmtFull, label } from "../format.ts";
 
@@ -19,11 +19,11 @@ export function Rows(p: { dim: Dim; rows: Row[]; total: number; selected?: strin
             <li>
               <button type="button" class="row" classList={{ sel: p.selected === r.key }} aria-pressed={p.selected === undefined ? undefined : p.selected === r.key}
                 data-dim={d()} data-key={r.key}
-                title={`${label(d(), r.key)}: ${fmtFull(v())} ${metric()}. ${verb()}`}
-                aria-label={`${label(d(), r.key)}, ${fmtFull(v())} ${metric()}${share() ? `, ${share()}` : ""}. ${p.verb ?? "Filter"}`}
+                title={`${r.title ? r.title + " (" + r.key + ")" : label(d(), r.key)}: ${fmtFull(v())} ${metric()}. ${verb()}`}
+                aria-label={`${r.title ? r.title + ", " + r.key : label(d(), r.key)}, ${fmtFull(v())} ${metric()}${share() ? `, ${share()}` : ""}. ${p.verb ?? "Filter"}`}
                 onClick={(e) => p.onPick(d(), r.key, e.currentTarget)}>
                 <span class="fill" style={{ width: `${(100 * v()) / max()}%` }} />
-                <span class="k">{r.dim === "utm_medium" ? `utm_medium: ${label(d(), r.key)}` : label(d(), r.key)}</span>
+                <span class="k"><Show when={r.title} fallback={r.dim === "utm_medium" ? `utm_medium: ${label(d(), r.key)}` : label(d(), r.key)}>{r.title} <span class="kp">{r.key}</span></Show></span>
                 <span class="n">{fmtN(v())}</span>
                 <span class="s" aria-hidden="true">{share()}</span>
               </button>

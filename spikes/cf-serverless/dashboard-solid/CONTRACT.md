@@ -57,14 +57,16 @@ interface Query { period: Period; from?: string; to?: string;   // custom: local
   granularity?: Granularity; filters: { dim: Dim; value: string }[] }   // AND; one value per dim
 interface Totals { visitors; pageviews; sessions; bounces; duration_us; events }   // sums only
 interface Point extends Totals { t: "YYYY-MM-DDTHH" | "YYYY-MM-DD" }      // bucket start, site time zone
-interface Row { key; visitors; pageviews; events; dim? }  // dim: a channel's part (ref_host | utm_medium)
+interface Row { key; visitors; pageviews; events; dim?; title? }  // dim: a channel's part (ref_host | utm_medium); title: path-like dims (v0.5)
 interface ListPage { rows: Row[]; total: number }    // total = distinct keys (for "Show all 1,718")
 interface Overview {
   range: { period; from; to; prevFrom; prevTo: "YYYY-MM-DD"; days; granularity; partial: boolean; tz };
   totals: Totals; prev: Totals;                      // prev = the comparison period
   series: Point[]; prevSeries: Point[];              // every bucket, zeros included, aligned 1:1
   lists: Record<OvDim, ListPage>;                    // top 10 per dimension (the ten + host + channel)
+  dropped?: { today: Drops; period: Drops };         // v0.5: hits the Worker dropped as bots (CF adapter)
 }
+type Drops = { total: number; ua?: number; nojs?: number; asn?: number }
 ```
 
 ## Semantics the DO must follow
@@ -101,6 +103,15 @@ interface Overview {
   `total` counts the matches.
 - **Errors**: any non-2xx is shown as "Could not load the data" with a Retry button. Answer 4xx for a bad query
   (not 500; see the probe).
+
+## v0.5 additions
+- **Titles**: rows of `path`, `entry_page`, `exit_page` and realtime `pages` carry `title` (the page's last
+  `document.title`, from the DO's side table `titles`) when one is known. The overview's etag gets a `.t<ver>`
+  suffix while titles exist, so a title change alone is not `same`.
+- **`dropped`**: bot drop counters by reason (`ua` bot user agent, `nojs` no screen class, `asn` cloud/hosting
+  network), for today and for the period. It rides outside the etag, on `same` answers too.
+- **Link lists**: `list` also takes `dim: "outbound" | "download"` (custom events "Outbound Link: Click" /
+  "File Download", key = the `url` prop, ordered by events). Not in the overview; no filter on them yet (M6).
 
 ## Size
 `overview` at 1M (30 days) is ~14 KB of JSON before compression (~4 KB gzip). Series for 30 days carry 6

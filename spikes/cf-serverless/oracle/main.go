@@ -132,7 +132,6 @@ type Payload struct {
 }
 
 func payloadOf(e *store.Event) Payload {
-	u := "https://" + e.Strs[store.DimHost] + e.Strs[store.DimPath]
 	var q []string
 	for _, k := range []struct {
 		name string
@@ -142,9 +141,7 @@ func payloadOf(e *store.Event) Payload {
 			q = append(q, k.name+"="+v)
 		}
 	}
-	if len(q) > 0 {
-		u += "?" + strings.Join(q, "&")
-	}
+	u := noisyURL(e, q) // the URL hygiene rule maps it back to the stored host and path (hygiene.go)
 	p := Payload{D: e.Site, U: u, S: e.Strs[store.DimDevice]}
 	if e.Strs[store.DimRefHost] != "" {
 		p.R = "https://" + e.Strs[store.DimRefHost] + e.Strs[store.DimRefPath]

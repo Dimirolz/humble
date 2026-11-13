@@ -54,10 +54,11 @@ fn main() {
                 ts,
                 salt: salt.as_bytes(),
                 sites: None,
+                keep: Vec::new(),
             };
             let mut rec = Vec::new();
-            if let Ok((d, _, _, _)) = ingest::build(&facts, &mut rec) {
-                by_day.entry(d).or_default().push(rec);
+            if let Ok(b) = ingest::build(&facts, &mut rec) {
+                by_day.entry(b.day).or_default().push(rec);
             }
         }
     }

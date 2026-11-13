@@ -17,7 +17,8 @@ import type { Query } from "../../core/engine.ts";
 import type { ServeOpts } from "../../core/serve.ts";
 import type { Storage, LogRecord, State, DayRow, Versioned, LogPos } from "../../core/interfaces.ts";
 import { systemClock, type Config } from "../../core/interfaces.ts";
-import { SiteLog } from "../do/sitelog.ts";
+import { SiteLog, type Drop } from "../do/sitelog.ts";
+import { asnBot, asnMode, drops, DROP_REASON } from "./bots.ts";
 import { fxBlocks, serveFx, type FxItem, type FxWireItem } from "../../core/fx.ts";
 import { D1Storage } from "./d1.ts";
 import type { Env } from "./worker.ts";
@@ -108,9 +109,16 @@ export class SiteLogDO extends DurableObject<Env> {
     return sl;
   }
 
-  async ingest(site: string, f: Facts, tsUs?: number) {
+  async ingest(site: string, f: Facts, tsUs?: number, ds?: Drop[]) {
     const sl = await this.#log(site);
-    return { ...(await sl.ingest(f, tsUs)), born: this.#born };
+    return { ...(await sl.ingest(f, tsUs, ds)), born: this.#born };
+  }
+
+  /** bot drop counters of a Worker isolate that had no accepted event to send them with */
+  async drops(site: string, ds: Drop[]) {
+    const sl = await this.#log(site);
+    sl.dropsNow(ds);
+    return { ok: true };
   }
 
   /** POST /api/query and /api/realtime: computed here (src/core/serve.ts), one DO request per site */
@@ -284,6 +292,9 @@ export class SiteLogDO extends DurableObject<Env> {
   }
 }
 
+/** a comma-separated var as a list (empty: none) */
+export const listVar = (v: string | undefined) => (v ?? "").split(",").map((s) => s.trim()).filter(Boolean);
+
 export function doConfig(env: Env): Config {
   const sites = (env.SITES ?? "").split(",").map((s) => s.trim()).filter(Boolean);
   const num = (v: string | undefined, d: number) => (v && Number.isFinite(+v) ? +v : d);
@@ -301,6 +312,7 @@ export function doConfig(env: Env): Config {
     compactOnQuery: false,
     saltGraceDays: 2,
     testMode: env.TEST_MODE === "1",
+    keepParams: listVar(env.URL_PARAMS),
   };
 }
 
@@ -406,6 +418,16 @@ async function siteOf(req: Request, url: URL, cfg: Config): Promise<string> {
 }
 
 const ZERO_SALT = "00".repeat(16);
+
+/** the site of a tracker body the core rejected as a bot ("" when it has none or it is not allowed) */
+function siteOfBody(body: string, sites: string[] | null): string {
+  try {
+    const d = JSON.parse(body)?.d;
+    return typeof d === "string" && d.length <= 300 && (!sites || sites.includes(d)) ? d : "";
+  } catch {
+    return "";
+  }
+}
 const cors = { "access-control-allow-origin": "*", "access-control-allow-headers": "authorization, content-type, range", "access-control-expose-headers": "content-range, x-meter" };
 const json = (v: unknown, status = 200, h: Record<string, string> = {}) => new Response(JSON.stringify(v), { status, headers: { "content-type": "application/json", ...cors, ...h } });
 
@@ -439,15 +461,26 @@ async function routeDo(req: Request, orig: Request, env: Env, ctx: ExecutionCont
     }
     const facts: Facts = { body, ua: req.headers.get("user-agent") ?? "", ip, country, city };
     // bots and unknown sites stop here (the salt only changes the visitor id, which is discarded)
-    let site: string;
+    let site = "", reason: string | undefined, why = "Bot";
     try {
       site = core.call(OP.ingest, { ...facts, ts, salt: ZERO_SALT, sites: cfg.sites }).json.site;
+      // the network: hyperscaler ASNs (BOT_ASN; test mode reads X-Test-ASN, wrangler dev's cf is the dev machine's)
+      const asn = cfg.testMode ? +(req.headers.get("x-test-asn") ?? 0) : +(cf.asn ?? 0);
+      if (asnBot(asnMode(env.BOT_ASN), asn)) reason = "asn";
     } catch (e) {
-      if (e instanceof CoreError) return json({ ok: false, reason: e.message }, 202);
-      throw e;
+      if (!(e instanceof CoreError)) throw e;
+      reason = DROP_REASON[e.message];
+      if (!reason) return json({ ok: false, reason: e.message }, 202);
+      why = e.message;
+      site = siteOfBody(body, cfg.sites); // the core checked the site before the bot rules
     }
+    // a dropped bot: counted in this isolate's batch (no DO request now); batches that waited long enough go alone
+    const nowMs = Date.now();
+    if (reason && site) drops.add(site, ts, reason, nowMs);
+    for (const s of drops.due(nowMs)) if (s !== site || reason) ctx.waitUntil(stub(s).drops(s, drops.take(s)!).catch(() => {}));
+    if (reason) return json({ ok: false, reason: why }, 202);
     try {
-      const r = await stub(site).ingest(site, facts, cfg.testMode ? ts : undefined);
+      const r = await stub(site).ingest(site, facts, cfg.testMode ? ts : undefined, drops.take(site));
       return json(cfg.testMode ? r : { ok: r.ok }, 202, { "x-meter": JSON.stringify({ core_ms: core.coreMs, do_requests: 1 }) });
     } catch (e: any) {
       // not retried: a reply lost after the WAL write would count the event twice

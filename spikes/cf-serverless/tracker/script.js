@@ -1,33 +1,38 @@
 // humble tracker: cookieless, no storage, no fingerprinting beyond what the server hashes per day.
 //   <script defer src="https://dimailin.com/_a/script.js" data-site="dimailin.com"></script>
 // Options: data-api (endpoint; default: next to the script), data-dnt (respect Do Not Track and Global
-// Privacy Control), data-allow-local (count localhost). SPA and Astro view transitions: history.pushState,
-// replaceState with a new path, popstate and astro:page-load are all covered; each path counts once.
-// Custom events: humble("signup", {plan: "free"}).
+// Privacy Control), data-allow-local (count localhost), data-outbound (clicks on links to other sites:
+// event "Outbound Link: Click" {url}), data-files (clicks on file links: event "File Download" {url}; the
+// value lists extensions, e.g. data-files="pdf,zip"; empty: a default list). Either loads links.js. SPA and Astro view transitions:
+// history.pushState, replaceState with a new path, popstate and astro:page-load are all covered; each path
+// counts once. A page load (and astro:page-load) also sends document.title. Custom events:
+// humble("signup", {plan: "free"}). localStorage.humble_ignore set (the dashboard's "Don't count this
+// browser"): nothing is sent from this browser.
 (function (w, d) {
-  var s = d.currentScript, n = w.navigator, last;
+  var s = d.currentScript, n = w.navigator, L = location, last;
   if (!s || w.humble) return; // loaded twice (e.g. a re-run script after a view transition)
-  var api = s.getAttribute("data-api") || new URL("api/event", s.src).href;
-  var site = s.getAttribute("data-site") || location.hostname;
-  function off() {
-    return (s.hasAttribute("data-dnt") && (n.doNotTrack == "1" || n.globalPrivacyControl)) ||
-      (/^(localhost|127\.|\[::1\])/.test(location.hostname) && !s.hasAttribute("data-allow-local")) ||
-      n.webdriver && !s.hasAttribute("data-allow-local");
-  }
-  function send(name, props) {
-    if (off()) return;
+  function A(k) { return s.getAttribute("data-" + k); }
+  var api = A("api") || new URL("api/event", s.src).href;
+  var site = A("site") || L.hostname;
+  var local = A("allow-local") != null;
+  function send(name, props, title) {
+    try {
+      if (localStorage.humble_ignore) return;
+    } catch (e) {}
+    if ((A("dnt") != null && (n.doNotTrack == "1" || n.globalPrivacyControl)) || ((/^(localhost|127\.|\[::1\])/.test(L.hostname) || n.webdriver) && !local)) return;
     var x = w.innerWidth;
-    var b = JSON.stringify({ d: site, u: location.href, r: d.referrer || null, s: x < 576 ? "mobile" : x < 992 ? "tablet" : "desktop", n: name, p: props });
+    var b = JSON.stringify({ d: site, u: L.href, r: d.referrer || null, s: x < 576 ? "mobile" : x < 992 ? "tablet" : "desktop", n: name, p: props, t: title });
     try {
       if (n.sendBeacon && n.sendBeacon(api, b)) return; // a string body is text/plain: no CORS preflight
       fetch(api, { method: "POST", body: b, keepalive: true, credentials: "omit" });
     } catch (e) {}
   }
-  function pv() {
-    var p = location.pathname + location.search;
+  // t: a full page load knows its title; after pushState the app may not have set the new one yet
+  function pv(t) {
+    var p = L.pathname + L.search;
     if (p === last) return;
     last = p;
-    send();
+    send(null, null, t === 1 ? d.title : null);
   }
   function hook(k) {
     var f = history[k];
@@ -36,7 +41,13 @@
   hook("pushState");
   hook("replaceState");
   w.addEventListener("popstate", pv);
-  d.addEventListener("astro:page-load", pv);
+  d.addEventListener("astro:page-load", function () { pv(1); });
+  // outbound links and file downloads (opt-in): their listener is links.js, loaded only for sites that ask
+  if (A("outbound") != null || A("files") != null) {
+    var e = d.createElement("script");
+    e.src = new URL("links.js", s.src);
+    d.head.appendChild(e);
+  }
   w.humble = send;
-  pv();
+  pv(1);
 })(window, document);

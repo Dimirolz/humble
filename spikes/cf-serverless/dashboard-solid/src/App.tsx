@@ -6,6 +6,7 @@ import { METRICS, PERIODS, type Metric, csv, dateLabel, delta, download, fmt, la
 import { Figure } from "./parts/Chart.tsx";
 import { TopList, tabDim, type ListDef } from "./parts/TopList.tsx";
 import { MoreDialog } from "./parts/MoreDialog.tsx";
+import { IgnoreToggle } from "./parts/IgnoreToggle.tsx";
 
 const api = adapter();
 // The first screen is one overview request. Lists the overview does not carry (UTM medium..content, cities, versions)
@@ -251,7 +252,7 @@ export function App() {
         <div class="livepanel" role="region" aria-label="Reading now">
           <Show when={rt()?.pages.length} fallback={<p>Nobody in the last 5 minutes.</p>}>
             <p>Read in the last 5 minutes</p>
-            <ol><For each={rt()!.pages}>{(r) => <li><span class="k">{r.key}</span><span class="n">{r.visitors}</span></li>}</For></ol>
+            <ol><For each={rt()!.pages}>{(r) => <li><span class="k">{r.title ?? r.key}</span><span class="n">{r.visitors}</span></li>}</For></ol>
           </Show>
         </div>
       </Show>
@@ -344,6 +345,7 @@ export function App() {
           <p class="dl">Download this view: <button type="button" data-export="view-csv" onClick={() => saveView("csv")}>CSV</button> <button type="button" data-export="view-json" onClick={() => saveView("json")}>JSON</button></p>
         </Show>
         <p>humble counts visits without cookies. Channels count a reader once per channel a day, so they can add up to more than the visitors.</p>
+        <IgnoreToggle site={cfg()?.site} />
         <div class="words theme" role="group" aria-label="Theme">
           <For each={THEMES}>{(t) => <button type="button" data-theme={t} aria-pressed={theme() === t} onClick={() => pickTheme(t)}>{t[0].toUpperCase() + t.slice(1)}</button>}</For>
         </div>

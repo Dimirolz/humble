@@ -89,7 +89,7 @@ for (const [name, method, path, body, kind, hdr] of R) {
 }
 // ingest stays open (one real event; skipped with --prod or --no-event)
 if (!prod && !rest.includes("--no-event")) {
-  const r = await call("POST", "/api/event", { d: site, u: `https://${site}/?utm_source=access-matrix` }, "", { "content-type": "text/plain" });
+  const r = await call("POST", "/api/event", { d: site, u: `https://${site}/?utm_source=access-matrix`, s: "desktop" }, "", { "content-type": "text/plain" });
   const ok = r.status === 202;
   if (!ok) fail++;
   rows.push({ route: "POST /api/event", kind: "open", none: `${r.status}${ok ? "" : " !!"}`, wrong: "-", owner: "-" });

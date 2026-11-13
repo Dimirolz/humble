@@ -29,7 +29,8 @@ export interface Totals {
 export interface Point extends Totals { t: string }
 
 /** `dim`: only in a channel's parts (the referrer host or the utm_medium the row is) */
-export interface Row { key: string; visitors: number; pageviews: number; events: number; dim?: "ref_host" | "utm_medium" }
+/** `title`: the page's last title (path, entry_page and exit_page rows, when the tracker sent one) */
+export interface Row { key: string; visitors: number; pageviews: number; events: number; dim?: "ref_host" | "utm_medium"; title?: string }
 
 export interface Range {
   period: Period;

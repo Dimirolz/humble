@@ -44,6 +44,9 @@ ab chrome click "#p1"; pause; ab chrome click "#sub"; pause; ab chrome click "#p
 ab chrome back; pause
 echo "== desktop Chrome again: plain link from news.test"
 ab chrome open http://news.test:4321/news.html; ab chrome click "#plain"; pause
+echo "== desktop Chrome: a file link and an outbound link (data-files, data-outbound: links.js)"
+ab chrome open http://blog.test:4321/posts/first.html; pause; ab chrome click "#pdf"; pause
+ab chrome open http://blog.test:4321/posts/first.html; pause; ab chrome click "#out"; pause
 done_s chrome; budget
 echo "== phone (iPhone 14 emulation): direct visit with utm_source=mastodon, two SPA navigations"
 CHROME=${CHROME:-$(ls -d ~/.agent-browser/browsers/chrome-*/chrome | sort -V | tail -1)}
@@ -57,11 +60,13 @@ echo "== headless Chrome with its own UA (HeadlessChrome): must be dropped as a 
 ab plain open http://blog.test:4321/posts/second.html; pause
 done_s plain
 
-echo "== direct POSTs: bot UA, unknown site, good event"
+echo "== direct POSTs: bot UAs, no screen class (not sent by the script), unknown site, then a good event (URL hygiene, a title)"
 post() { curl -s -X POST $W/api/event -H "user-agent: $1" --data "$2"; echo; }
-post "Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)" '{"d":"dimailin.com","u":"https://dimailin.com/"}'
-post "curl/8.5.0" '{"d":"dimailin.com","u":"https://dimailin.com/"}'
-post "$CHROME_UA" '{"d":"someone-else.com","u":"https://someone-else.com/"}'
+post "Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)" '{"d":"dimailin.com","u":"https://dimailin.com/","s":"desktop"}'
+post "curl/8.5.0" '{"d":"dimailin.com","u":"https://dimailin.com/","s":"desktop"}'
+post "$CHROME_UA" '{"d":"dimailin.com","u":"https://dimailin.com/"}'
+post "$CHROME_UA" '{"d":"someone-else.com","u":"https://someone-else.com/","s":"desktop"}'
+post "$FIREFOX_UA" '{"d":"dimailin.com","u":"https://DIMAILIN.com/posts/second.html/?fbclid=x#top","s":"mobile","t":"Second post"}'
 
 echo "== realtime before compaction (from the D1 log tail)"
 curl -s "$W/api/realtime?site=dimailin.com" -H "authorization: Bearer $TOKEN"; echo
@@ -100,6 +105,9 @@ budget
 node napkin/run.mjs "$CHROME" "$W$P" '[{"q":"path=do&days=7&end='"$TODAY"'&site=dimailin.com&f=path:/","net":"none","cpu":1,"warm":0}]' 1 | show
 budget
 node napkin/run.mjs "$CHROME" "$W$P" '[{"q":"path=browser&days=7&end='"$TODAY"'&site=dimailin.com&f=path:/","net":"none","cpu":1,"warm":0}]' 1 | show
+echo "== v0.5: bot hits dropped today by reason (the overview's rider), page titles, outbound and download URLs"
+curl -s -X POST "$W/api/v1/overview" -H "authorization: Bearer $TOKEN" --data '{"period":"today"}' | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const o=JSON.parse(s);console.log("dropped", JSON.stringify(o.dropped));console.log("pages", JSON.stringify(o.lists.path.rows.map(r=>[r.key,r.title??null,r.visitors])))})'
+for d in outbound download; do curl -s -X POST "$W/api/v1/list" -H "authorization: Bearer $TOKEN" --data "{\"period\":\"today\",\"dim\":\"$d\"}" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>console.log(process.argv[1], JSON.stringify(JSON.parse(s).rows.map(r=>[r.key,r.events]))))' $d; done
 echo "== phone-width dashboard screenshot -> docs/dashboard-phone.png"
 budget
 node scripts/cdp-phone.mjs "$CHROME" "[[\"goto\",\"$W$P/?p=7d#token=$TOKEN\"],[\"wait\",3000]]" "$PWD/docs/dashboard-phone.png"

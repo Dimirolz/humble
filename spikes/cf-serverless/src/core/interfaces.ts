@@ -139,6 +139,7 @@ export interface Config {
   compactOnQuery: boolean; // run one compaction step before answering /api/query
   saltGraceDays: number; // keep a day's salt this many days after it (late events)
   testMode: boolean; // honour X-Test-* headers (clock, IP, geo) and the bulk endpoint
+  keepParams?: string[]; // URL hygiene: query parameters kept in the stored path (URL_PARAMS); all others dropped
 }
 
 export const DAY_US = 86_400_000_000;

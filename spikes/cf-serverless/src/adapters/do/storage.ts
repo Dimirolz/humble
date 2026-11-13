@@ -58,7 +58,17 @@ export const SCHEMA = [
   // the day, then k|filters; segs = the day's segment keys the block was computed from (a hit needs the
   // same keys). Blocks over 1.9 MB are split into idx rows (a DO SQLite value is at most 2 MB).
   "CREATE TABLE IF NOT EXISTS fxc (day INTEGER NOT NULL, key TEXT NOT NULL, idx INTEGER NOT NULL, segs TEXT NOT NULL, t INTEGER NOT NULL, data BLOB NOT NULL, PRIMARY KEY (day, key, idx)) WITHOUT ROWID",
+  // v0.5 side tables, written with the group commit, never per event:
+  // bot hits the Worker dropped, per 15-minute slot (UTC) and reason; the Worker batches them per isolate
+  "CREATE TABLE IF NOT EXISTS drops (slot INTEGER NOT NULL, reason TEXT NOT NULL, n INTEGER NOT NULL, PRIMARY KEY (slot, reason)) WITHOUT ROWID",
+  // the last title seen per stored path (N7); v orders the changes (the newest v is the titles version in etags)
+  "CREATE TABLE IF NOT EXISTS titles (path TEXT PRIMARY KEY, title TEXT NOT NULL, v INTEGER NOT NULL) WITHOUT ROWID",
 ];
+
+/** drop counters are kept per 15-minute slot, so any zone's local day (also :30 and :45 zones) sums exactly */
+export const DROP_SLOT_US = 900_000_000;
+/** drop counters older than this are deleted by the daily sweep */
+export const DROP_KEEP_DAYS = 400;
 
 const FXC_CHUNK = 1_900_000;
 
@@ -466,12 +476,50 @@ export class DoStorage implements Storage {
       this.meter.fxc_evicted++;
       bytes -= keep[i].b;
     }
+    this.sweepDrops(DROP_KEEP_DAYS * 96);
   }
 
   /** test/measurement: entries and bytes of the block cache */
   fxcSize(): { entries: number; rows: number; bytes: number } {
     const r = this.q("SELECT count(DISTINCT day || '|' || key) AS e, count(*) AS n, coalesce(sum(length(data)), 0) AS b FROM fxc")[0];
     return { entries: r.e, rows: r.n, bytes: r.b };
+  }
+
+  // ------------------------------------------------------------ side tables (titles, bot drops)
+
+  /** every stored title and the newest version (one read per wake) */
+  loadTitles(): { map: Map<string, string>; ver: number } {
+    const map = new Map<string, string>();
+    let ver = 0;
+    for (const r of this.q("SELECT path, title, v FROM titles")) {
+      map.set(r.path, r.title);
+      if (r.v > ver) ver = r.v;
+    }
+    return { map, ver };
+  }
+  /** drop counters of slots >= from (one read per wake) */
+  /** the newest `slots` slots' counters (relative to the newest stored slot, not the clock: test clocks replay old days) */
+  loadDrops(slots: number): { from: number; m: Map<string, number> } {
+    const m = new Map<string, number>();
+    const from = (this.q("SELECT max(slot) AS s FROM drops")[0]?.s ?? 0) - slots;
+    for (const r of this.q("SELECT slot, reason, n FROM drops WHERE slot >= ?", from)) m.set(r.slot + "|" + r.reason, r.n);
+    return { from, m };
+  }
+  /** counters by reason in slots [a, b) (older than the in-memory window) */
+  sumDrops(a: number, b: number): { reason: string; n: number }[] {
+    return this.q("SELECT reason, sum(n) AS n FROM drops WHERE slot >= ? AND slot < ? GROUP BY reason", a, b) as any;
+  }
+  /** the pending side rows: 1 row written per changed title and per (slot, reason) */
+  writeSide(titles: [string, string, number][], drops: Map<string, number>) {
+    for (const [p, t, v] of titles) this.q("INSERT INTO titles (path, title, v) VALUES (?, ?, ?) ON CONFLICT (path) DO UPDATE SET title = excluded.title, v = excluded.v", p, t, v);
+    for (const [k, n] of drops) {
+      const i = k.indexOf("|");
+      this.q("INSERT INTO drops (slot, reason, n) VALUES (?, ?, ?) ON CONFLICT (slot, reason) DO UPDATE SET n = n + excluded.n", +k.slice(0, i), k.slice(i + 1), n);
+    }
+  }
+  /** keeps the newest `slots` slots (relative to the newest stored slot) */
+  sweepDrops(slots: number) {
+    this.q("DELETE FROM drops WHERE slot < (SELECT max(slot) FROM drops) - ?", slots);
   }
 
   // ------------------------------------------------------------ salts and meta

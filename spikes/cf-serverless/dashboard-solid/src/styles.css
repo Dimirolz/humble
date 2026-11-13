@@ -144,6 +144,7 @@ select.site.pick { min-width: 0; max-width: 60vw; height: 32px; padding: 0 4px; 
 .motion .fill { transition: width 0.15s ease-out; }
 .row > :not(.fill) { position: relative; }
 .row .k { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.row .kp { margin-left: 4px; font-size: 12px; color: var(--ink2); }
 .row .n { padding-left: 12px; text-align: right; }
 .row .s { text-align: right; font-size: 12px; color: var(--ink2); }
 .row.sel .k { font-weight: 600; }
@@ -183,6 +184,8 @@ dialog.more::backdrop { background: rgb(0 0 0 / 0.4); }
 .foot .words { margin-top: 4px; gap: 12px; }
 .foot .words button { height: 28px; font-weight: 400; }
 .foot .words [aria-pressed="true"] { text-decoration: underline; text-underline-offset: 3px; }
+.foot .ignore { margin-top: 4px; }
+.foot .ignore code { font-size: 11px; }
 
 @media (min-width: 760px) {
   :root { --gut: 32px; --h: 180px; }
