@@ -7,6 +7,8 @@
 // fetched earlier. Exit 1 on any mismatch.
 //   node scripts/access-matrix.mjs BASE_URL --public true|false --site SITE [--test-mode] [--object KEY] [--prod] [--no-agent]
 //     --prod: no test event, and compaction/migration are not called with the owner token (no writes)
+//     v0.5: a fourth column, a read token (hb_ro_*, made with the owner key and revoked at the end;
+//     not with --prod or --no-agent): it opens the v1 aggregates (public or not) and nothing else
 //     (the owner token comes from $TOKEN or --token-file FILE; it is never printed)
 import { readFileSync } from "node:fs";
 
@@ -39,7 +41,8 @@ try {
 const guessed = `${site}/20765/00000000000000000000000000000000`;
 const day = Math.floor(Date.now() / 86_400_000);
 
-// [name, method, path, body, kind]; kind: "open" (anyone), "public" (anyone when public), "owner" (token only)
+// [name, method, path, body, kind]; kind: "open" (anyone), "public" (anyone when public), "owner" (token only),
+// "key" (the owner key or a read token)
 const R = [
   ["health", "GET", "/api/health", undefined, "open"],
   ["v1 config", "GET", "/api/v1/config", undefined, "public"],
@@ -64,7 +67,7 @@ const R = [
   ["unknown", "GET", "/api/nope", undefined, "owner"],
   ["event GET", "GET", "/api/event", undefined, "owner"],
   // v0.5 agent door: key info and read-token admin are owner-only (read tokens: scripts/agent-test.mjs)
-  ["auth", "GET", "/api/auth", undefined, "owner"],
+  ["auth", "GET", "/api/auth", undefined, "key"], // {role} for any valid key: owner or read
   ["tokens list", "GET", "/api/tokens", undefined, "owner"],
   ["token revoke (unknown id)", "DELETE", "/api/tokens/zzzzzzzz", undefined, "owner"],
 ];
@@ -75,20 +78,27 @@ if (testMode) for (const t of ["bulk", "stats", "pause", "fxclear", "drop", "adv
 
 let fail = 0;
 const rows = [];
+let ro = null;
+if (!prod && !rest.includes("--no-agent")) {
+  const r = await call("POST", "/api/tokens", { name: "access-matrix" }, owner, { "content-type": "application/json" });
+  try { ro = JSON.parse(r.text); } catch {}
+  if (!ro?.token) { fail++; console.log(`read token: not made (${r.status})`); ro = null; }
+}
 for (const [name, method, path, body, kind, hdr] of R) {
   const cells = {};
-  for (const [who, tok] of [["none", ""], ["wrong", wrong], ["owner", owner]]) {
+  for (const [who, tok] of [["none", ""], ["wrong", wrong], ["owner", owner], ...(ro ? [["read", ro.token]] : [])]) {
     if (prod && who === "owner" && method === "POST" && /compact|migrate/.test(path)) { cells[who] = "(not called)"; continue; }
     // side effects only once, as the owner: compaction is a no-op step, migrate fails without D1, test drop is a test server
     const r = await call(method, path, body, tok, hdr);
-    const allowed = kind === "open" || (kind === "public" && isPublic) || who === "owner";
+    const allowed = kind === "open" || ((kind === "public" || kind === "key") && who === "read") || (kind === "public" && isPublic) || who === "owner";
     let ok = allowed ? r.status !== 401 : r.status === 401;
     if (!allowed && r.text.includes('"error":"unauthorized"') === false) ok = false;
     // a token-only answer must not be cacheable by shared caches
-    if (allowed && kind === "owner" && /\bpublic\b/.test(r.cc)) ok = false;
+    if (allowed && kind !== "open" && kind !== "public" && /\bpublic\b/.test(r.cc)) ok = false;
     if (!ok) fail++;
     cells[who] = `${r.status}${r.cc ? " [" + r.cc + "]" : ""}${ok ? "" : " !!"}`;
   }
+  if (!ro) cells.read = "-";
   rows.push({ route: `${method} ${path.replace(owner, "<token>")}`.slice(0, 90), kind, ...cells });
 }
 // ingest stays open (one real event; skipped with --prod or --no-event)
@@ -105,8 +115,17 @@ if (!rest.includes("--no-agent")) {
   const cell = async (m, tok, want) => { const r = await mcp(m, tok); const ok = r.status === 200 && want(r.text); if (!ok) fail++; return `${r.status}${ok ? "" : " !!"}`; };
   const unauth = (t) => t.includes('"isError":true') && t.includes("unauthorized");
   rows.push({ route: "POST /api/mcp initialize", kind: "open", none: await cell("initialize", "", (t) => t.includes("protocolVersion")), wrong: "-", owner: "-" });
-  rows.push({ route: "POST /api/mcp tools/call sites", kind: "owner", none: await cell("tools/call", "", unauth), wrong: await cell("tools/call", wrong, unauth), owner: await cell("tools/call", owner, (t) => t.includes('"isError":false')) });
+  rows.push({ route: "POST /api/mcp tools/call sites", kind: "owner", none: await cell("tools/call", "", unauth), wrong: await cell("tools/call", wrong, unauth), owner: await cell("tools/call", owner, (t) => t.includes('"isError":false')),
+    read: ro ? await cell("tools/call", ro.token, (t) => t.includes('"isError":false')) : "-" });
 }
-for (const r of rows) console.log([r.route.padEnd(70), r.kind.padEnd(6), String(r.none).padEnd(28), String(r.wrong).padEnd(28), r.owner].join(" "));
-console.log(JSON.stringify({ public: isPublic, testMode, routes: rows.length, realObject: !!realKey, fail }));
+if (ro) {
+  const r = await call("DELETE", `/api/tokens/${ro.id}`, undefined, owner);
+  if (r.status !== 200) fail++;
+  const after = await call("GET", "/api/v1/config", undefined, ro.token);
+  const ok = isPublic ? after.status === 200 : after.status === 401;
+  if (!ok) fail++;
+  rows.push({ route: "read token revoked -> GET /api/v1/config", kind: isPublic ? "public" : "owner", none: "-", wrong: "-", owner: `${r.status}`, read: `${after.status}${ok ? "" : " !!"}` });
+}
+for (const r of rows) console.log([r.route.padEnd(70), r.kind.padEnd(6), String(r.none).padEnd(28), String(r.wrong).padEnd(28), String(r.owner).padEnd(28), r.read ?? "-"].join(" "));
+console.log(JSON.stringify({ public: isPublic, testMode, routes: rows.length, realObject: !!realKey, readToken: !!ro, fail }));
 process.exit(fail ? 1 : 0);
