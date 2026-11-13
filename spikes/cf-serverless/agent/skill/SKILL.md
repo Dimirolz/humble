@@ -1,6 +1,6 @@
 ---
 name: humble
-description: Read the owner's web analytics through the humble MCP server (tools sites, overview, list, realtime, export_day; periods up to all time, channels, UTM, cities, outbound links and downloads). Use when asked how a blog or site is doing, where visitors come from, which posts are read, or to explain a traffic change.
+description: Read the owner's web analytics through the humble MCP server (tools sites, overview, list, realtime, export_day, query, raw_export; periods up to all time, channels, UTM, cities, outbound links and downloads). Use when asked how a blog or site is doing, where visitors come from, which posts are read, or to explain a traffic change.
 ---
 
 # Reading humble analytics
@@ -12,6 +12,12 @@ description: Read the owner's web analytics through the humble MCP server (tools
    (e.g. `{"ref_host": "news.ycombinator.com"}`). "Where do visitors come from" = `list {"dim": "channel"}`; one channel's
    sources = `list {"dim": "channel", "channel": "Social"}`.
 4. "Right now" questions: `realtime`.
+5. A slice the tools above lack (an hour-of-day profile of one channel, bounce rate of visits from one referrer to one
+   section, pages read in visits that started on X, referrers present now but not before): `query` with `group_by`,
+   `metrics` and `filters` (ops eq/neq/in/contains/prefix). Read its `notes`.
+6. Order inside a visit, per-visit counts, sums inside event props, anything `query` cannot express: `raw_export`
+   gives one Parquet file per day and a DuckDB script (needs a raw-scope token; if you only have a read token, say
+   what you would need and why, then answer what you can with `query`).
 
 Rules for the answer:
 - **Compare before concluding.** Quote both numbers ("412 visitors, up from 301 the week before"), not only a percentage.

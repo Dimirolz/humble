@@ -22,7 +22,7 @@ const STATE = ".humble";
 
 // ------------------------------------------------------------------------------------------- args
 
-const BOOL = new Set(["json", "yes", "local", "deploy", "public", "no-patch", "no-wait", "print", "dry-run", "help", "outbound", "files", "no-outbound", "no-files"]);
+const BOOL = new Set(["json", "yes", "local", "deploy", "public", "no-patch", "no-wait", "print", "dry-run", "help", "outbound", "files", "no-outbound", "no-files", "raw"]);
 const argv = process.argv.slice(2);
 const cmd = argv[0] && !argv[0].startsWith("-") ? argv[0] : "help";
 const pos = [];
@@ -642,13 +642,15 @@ async function cmdToken() {
   if (sub === "list") {
     const r = await api(c, "tokens", { key: keys.owner });
     if (r.status !== 200) fail(4, "api_failed", `HTTP ${r.status}`, r.json?.hint ?? "");
-    if (!JSON_OUT) for (const t of r.json.tokens) say(`${t.id}  ${t.name.padEnd(12)} ${t.revoked ? "revoked " + t.revoked : "live"}  created ${t.created}${t.last_used ? "  last used " + t.last_used : ""}`);
+    if (!JSON_OUT) for (const t of r.json.tokens) say(`${t.id}  ${t.name.padEnd(12)} ${(t.scope ?? "read").padEnd(5)} ${t.revoked ? "revoked " + t.revoked : "live"}  created ${t.created}${t.last_used ? "  last used " + t.last_used : ""}`);
     return Object.assign(result, { ok: true, tokens: r.json.tokens });
   }
   if (sub === "create") {
-    const r = await api(c, "tokens", { key: keys.owner, method: "POST", body: { name: String(flags.name ?? "agent") } });
-    if (r.status !== 201) fail(4, "api_failed", `HTTP ${r.status}`, r.json?.hint ?? "");
-    say(`read-only key ${r.json.id} (${r.json.name}); shown once:\n  ${r.json.token}`);
+    // --raw: the token also opens the raw event files (per-visit rows). Only when the owner asks.
+    const scope = flags.raw ? "raw" : String(flags.scope ?? "read");
+    const r = await api(c, "tokens", { key: keys.owner, method: "POST", body: { name: String(flags.name ?? (scope === "raw" ? "agent-raw" : "agent")), scope } });
+    if (r.status !== 201) fail(r.status === 400 ? 2 : 4, r.json?.code ?? "api_failed", r.json?.message ?? `HTTP ${r.status}`, r.json?.hint ?? "", r.json?.valid_values);
+    say(`${scope === "raw" ? "read + raw events" : "read-only"} key ${r.json.id} (${r.json.name}); shown once:\n  ${r.json.token}`);
     return Object.assign(result, { ok: true, token: r.json });
   }
   if (sub === "revoke") {
@@ -660,7 +662,7 @@ async function cmdToken() {
     done(`revoked ${id} (agents using it stop within a minute)`);
     return Object.assign(result, { ok: true, revoked: id });
   }
-  fail(2, "bad_subcommand", `token ${sub}?`, "list, create [--name N] or revoke <id>.", ["list", "create", "revoke"]);
+  fail(2, "bad_subcommand", `token ${sub}?`, "list, create [--name N] [--raw] or revoke <id>.", ["list", "create", "revoke"]);
 }
 
 async function cmdStatus() {
@@ -715,7 +717,7 @@ const HELP = `humble ${VERSION}: cookieless analytics in your own Cloudflare acc
   npx humble connect [--print]    register the read-only MCP with Claude Code (or print the commands for other agents)
   npx humble wait [--timeout S]   wait until the first view is counted
   npx humble status | link | snippet [host] [--patch FILE]...
-  npx humble token list | create [--name N] | revoke <id>
+  npx humble token list | create [--name N] [--raw] | revoke <id>   (--raw: also the raw event files)
   npx humble stop                 stop the local server (--local installs)
 
 init flags: --site H  --tz Zone  --name humble  --route auto|zone|workers-dev  --account ID  --public

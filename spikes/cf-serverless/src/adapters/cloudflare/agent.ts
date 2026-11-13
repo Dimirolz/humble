@@ -10,11 +10,13 @@
 import type { Env } from "./worker.ts";
 import type { Config } from "../../core/interfaces.ts";
 import { handleMcp, type AgentBackend } from "../../core/mcp.ts";
-import type { ListDim, V1Query } from "../../core/v1.ts";
+import { localDate, type ListDim, type V1Query } from "../../core/v1.ts";
+import { TOKEN_SCOPES, type TokenScope } from "../do/tokens.ts";
 
 export const INSTALL_OBJECT = "~install"; // not a hostname: `~` cannot appear in one
 const TOKEN_TTL_MS = 60_000;
-const cache = new Map<string, { role: "read" | null; until: number }>();
+export type Role = "owner" | "read" | "raw";
+const cache = new Map<string, { role: "read" | "raw" | null; until: number }>();
 
 const cors = { "access-control-allow-origin": "*", "access-control-allow-headers": "authorization, content-type", "access-control-allow-methods": "GET, POST, DELETE, OPTIONS" };
 const json = (v: unknown, status = 200) => new Response(JSON.stringify(v), { status, headers: { "content-type": "application/json", "cache-control": "no-store", ...cors } });
@@ -42,8 +44,8 @@ async function sha256(s: string): Promise<string> {
 
 const installStub = (env: Env) => env.SITELOG!.get(env.SITELOG!.idFromName(INSTALL_OBJECT)) as any;
 
-/** owner (the DASHBOARD_TOKEN secret), read (a live read token), or null. Read tokens cost one DO request per isolate per minute. */
-export async function roleOf(req: Request, env: Env, cfg: Config): Promise<"owner" | "read" | null> {
+/** owner (the DASHBOARD_TOKEN secret), read / raw (a live token of that scope), or null. Tokens cost one DO request per isolate per minute. */
+export async function roleOf(req: Request, env: Env, cfg: Config): Promise<Role | null> {
   const k = keyOf(req);
   if (!k) return null;
   if (same(k, cfg.ownerToken)) return "owner";
@@ -51,8 +53,8 @@ export async function roleOf(req: Request, env: Env, cfg: Config): Promise<"owne
   const hash = await sha256(k);
   const c = cache.get(hash);
   if (c && c.until > Date.now()) return c.role;
-  const r = (await installStub(env).tokenCheck(hash)) as { id: string } | null;
-  const role = r ? "read" : null;
+  const r = (await installStub(env).tokenCheck(hash)) as { id: string; scope?: string } | null;
+  const role = r ? (r.scope === "raw" ? "raw" : "read") : null;
   if (cache.size > 1000) cache.clear();
   cache.set(hash, { role, until: Date.now() + (role ? TOKEN_TTL_MS : 10_000) });
   return role;
@@ -85,6 +87,13 @@ function backendFor(env: Env, cfg: Config, req: Request, nowUs: () => number): A
       if (x?.badRequest) throw new Error(x.badRequest);
       return x.results.map((r: any) => r.rows ?? []);
     },
+    // the local date at the start of the first stored UTC day: on or before the first event's (one empty day at worst)
+    first: async (site) => {
+      const x = await stub(site).query(site, [], { meta: true });
+      const d = x?.meta?.firstDay;
+      return d === null || d === undefined ? null : localDate(d * 86_400_000_000, cfg.tz);
+    },
+    apiBase: origin + pre,
   };
 }
 
@@ -107,14 +116,18 @@ export async function handleAgent(req: Request, url: URL, env: Env, cfg: Config)
     const st = installStub(env);
     if (path === "/api/tokens" && req.method === "GET") return json({ tokens: await st.tokenList() });
     if (path === "/api/tokens" && req.method === "POST") {
-      let name = "agent";
+      let name = "agent", scope: TokenScope = "read";
       try {
-        const b = (await req.json()) as { name?: unknown };
+        const b = (await req.json()) as { name?: unknown; scope?: unknown };
         if (typeof b?.name === "string" && b.name.trim()) name = b.name.trim().slice(0, 64);
+        if (b?.scope !== undefined && b.scope !== null) {
+          if (!TOKEN_SCOPES.includes(b.scope as TokenScope)) return err(400, "bad_scope", `scope ${JSON.stringify(b.scope)} is not a token scope.`, "read = aggregates and MCP; raw = those plus the raw event files (more sensitive: per-visit rows).", [...TOKEN_SCOPES]);
+          scope = b.scope as TokenScope;
+        }
       } catch {}
       const id = randomId(8, "abcdefghijklmnopqrstuvwxyz0123456789");
       const token = `hb_ro_${id}_${randomId(32, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789")}`;
-      const info = await st.tokenCreate(id, await sha256(token), name);
+      const info = await st.tokenCreate(id, await sha256(token), name, scope);
       return json({ ...info, token }, 201);
     }
     const m = /^\/api\/tokens\/([a-z0-9]{8})$/.exec(path);

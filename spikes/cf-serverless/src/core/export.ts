@@ -11,7 +11,19 @@ export const EVENT_DIMS = ["path", "host", "ref_host", "ref_path", "country", "c
 export interface RawEvent { ts: number; type: number; visitor: string; strs: string[] }
 
 const td = new TextDecoder();
-const hex = (b: Uint8Array) => Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
+const HEX = Array.from({ length: 256 }, (_, i) => i.toString(16).padStart(2, "0"));
+const hex = (b: Uint8Array) => { let s = ""; for (let i = 0; i < b.length; i++) s += HEX[b[i]]; return s; };
+
+/** short ASCII strings without a TextDecoder call (a call costs more than the copy raw files) */
+function ascii(b: Uint8Array, p: number, n: number): string | null {
+  let s = "";
+  for (let i = p; i < p + n; i++) {
+    const c = b[i];
+    if (c >= 0x80) return null;
+    s += String.fromCharCode(c);
+  }
+  return s;
+}
 
 /** decodes one stored event record (see event.rs decode) */
 export function decodeEvent(b: Uint8Array): RawEvent {
@@ -31,7 +43,7 @@ export function decodeEvent(b: Uint8Array): RawEvent {
   const str = () => {
     const n = uv();
     if (p + n > b.length) throw bad();
-    const s = td.decode(b.subarray(p, p + n));
+    const s = n === 0 ? "" : n <= 96 ? ascii(b, p, n) ?? td.decode(b.subarray(p, p + n)) : td.decode(b.subarray(p, p + n));
     p += n;
     return s;
   };

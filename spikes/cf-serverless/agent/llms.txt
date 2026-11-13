@@ -72,8 +72,44 @@ Tools, all read-only:
   `list {"dim": "channel", "period": "90d"}`.
 - `realtime {site?}`: visitors in the last 5 minutes and their pages.
 - `export_day {site?, date?: YYYY-MM-DD (default yesterday), limit?}`: one local day, format humble-day/1 (totals,
-  24 hours, every filterable list). The raw events of a day (NDJSON) are `GET <base>/_a/api/v1/export?day=` with the
-  owner key only; a read token cannot fetch them.
+  24 hours, every filterable list).
+- `query {site?, period?|from+to, group_by?, metrics?, filters?, order_by?, limit?}`: any slice the tools above lack.
+  - `group_by` (one): a dimension (path, entry_page, exit_page, ref_host, ref_path, channel, utm_*, country, city,
+    browser(_version), os(_version), device, host, event_name, props) or a time bucket: hour (ranges up to 31 days),
+    day, week (Mon-Sun), month, hour_of_day (0-23 local, summed over the range), weekday (Mon-Sun, summed).
+  - `metrics`: visitors, pageviews, sessions, bounce_rate (% of visits with one pageview), avg_visit_s, events
+    (custom events); default [visitors, pageviews]. `order_by` one of them (rows descending); `limit` up to 1000.
+  - `filters`: AND-ed `[{dim, op?, value | values}]`, op eq (default) | neq | in | contains | prefix (case-sensitive);
+    `""` = none; `{"country": "DE"}` is shorthand for eq. `channel` takes eq/in with channel names (not Direct).
+  - Semantics: a filter matches single hits; visitors = distinct visitors with a matching pageview; sessions,
+    bounce_rate and avg_visit_s describe the whole visits that contain a matching pageview. A referrer or channel
+    filter therefore matches the landing hit (inner pages carry no referrer), and entry_page/exit_page are visit-level:
+    `{"group_by": "path", "filters": {"entry_page": "/"}}` = pages read in visits that started on the home page.
+  - Answers: `totals` for the filtered range, `rows` (named by the group), `distinct_keys`, `notes`.
+  - Not expressible: order inside a visit ("the page after X"), per-visit counts of a subset of pages, sums of a
+    number inside props, anything across days for one reader. Use `raw_export` for those.
+- `raw_export {site?, period?|from+to, format?}` (the escape hatch): every stored event, one file per local day:
+  `GET <base>/_a/api/v1/raw/<site>/<YYYY-MM-DD>.parquet` (or `.ndjson.gz`, `.ndjson`) with
+  `Authorization: Bearer <token>`. Needs a token with the **raw** scope (`npx humble token create --raw`; the owner
+  decides: these are per-visit rows). A read token gets `forbidden_scope`. The tool returns the URLs and this recipe:
+
+      INSTALL httpfs; LOAD httpfs;
+      CREATE OR REPLACE SECRET humble (TYPE http, EXTRA_HTTP_HEADERS MAP {'Authorization': 'Bearer <token>'},
+        SCOPE '<base>/_a/api/v1/raw/');
+      SET force_download = true;
+      CREATE OR REPLACE TABLE events AS SELECT * FROM read_parquet([strftime(d, '<base>/_a/api/v1/raw/<site>/%Y-%m-%d.parquet')
+        for d in range(DATE '2026-10-01', DATE '2026-10-31' + 1, INTERVAL 1 DAY)]);
+
+  (`force_download` makes it one GET per file; pandas: `pd.read_parquet(url, storage_options={"Authorization":
+  "Bearer <token>"})`, or curl the files and read them locally.) Columns (empty = null): `time` (UTC timestamp),
+  `local_time` (wall clock in the site's tz), `type` (pageview | event), `visitor` (rotates every UTC day: never
+  join readers across days), `session` (the core's visits: 30 minutes of inactivity end one), `channel` (the hit's
+  channel when it has a referrer or utm_medium, else null; a visit's channel = its first non-null one, none = Direct),
+  `path`, `host`, `ref_host`, `ref_path`, `country`, `city`, `os`, `os_version`, `browser`, `browser_version`, `device`,
+  `utm_medium`, `utm_source`, `utm_campaign`, `utm_content`, `utm_term`, `event_name`, `props` (JSON text:
+  `json_extract_string(props, '$.plan')`). The same totals as the tools: visitors = `count(DISTINCT visitor)` over
+  pageviews per day; a visit bounces when it has one pageview. Days after today are refused (400); empty days are
+  empty files. Each file is one request; a year is 365 small files.
 Every answer names `site` and `tz`; dates are local dates, and times (`as_of`, `from`, `to`) are local times with the
 site's UTC offset. Errors: a tool result with `isError: true` and `{code, message, hint, valid_values}`.
 
@@ -90,5 +126,7 @@ site's UTC offset. Errors: a tool result with `isError: true` and `{code, messag
 
 ## Keys
 - Owner key: admin (`.humble/keys.json` → `owner`); it opens the dashboard as `#token=<key>`. Agents never need it.
-- Read token (`hb_ro_…`): what agents use. It opens the MCP and the aggregate API (`/_a/api/v1/overview|list|realtime|sites|config`), nothing raw. `npx humble token list` (ids only, never secrets) | `create --name N`
+- Read token (`hb_ro_…`): what agents use. It opens the MCP and the aggregate API (`/_a/api/v1/overview|list|realtime|sites|config`), nothing raw.
+- Raw token (`npx humble token create --raw`): a read token that also opens the raw day files (`raw_export`). Only
+  the owner creates one; ask for it when `query` cannot answer, and say why. `npx humble token list` (ids and scopes, never secrets) | `create --name N [--raw]`
   (shows the new token once) | `revoke <id>` (stops working within a minute).

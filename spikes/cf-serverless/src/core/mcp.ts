@@ -14,6 +14,7 @@ import { DIMS, LIST_DIMS, FILTER_DIMS, LINK_DIMS, PERIODS as V1_PERIODS, MAX_DAY
 import { CHANNELS } from "./channels.ts";
 import type { Query } from "./engine.ts";
 import { offsetMs } from "./tz.ts";
+import { QUERY_TOOL, RAW_TOOL, runQueryTool, runRawTool } from "./agentq.ts";
 
 export const MCP_VERSION = "0.5.0";
 const PROTOCOLS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
@@ -39,9 +40,16 @@ export interface AgentBackend {
   overview(site: string, q: V1Query, nowUs: number): Promise<Overview & { dropped?: { today: Drops; period: Drops } }>;
   list(site: string, q: V1Query, dim: ListDim, limit: number, search: string, channel: string | null, nowUs: number): Promise<ListPage>;
   realtime(site: string, nowUs: number): Promise<Realtime>;
-  /** raw core queries (export_day) answered in one storage request */
+  /** raw core queries (export_day, query) answered in one storage request */
   query(site: string, qs: Query[]): Promise<any[][]>;
+  /** the site's first local date with data (period "all" of query / raw_export) */
+  first?(site: string): Promise<string | null>;
+  /** the API base the raw day files hang off, e.g. https://blog.example.com/_a (raw_export) */
+  apiBase?: string;
 }
+export type Args = Record<string, unknown>;
+export type ToolErrorT = typeof ToolError;
+export type RangeArgFn = (a: Args) => V1Query;
 
 /** bot hits dropped before storage, by reason (ua, nojs, asn) and total; CF adapter */
 export type Drops = Record<string, number>;
@@ -76,18 +84,19 @@ export const TOOLS = [
       limit: { type: "integer", minimum: 1, maximum: 100, default: 10 }, search: { type: "string", description: "case-insensitive substring of the key" } } }, annotations: { readOnlyHint: true } },
   { name: "realtime", title: "Reading now", description: "Visitors in the last 5 minutes and the pages they read.",
     inputSchema: { type: "object", properties: { site: siteProp } }, annotations: { readOnlyHint: true } },
-  { name: "export_day", title: "Export one day", description: "Everything about one local day as format humble-day/1: totals, 24 hourly buckets, and every list (path, entry/exit page, referrer, UTM source/medium/campaign/term/content, country, city, browser and version, OS and version, device, host, event) up to `limit` rows each. For archiving or your own analysis. (Raw events per day need the owner key: GET /api/v1/export?day=.)",
+  { name: "export_day", title: "Export one day", description: "Everything about one local day as format humble-day/1: totals, 24 hourly buckets, and every list (path, entry/exit page, referrer, UTM source/medium/campaign/term/content, country, city, browser and version, OS and version, device, host, event) up to `limit` rows each. For archiving or your own analysis. (Raw events: the raw_export tool.)",
     inputSchema: { type: "object", properties: { site: siteProp, date: { type: "string", description: "local date YYYY-MM-DD in the site's time zone; default: yesterday" },
       limit: { type: "integer", minimum: 1, maximum: 1000, default: 100 } } }, annotations: { readOnlyHint: true } },
+  QUERY_TOOL,
+  RAW_TOOL,
 ];
 
 const INSTRUCTIONS = "humble: cookieless web analytics for this install's sites (read-only). Start with `sites` if unsure of the hostname, then `overview` " +
   "(it always includes the previous period). Rules: compare before concluding; with under ~50 visitors a percentage change is noise, say so; " +
-  "known bots are already excluded, visitors are counted per day (a person on two days counts twice in a 7-day total); all dates are local to the site's tz.";
+  "known bots are already excluded, visitors are counted per day (a person on two days counts twice in a 7-day total); all dates are local to the site's tz. " +
+  "For a slice the fixed tools lack, use `query` (any dimension, filters, time buckets); for questions about sequences or per-visit logic, `raw_export` (needs a raw-scope token).";
 
 // ----------------------------------------------------------------------------------------- arguments
-
-type Args = Record<string, unknown>;
 
 function siteArg(a: Args, b: AgentBackend): string {
   const s = a.site;
@@ -186,7 +195,7 @@ function smallNote(cur: number, prev: number): string[] {
 
 // -------------------------------------------------------------------------------------------- calls
 
-export async function callTool(name: string, a: Args, b: AgentBackend): Promise<unknown> {
+export async function callTool(name: string, a: Args, b: AgentBackend, role: Role = "read"): Promise<unknown> {
   const now = b.nowUs();
   if (name === "sites") {
     return { tz: b.tz, today: localDate(now, b.tz), default_site: b.sites.length === 1 ? b.sites[0] : null,
@@ -243,6 +252,8 @@ export async function callTool(name: string, a: Args, b: AgentBackend): Promise<
     return { site, tz: b.tz, as_of: localIso(now, b.tz), window_minutes: 5, visitors: r.visitors, pages: r.pages.map((x: AnyRow) => ({ path: x.key, ...(x.title ? { title: x.title } : {}), visitors: x.visitors })) };
   }
   if (name === "export_day") return exportDay(siteArg(a, b), a, b, now);
+  if (name === "query") return runQueryTool(siteArg(a, b), a, b, now, ToolError, (x) => rangeArg(x, []));
+  if (name === "raw_export") return runRawTool(siteArg(a, b), a, b, now, role, ToolError, (x) => rangeArg(x, []));
   throw new ToolError("unknown_tool", `No tool ${JSON.stringify(name)}.`, "Call tools/list.", TOOLS.map((t) => t.name));
 }
 
@@ -286,7 +297,8 @@ const cors = { "access-control-allow-origin": "*", "access-control-allow-headers
 const out = (v: unknown, status = 200) => new Response(v === null ? null : JSON.stringify(v), { status, headers: { ...(v === null ? {} : { "content-type": "application/json" }), "cache-control": "no-store", ...cors } });
 
 /** who may call tools: "owner", "read", or null (no or bad token); called only for tools/call */
-export type Auth = () => Promise<"owner" | "read" | null>;
+export type Role = "owner" | "read" | "raw";
+export type Auth = () => Promise<Role | null>;
 
 /** POST /api/mcp: one JSON-RPC message (or a batch). Answers JSON, never SSE; no sessions. */
 export async function handleMcp(req: Request, auth: Auth, backend: () => AgentBackend): Promise<Response> {
@@ -338,7 +350,7 @@ async function one(m: Rpc, auth: Auth, backend: () => AgentBackend): Promise<unk
       if (!role) return toolResult(id, new ToolError("unauthorized", "This MCP endpoint needs a read token.", "Send Authorization: Bearer <read token> (or ?key=<read token>). Create one with `npx humble token create`; the installer registers it with Claude Code."), true);
       if (typeof args !== "object" || Array.isArray(args)) return toolResult(id, new ToolError("bad_argument", "arguments must be an object.", "Example: {\"period\": \"7d\"}."), true);
       try {
-        return toolResult(id, await callTool(name, args, backend()), false);
+        return toolResult(id, await callTool(name, args, backend(), role), false);
       } catch (e) {
         if (e instanceof ToolError) return toolResult(id, e, true);
         return toolResult(id, new ToolError("internal", String((e as Error)?.message ?? e).slice(0, 300), "Retry once; if it persists, check the Worker logs."), true);
