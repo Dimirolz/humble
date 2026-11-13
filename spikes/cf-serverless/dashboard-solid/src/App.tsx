@@ -166,9 +166,11 @@ export function App() {
   /** the site switcher: same period, no filters (they name another site's pages) */
   const pickSite = (s: string) => {
     const sites = cfg()?.sites ?? [];
-    api.setSite?.(s === sites[0] ? "" : s);
+    // the site this address shows without ?site= (the Worker's rule: a site's own origin, else the first site)
+    const home = sites.includes(location.hostname) ? location.hostname : sites[0];
+    api.setSite?.(s === home ? "" : s);
     const u = new URLSearchParams(location.search);
-    if (s === sites[0]) u.delete("site"); else u.set("site", s);
+    if (s === home) u.delete("site"); else u.set("site", s);
     history.replaceState(null, "", location.pathname + "?" + u);
     setCfg({ ...cfg()!, site: s });
     setRt(undefined);

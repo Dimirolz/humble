@@ -114,6 +114,19 @@ type Drops = { total: number; ua?: number; nojs?: number; asn?: number }
   network), for today and for the period. It rides outside the etag, on `same` answers too.
 - **Link lists**: `list` also takes `dim: "outbound" | "download"` (custom events "Outbound Link: Click" /
   "File Download", key = the `url` prop, ordered by events). Not in the overview; no filter on them yet (M6).
+  The dashboard shows them as the Events card's "Outbound" / "Downloads" tabs, only when the period's event list has
+  that event; a row opens the URL (http/https only) instead of filtering.
+- **First run**: the overview's `config.no_data_yet`; the adapter keeps it on the overview it caches (`Overview.no_data_yet`),
+  so each site in the switcher has its own first-run state.
+
+## Who may call what (v0.4.1 rule, v0.5 routes)
+| route | none (public off) | none (public on) | read token | owner |
+|---|---|---|---|---|
+| `GET /api/v1/config`, `GET /api/v1/sites`, `POST /api/v1/overview`, `POST /api/v1/list`, `GET /api/v1/realtime` | 401 | 200 | 200 | 200 |
+| `GET /api/v1/export?day=` (raw events) | 401 | 401 | 401 | 200 |
+| `POST /api/mcp` tools/call | tool error `unauthorized` | same | 200 | 200 |
+| raw: `/api/o/*`, manifest, bundle, read, fx, query, `/api/config`, `/api/realtime`, admin | 401 | 401 | 401 | 200 |
+| `POST /api/event`, `GET /api/health` | open | open | open | open |
 
 ## Size
 `overview` at 1M (30 days) is ~14 KB of JSON before compression (~4 KB gzip). Series for 30 days carry 6

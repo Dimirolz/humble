@@ -4,7 +4,8 @@ What a user and their agent can count on, on **every** platform humble runs on: 
 next, a self-hosted Rust server later. One page, so that each adapter implements the same experience. Parts marked
 **[platform]** differ per platform; everything else is identical. Implemented for Cloudflare in `cli/humble.mjs`
 (installer), `src/core/mcp.ts` (MCP, platform-neutral), `src/adapters/cloudflare/agent.ts` (keys and routes on CF),
-`dashboard-solid/src/parts/FirstRun.tsx` (first run).
+`dashboard-solid/src/parts/FirstRun.tsx` (first run); merged API of v0.5 (periods, sites, channels,
+lists, titles, bot counters, link lists, raw export).
 
 ## Shape
 - humble runs in the **owner's own account**. There are no user accounts and no humble-hosted service.
@@ -25,6 +26,7 @@ npx humble status | link | snippet [host] [--patch FILE] | token list|create|rev
 - **Same flags everywhere:** `--yes` (no questions), `--json` (one JSON object on stdout, progress on stderr),
   `--dir PATH`. For init: `--site`, `--tz` (default: the machine's zone), `--patch FILE`, `--no-patch`,
   `--agent auto|claude|none`, `--wait S` / `--no-wait`, `--local` (a trial on localhost), `--deploy` (local trial to live).
+  Snippet opt-ins for `init`, `add-site` and `snippet`: `--outbound`, `--files` (and `--no-outbound`, `--no-files`).
 - **Exit codes:** 0 ok; 2 an argument or answer is missing; 3 a prerequisite is missing (login); 4 a step failed;
   5 no first view in time. Errors are `{code, message, hint, valid_values?}` in the JSON's `error`.
 - **Idempotent:** every command can be re-run. Keys, the read token and the patched file are kept. A re-run
@@ -39,11 +41,12 @@ npx humble status | link | snippet [host] [--patch FILE] | token list|create|rev
 `humble.json`, in the folder the install was made from (the blog repo is fine), with no secrets, safe to commit:
 ```json
 { "version": 1, "platform": "cloudflare", "name": "humble", "tz": "Europe/Berlin", "public": false, "mode": "deploy",
-  "sites": [{ "site": "blog.example.com", "route": "zone", "zone": "example.com", "patched_file": "src/layouts/Base.astro" }],
+  "sites": [{ "site": "blog.example.com", "route": "zone", "zone": "example.com", "patched_file": "src/layouts/Base.astro", "outbound": true }],
   "cloudflare": { "account_id": "…", "workers_dev": "https://humble.acct.workers.dev" } }
 ```
 - Shared keys: `version`, `platform`, `name`, `tz` (IANA; all days are local days in it), `public` (dashboard
-  readable without a key), `sites[].site`, `sites[].patched_file`.
+  readable without a key), `sites[].site`, `sites[].patched_file`, `sites[].outbound` / `sites[].files` (the snippet's
+  opt-ins). The order of `sites` is the dashboard switcher's order; the first is the default.
 - **[platform]** `sites[].route` and the platform block (`cloudflare: {account_id, workers_dev}`).
 - `.humble/` holds what must not be committed and ignores itself: `keys.json` (mode 600), the generated deploy
   folder, logs and the local trial's data.
@@ -52,7 +55,7 @@ npx humble status | link | snippet [host] [--patch FILE] | token list|create|rev
 | key | form | can | where |
 |---|---|---|---|
 | owner key | `hb_owner_<32 base64url>` | everything: dashboard, tokens, admin endpoints | `.humble/keys.json` `owner`; **[platform]** stored as a secret (CF: `DASHBOARD_TOKEN`) |
-| read token | `hb_ro_<id8>_<32 alnum>` | the dashboard API v1 and the MCP tools, read-only; no raw data endpoints, no admin | `.humble/keys.json` `read`; any number, each revocable |
+| read token | `hb_ro_<id8>_<32 alnum>` | the dashboard API v1 aggregates (config, sites, overview, list, realtime) and the MCP tools, read-only; no raw data (not `export`), no admin | `.humble/keys.json` `read`; any number, each revocable |
 
 - Read tokens are stored as SHA-256 hashes, created through `POST /_a/api/tokens` (the token is shown once),
   listed through `GET` (ids, names, created, last_used, revoked; never the secret), and revoked through
@@ -66,9 +69,11 @@ npx humble status | link | snippet [host] [--patch FILE] | token list|create|rev
 | URL | what | auth |
 |---|---|---|
 | `<base>` | the dashboard (`?site=` picks a site; default: the site whose domain it is on, else the first) | owner key or read token (none if `public`) |
-| `<base>script.js` | the tracker (~0.6 KB gz) | none |
+| `<base>script.js` | the tracker (0.7 KB gz) | none |
+| `<base>links.js` | outbound/download clicks, loaded by the tracker only with `data-outbound` / `data-files` (0.5 KB gz) | none |
 | `<base>api/event` | ingest (POST from the tracker) | none |
-| `<base>api/v1/*` | the dashboard API (dashboard-solid/CONTRACT.md) | owner or read |
+| `<base>api/v1/config\|sites\|overview\|list\|realtime` | the dashboard API, aggregates only (dashboard-solid/CONTRACT.md) | owner or read (none if `public`) |
+| `<base>api/v1/export?day=` | one local day's raw events, NDJSON (section 8) | owner only, also when `public` |
 | `<base>api/mcp` | MCP (section 7) | read or owner for tools; none for initialize / tools/list |
 | `<base>api/auth` | `{role, sites, tz}` for the key sent | the key |
 | `<base>api/tokens[/<id>]` | read tokens | owner |
@@ -82,7 +87,11 @@ npx humble status | link | snippet [host] [--patch FILE] | token list|create|rev
 - One line before `</head>` on every page. `src` is root-relative when the dashboard shares the blog's domain,
   else absolute (`https://humble.acct.workers.dev/_a/script.js`).
 - `data-site` is the hostname as configured. Optional attributes: `data-dnt` (respect DNT/GPC), `data-api`,
-  `data-allow-local` (count localhost; only the local trial's snippet carries it).
+  `data-allow-local` (count localhost; only the local trial's snippet carries it), `data-outbound` (clicks on links
+  to other hosts, event "Outbound Link: Click" `{url}`), `data-files` (downloads of pdf/zip/…, event "File Download"
+  `{url}`). The two opt-ins cost one request per counted click; the installer adds them with `--outbound` / `--files`.
+- A browser can opt out of being counted: `localStorage.humble_ignore = 1` on the site's origin (the dashboard's
+  "Don't count this browser" sets it when it is served from the site's own domain).
 - `init --patch FILE` (or interactively, the best `</head>` file found) inserts it. A re-run reports `present`,
   or replaces an older humble line for the same site (`updated`, e.g. after moving from the local trial to live).
 - The same snippet on every platform. Only the `src` host differs **[platform]**.
@@ -95,12 +104,18 @@ place of the usual empty banner (which stays for a quiet period of a site that h
   to "**First view counted** /path" when the first view arrives. The header's "reading now" changes in the same
   frame, and 1.5 s later the normal overview replaces the block;
 - "**Connect your agent**": `npx humble connect`, the MCP URL, and the `llms.txt` link.
+- When this browser is set not to be counted (the footer's "Don't count this browser"), the block says so and offers
+  "Count it again", since the owner's own visit would never arrive.
+- With several sites, the header's site switcher picks the site; each site that has never logged a view shows its own
+  first-run block (`add-site` then opening its dashboard is the same flow as the first site).
 The installer prints the same three things and then waits for the first view itself (interactive mode).
 
 ## 7. How an agent connects
 - **MCP**, streamable HTTP, stateless, answers are JSON (no SSE, no session id): `POST <base>api/mcp`.
-- Tools (read-only): `sites`, `overview` (always with the previous period and the change), `list`, `realtime`,
-  `export_day`. Answers are small named JSON (no positional arrays, lists capped at 10 by default). Every answer
+- Tools (read-only): `sites`, `overview` (always with the previous period and the change, top channels, `bots_dropped`),
+  `list` (every list dim incl. `channel`, UTM fields, `city`, versions, `host`, `outbound`, `download`; `channel` for one
+  channel's parts), `realtime`, `export_day`. Ranges: `period` today|yesterday|7d|30d|90d|12mo|all, or `from`/`to`
+  local dates, plus `granularity`. Answers are small named JSON (no positional arrays, lists capped at 10 by default). Every answer
   names `site` and `tz`, and the dates are resolved into local `from`/`to`. Tool errors are `isError` results with
   `{code, message, hint, valid_values}`. `initialize`, `tools/list` and `ping` never touch storage.
 - `init`/`connect` register it with Claude Code (`claude mcp add --transport http --scope user humble <url>
@@ -117,13 +132,15 @@ The installer prints the same three things and then waits for the first view its
 - **One day, aggregated** (MCP `export_day`; format `humble-day/1`):
   `{format, site, tz, date, from, to, complete, totals{visitors,pageviews,sessions,bounce_rate_pct,avg_visit_s,events},
   hours[24]{hour,visitors,pageviews}, lists{<dim>: [{key,visitors,pageviews,events}]}, distinct_keys{<dim>: n}, truncated}`.
+  `lists` has every filterable dim: path, entry_page, exit_page, ref_host, utm_source, country, browser, os, device,
+  event_name, host, utm_medium, utm_campaign, utm_term, utm_content, city, browser_version, os_version.
   `from`/`to` are local times with the UTC offset; `complete` is false for today.
-- **One day, raw** (`GET <base>api/v1/export?day=YYYY-MM-DD`, owner key; built by the v0.5 dash track): NDJSON,
-  one event per line. The fields this contract asks for are `ts` (local ISO time with offset), `type`
-  (`pageview`|`event`), `path`, `host`, `ref_host`, `ref_path`, `utm_source`, `utm_medium`, `utm_campaign`,
-  `utm_content`, `utm_term`, `country`, `city`, `browser`, `browser_version`, `os`, `os_version`, `device`,
-  `event`, `props` (JSON), `visitor` (the day's visitor hash, hex, which rotates daily; not a person id). Empty
-  strings are omitted.
+- **One day, raw** (`GET <base>api/v1/export?day=YYYY-MM-DD[&site=]`, owner key only; `src/core/export.ts`): NDJSON,
+  one event per line, in time order, decoded from the stored records. Fields: `t` (UTC ISO time), `ts` (µs since the
+  epoch), `type` (`pageview`|`event`), `visitor` (the day's visitor hash, hex, which rotates daily; not a person id),
+  then the non-empty ones of `path`, `host`, `ref_host`, `ref_path`, `country`, `city`, `os`, `os_version`, `browser`,
+  `browser_version`, `device`, `utm_medium`, `utm_source`, `utm_campaign`, `utm_content`, `utm_term`, `event_name`,
+  `props` (a JSON string). Page titles are not in it (they are a side table, see the API).
 - Both are the same on every platform, so a user can move between adapters by re-importing raw days.
 
 ## Platform differences (summary)

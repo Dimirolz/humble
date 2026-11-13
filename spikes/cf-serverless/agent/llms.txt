@@ -21,7 +21,12 @@ in `.humble/`, which ignores itself.
   Its snippet points at localhost and carries `data-allow-local`: do not ship that to the live site. Later,
   `npx humble init --deploy --yes --json` moves the install to Cloudflare and replaces the snippet in the patched file.
   Local mode fakes the visitor's country (wrangler's test data): do not report it.
-- More sites in the same install: `npx humble add-site <hostname> --yes --json [--patch FILE]`.
+- More sites in the same install: `npx humble add-site <hostname> --yes --json [--patch FILE]`. The dashboard then
+  shows a site switcher; the MCP tools take `site`.
+- Optional, per site (init, add-site, snippet): `--outbound` counts clicks on links to other sites, `--files` counts
+  file downloads (pdf, zip, ...). They add `data-outbound` / `data-files` to the snippet. Each counted click is one
+  more request on the free plan; ask the owner before turning them on. `npx humble snippet <host> --outbound --patch FILE`
+  changes an installed snippet.
 
 The init JSON:
 - `sites[]`: `site`, `snippet` (one `<script>` line for every page, before `</head>`), `patched` (`{file, result:
@@ -40,14 +45,27 @@ After the blog with the snippet is deployed and a page was opened: `npx humble w
 optional (any protocolVersion from 2024-11-05 to 2025-11-25 is echoed); `tools/list` and `tools/call` work directly.
 Tools, all read-only:
 - `sites`: hostnames, time zone, today's local date, dashboard URLs, `default_site` (set when there is only one).
-- `overview {site?, period?: today|7d|30d, filters?: {dim: value}}`: `period {from,to}`, `compared_with {from,to}`,
-  `totals` and `previous` (visitors, pageviews, sessions, bounce_rate_pct, avg_visit_s, events), `change`
-  (`{now, before, diff, pct}`; pct is null when before is 0), `series` (per day; for today per hour, up to now
-  only), `top` (5 pages, referrers, countries with share_pct), `notes`.
-- `list {site?, dim, period?, filters?, limit? (default 10, max 100), search?}`: one ranked list with `distinct_keys`.
-  dims: path, entry_page, exit_page, ref_host, utm_source, country, browser, os, device, event_name.
+- Ranges (overview and list): `period`: today | yesterday | 7d | 30d | 90d | 12mo (from the 1st, 11 months back) |
+  all (since the first day with data); default 7d. Or a custom range `from` + `to` (local dates YYYY-MM-DD, inclusive,
+  at most 3,660 days) instead of `period`. `granularity?: hour|day|week|month` (default by length: hour for one day,
+  day up to 62 days, week up to 200, then month).
+- `overview {site?, period?|from+to, granularity?, filters?: {dim: value}}`: `period {name,from,to,days,granularity}`,
+  `compared_with {from,to}`, `totals` and `previous` (visitors, pageviews, sessions, bounce_rate_pct, avg_visit_s,
+  events), `change` (`{now, before, diff, pct}`; pct is null when before is 0), `series` (keyed hour/date/week/month;
+  today only up to now), `top` (5 pages with titles, channels, referrers, countries with share_pct), `bots_dropped`
+  (hits not counted, by reason: ua, nojs, asn; for the period and today), `notes`.
+- `list {site?, dim, period?|from+to, filters?, channel?, limit? (default 10, max 100), search?}`: one ranked list
+  with `distinct_keys`. dims: path, entry_page, exit_page, ref_host, channel, utm_source, utm_medium, utm_campaign,
+  utm_term, utm_content, country, city, browser, browser_version, os, os_version, device, host, event_name,
+  outbound (clicked outbound URLs), download (downloaded file URLs). Paths carry the page `title` when known.
+  `channel` (with dim channel): that channel's referrer hosts and utm_mediums (`via` says which).
+  Filters take every dim except channel, outbound and download.
+  One call answers "where did my visitors come from in the last 90 days, by channel":
+  `list {"dim": "channel", "period": "90d"}`.
 - `realtime {site?}`: visitors in the last 5 minutes and their pages.
-- `export_day {site?, date?: YYYY-MM-DD (default yesterday), limit?}`: one local day, format humble-day/1.
+- `export_day {site?, date?: YYYY-MM-DD (default yesterday), limit?}`: one local day, format humble-day/1 (totals,
+  24 hours, every filterable list). The raw events of a day (NDJSON) are `GET <base>/_a/api/v1/export?day=` with the
+  owner key only; a read token cannot fetch them.
 Every answer names `site` and `tz`; dates are local dates, and times (`as_of`, `from`, `to`) are local times with the
 site's UTC offset. Errors: a tool result with `isError: true` and `{code, message, hint, valid_values}`.
 
@@ -57,9 +75,12 @@ site's UTC offset. Errors: a tool result with `isError: true` and `{code, messag
 - Visitors are counted per day (no cookies): a reader on 3 days counts 3 times in a 7-day total.
 - Known bots are dropped at ingest; a spike from one referrer or one country at odd hours may still be automated.
 - Referrer `(none)` is direct traffic, apps, and private links. Countries are ISO codes.
+- Channels: a reader who came from two channels on one day counts in both, so channels can add up to more than the
+  visitors; Direct is the remainder (visitors minus the other channels).
+- `bots_dropped` are hits humble refused (bot user agents, no JavaScript, cloud networks); they are not in any number.
 - "today" runs from local midnight; its comparison stops at the same time of day yesterday.
 
 ## Keys
 - Owner key: admin (`.humble/keys.json` → `owner`); it opens the dashboard as `#token=<key>`. Agents never need it.
-- Read token (`hb_ro_…`): what agents use. `npx humble token list` (ids only, never secrets) | `create --name N`
+- Read token (`hb_ro_…`): what agents use. It opens the MCP and the aggregate API (`/_a/api/v1/overview|list|realtime|sites|config`), nothing raw. `npx humble token list` (ids only, never secrets) | `create --name N`
   (shows the new token once) | `revoke <id>` (stops working within a minute).

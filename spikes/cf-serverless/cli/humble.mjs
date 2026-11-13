@@ -22,7 +22,7 @@ const STATE = ".humble";
 
 // ------------------------------------------------------------------------------------------- args
 
-const BOOL = new Set(["json", "yes", "local", "deploy", "public", "no-patch", "no-wait", "print", "dry-run", "help"]);
+const BOOL = new Set(["json", "yes", "local", "deploy", "public", "no-patch", "no-wait", "print", "dry-run", "help", "outbound", "files", "no-outbound", "no-files"]);
 const argv = process.argv.slice(2);
 const cmd = argv[0] && !argv[0].startsWith("-") ? argv[0] : "help";
 const pos = [];
@@ -145,7 +145,18 @@ function dashboardUrl(c, site, key) {
 function snippetFor(c, site) {
   const b = baseFor(c, site);
   const src = new URL(b).hostname === site ? "/_a/script.js" : b + "script.js";
-  return `<script defer src="${src}" data-site="${site}"${c.mode === "local" ? " data-allow-local" : ""}></script>`;
+  const s = c.sites.find((x) => x.site === site) ?? {};
+  // opt-ins (v0.5): outbound-link clicks and file downloads load tracker/links.js (455 B gz); each click is one more request
+  const opt = (s.outbound ? " data-outbound" : "") + (s.files ? " data-files" : "");
+  return `<script defer src="${src}" data-site="${site}"${opt}${c.mode === "local" ? " data-allow-local" : ""}></script>`;
+}
+/** --outbound / --files (and --no-…) change a site's snippet opt-ins; kept in humble.json */
+function applyOptIns(entry) {
+  if (!entry) return;
+  for (const [flag, key] of [["outbound", "outbound"], ["files", "files"]]) {
+    if (flags[flag]) entry[key] = true;
+    if (flags["no-" + flag]) delete entry[key];
+  }
 }
 
 async function api(c, path, { key, method = "GET", body, site } = {}) {
@@ -505,9 +516,10 @@ async function setupInstall({ adding } = {}) {
 async function snippetStep(c, sites) {
   const out = [];
   for (const site of sites) {
+    const entry = c.sites.find((x) => x.site === site);
+    applyOptIns(entry);
     const snippet = snippetFor(c, site);
     const row = { site, snippet, patched: null };
-    const entry = c.sites.find((x) => x.site === site);
     let file = typeof flags.patch === "string" ? flags.patch : entry?.patched_file && existsSync(resolve(DIR, entry.patched_file)) ? entry.patched_file : null;
     out.push(row);
     if (flags["no-patch"]) continue;
@@ -670,6 +682,10 @@ function cmdLink() {
 function cmdSnippet() {
   const c = need();
   const site = pos[0] ? normHost(pos[0]) : c.sites[0].site;
+  const entry = c.sites.find((x) => x.site === site);
+  if (!entry) fail(2, "unknown_site", `${site} is not in this install.`, `npx humble add-site ${site}`, c.sites.map((s) => s.site));
+  applyOptIns(entry);
+  saveConfig(c);
   const sn = snippetFor(c, site);
   if (typeof flags.patch === "string") result.patched = { file: flags.patch, result: patchFile(flags.patch, sn, site) };
   if (!JSON_OUT) say(result.patched ? `${result.patched.result === "present" ? "already in" : "added to"} ${flags.patch}` : sn);
@@ -694,6 +710,8 @@ const HELP = `humble ${VERSION}: cookieless analytics in your own Cloudflare acc
 
 init flags: --site H  --tz Zone  --name humble  --route auto|zone|workers-dev  --account ID  --public
             --patch FILE | --no-patch  --agent auto|claude|none  --wait S | --no-wait  --local [--port 8787] | --deploy  --dry-run
+snippet opt-ins (init, add-site, snippet): --outbound (count clicks on links to other sites)  --files (count file downloads)
+            --no-outbound | --no-files (turn off); each counted click is one more request
 every command: --yes (no questions)  --json (one JSON object on stdout)  --dir PATH (the install folder, default .)
 Exit codes: 0 ok, 2 needs an argument, 3 missing prerequisite (login), 4 a step failed, 5 no first view in time.
 Contract: docs/INSTALL-CONTRACT.md · for agents: llms.txt next to the dashboard (/_a/llms.txt)`;
