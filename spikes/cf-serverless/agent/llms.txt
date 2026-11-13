@@ -34,7 +34,7 @@ the folder above it, or the keys get served).
 
 The init JSON:
 - `sites[]`: `site`, `snippet` (one `<script>` line for every page, before `</head>`), `patched` (`{file, result:
-  patched|updated|present}`), `dashboard` (URL without a key) and `owner_link` (the owner's dashboard with the owner
+  patched|updated|present}`; with several `--patch` files, `patched` is the first and `patched_files` lists all), `dashboard` (URL without a key) and `owner_link` (the owner's dashboard with the owner
   key in the `#token=` fragment: give it to the owner privately as a link; never paste it anywhere public).
 - `mcp.url` (the MCP endpoint; `<base>` is that URL without `api/mcp`), `mcp.read_token` (read-only),
   `mcp.registered` (Claude Code at user scope, if `claude` is on PATH; `null` from add-site, which does not register
@@ -45,7 +45,8 @@ The init JSON:
 Then start `npx humble wait --timeout 120 --json` and open a page of the blog with the snippet (before or during the
 wait; exit 0 = the first view is counted; `first_view: {site, path, after_s}`). Open it in a real browser: curl,
 empty or non-browser user agents, headless browsers (`HeadlessChrome`) and hits without JavaScript are dropped as
-bots by design (counted in `dropped`, never as views).
+bots by design (counted in `dropped`, never as views). On a machine without a display, a headless Chrome with an
+ordinary Chrome user agent (`--user-agent=...`) counts like a real one.
 
 ## Read the numbers (MCP)
 `POST <base>/_a/api/mcp`: streamable HTTP, but stateless and JSON-only (no SSE, no session id). Send
@@ -78,7 +79,8 @@ Tools (all read-only except `annotate`):
     browser(_version), os(_version), device, host, event_name, props) or a time bucket: hour (ranges up to 31 days),
     day, week (Mon-Sun), month, hour_of_day (0-23 local, summed over the range), weekday (Mon-Sun, summed).
   - `metrics`: visitors, pageviews, sessions, bounce_rate (% of visits with one pageview), avg_visit_s, events
-    (custom events); default [visitors, pageviews]. `order_by` one of them (rows descending); `limit` up to 1000.
+    (custom events); default [visitors, pageviews]. `order_by` one of them (rows descending; time buckets
+    stay in time order: sort them yourself); `limit` up to 1000.
   - `filters`: AND-ed `[{dim, op?, value | values}]`, op eq (default) | neq | in | contains | prefix (case-sensitive);
     `""` = none; `{"country": "DE"}` is shorthand for eq. `channel` takes eq/in with channel names (not Direct).
   - Semantics: a filter matches single hits; visitors = distinct visitors with a matching pageview; sessions,
@@ -111,7 +113,8 @@ Tools (all read-only except `annotate`):
   `utm_medium`, `utm_source`, `utm_campaign`, `utm_content`, `utm_term`, `event_name`, `props` (JSON text:
   `json_extract_string(props, '$.plan')`). The same totals as the tools: visitors = `count(DISTINCT visitor)` over
   pageviews per day; a visit bounces when it has one pageview. Days after today are refused (400); empty days are
-  empty files. Each file is one request; a year is 365 small files.
+  empty files. Each file is one request; a year is 365 small files. The URLs carry the Worker's own origin; if you
+  reach the Worker through another host (a proxy, a local tunnel), keep the path and use your base.
 - `annotations {site?, from?, to?}` (default: the last 90 days): the notes on the site's timeline, each `{id, date,
   time?, text, url?, author, by: owner|agent, visibility: private|public}`. The `overview` answer also lists the
   period's notes as `annotations`.
@@ -131,6 +134,8 @@ site's UTC offset. Errors: a tool result with `isError: true` and `{code, messag
 - List rows carry their key as `key`, except `path` rows (`path`, with `title`) and link rows (`url`).
 - Known bots are dropped at ingest; a spike from one referrer or one country at odd hours may still be automated.
 - Referrer `(none)` is direct traffic, apps, and private links. Countries are ISO codes.
+- Channels come from the referrer host or utm_medium (e.g. news.ycombinator.com, reddit.com, x.com count as Social);
+  `list {"dim": "channel", "channel": "Social"}` shows which hosts and mediums made up a channel.
 - Channels: a reader who came from two channels on one day counts in both, so channels can add up to more than the
   visitors; Direct is the remainder (visitors minus the other channels).
 - `bots_dropped` are hits humble refused (bot user agents, no JavaScript, cloud networks); they are not in any number.

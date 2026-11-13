@@ -54,7 +54,7 @@ Full agent guide (fields, MCP, how to read the numbers): `llms.txt`, also served
 | `connect [--print]` | register the read-only MCP with Claude Code; `--print` shows the commands for Codex, Gemini CLI, VS Code, Cursor and URL-only connectors |
 | `wait [--timeout S]` | wait for the first view |
 | `status`, `link`, `snippet [host] [--patch FILE]` | health, your private dashboard link, the snippet |
-| `token list \| create [--name N] \| revoke <id>` | read-only keys for agents |
+| `token list \| create [--name N] [--scope read\|annotate\|raw\|annotate,raw] \| revoke <id>` | keys for agents. Every token reads (aggregates, MCP); `annotate` also writes private notes on the chart, `raw` also opens the raw day files (`raw_export`); grants combine |
 | `stop` | stop the local server (`--local`) |
 
 Every command takes `--yes`, `--json` and `--dir PATH` (the install folder; default the current one).
