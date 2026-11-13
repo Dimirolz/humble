@@ -362,7 +362,8 @@ export function planList(site: string, tz: string, nowUs: number, x: ListReq, fi
     return { ch: null, queries: [q], assembleWith, assemble(rows) { return assembleWith(rows); } };
   }
   if (x.dim !== "channel") {
-    return { ch: null, queries: [one(x.dim)], assembleWith: (rows) => ({ ...page(x.dim, rows[0], x.limit, x.search), range: rangeOf(r) }), assemble(rows) { return this.assembleWith(rows, null); } };
+    const dim = x.dim as Dim;
+    return { ch: null, queries: [one(dim)], assembleWith: (rows) => ({ ...page(dim, rows[0], x.limit, x.search), range: rangeOf(r) }), assemble(rows) { return this.assembleWith(rows, null); } };
   }
   const ch = channelPlan(base, r, 1, 2, 0);
   const assembleWith = (rows: any[][], extra: any[] | null): ListPage => {
