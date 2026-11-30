@@ -25,6 +25,9 @@ If you are an agent installing humble on someone's blog, follow `agent/llms.txt`
   proofs in `cli/proof/` (run.py: pty install + asciicast; browser.mjs: first-run flip). Headless Chrome's UA is
   dropped as a bot: override it when a proof needs a counted view. `claude mcp add --scope user` writes to
   `$CLAUDE_CONFIG_DIR` if set: give tests a throwaway one.
+- The installer's agent token (scope `annotate` by default, `AGENT_SCOPE` in `cli/humble.mjs`): `node
+  scripts/installer-test.mjs WORKDIR [PORT]` (the real CLI with --local; no worker needed) and
+  `python3 -I scripts/installer-mutants.py WORKDIR [PORT]`.
 
 ## Local run (no Cloudflare account; non-interactive)
 ```sh

@@ -115,7 +115,7 @@ m = await mcp(an.token, "annotate", { site: "a.test", action: "update", text: "x
 ok(m.err && m.v.error.code === "bad_argument", "mcp update without id", m.v);
 m = await mcp(owner, "annotate", { site: "a.test", date: "2026-11-08", text: "via the owner key" });
 ok(!m.err && m.v.annotation.by === "agent" && m.v.annotation.author === "agent", "mcp with the owner key writes as an agent", m.v);
-m = await mcp(an.token, "overview", { site: "a.test", period: "7d" });
+m = await mcp(an.token, "overview", { site: "a.test", from: "2026-11-05", to: "2026-11-12" });
 ok(!m.err && m.v.annotations?.length >= 2, "mcp overview lists the period's notes", m.v?.annotations);
 
 // the per-day cap
