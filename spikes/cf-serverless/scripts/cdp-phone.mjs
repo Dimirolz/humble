@@ -2,6 +2,7 @@
 // every `open`). Launches one headless Chrome, emulates an iPhone (390x844, mobile, touch, iOS UA), runs
 // the steps, optionally screenshots, and always kills Chrome.
 //   node scripts/cdp-phone.mjs CHROME_BIN '<steps json>' [screenshot.png]
+//   CDP_ARGS="--disable-blink-features=AutomationControlled": navigator.webdriver false, so the tracker counts the visit
 // steps: [["goto", url], ["click", css], ["wait", ms], ["eval", js]]
 import { spawn } from "node:child_process";
 import { mkdtempSync, readFileSync, writeFileSync, existsSync, rmSync } from "node:fs";
@@ -12,7 +13,7 @@ const [bin, stepsJson, shot] = process.argv.slice(2);
 const UA = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1";
 const dir = mkdtempSync(join(tmpdir(), "cdp-"));
 const chrome = spawn(bin, ["--headless=new", "--no-sandbox", "--remote-debugging-port=0", `--user-data-dir=${dir}`, "--no-first-run",
-  "--host-resolver-rules=MAP *.test 127.0.0.1", "--window-size=390,844", "about:blank"], { stdio: "ignore" });
+  "--host-resolver-rules=MAP *.test 127.0.0.1", "--window-size=390,844", ...(process.env.CDP_ARGS ?? "").split(" ").filter(Boolean), "about:blank"], { stdio: "ignore" });
 const kill = () => { try { chrome.kill("SIGKILL"); } catch {} rmSync(dir, { recursive: true, force: true }); };
 process.on("exit", kill);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));

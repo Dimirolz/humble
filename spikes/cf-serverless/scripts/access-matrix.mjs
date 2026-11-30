@@ -7,6 +7,8 @@
 // fetched earlier. Exit 1 on any mismatch.
 //   node scripts/access-matrix.mjs BASE_URL --public true|false --site SITE [--test-mode] [--object KEY] [--prod] [--no-agent]
 //     --prod: no test event, and compaction/migration are not called with the owner token (no writes)
+//     --prod-agent (with --prod): also the read/annotate/raw token columns on production; the tokens are revoked and
+//       the matrix's own notes (text "access-matrix…", dated 2026-01-0x) deleted at the end
 //     v0.5: a fourth column, a read token (hb_ro_*, made with the owner key and revoked at the end;
 //     not with --prod or --no-agent): it opens the v1 aggregates (public or not) and nothing else
 //     v0.5 N4: a fifth column, an annotate token (hb_an_*): read rights + the annotation writes;
@@ -24,21 +26,22 @@ const isPublic = arg("--public", "true") === "true";
 const site = arg("--site", "dimailin.com");
 const testMode = rest.includes("--test-mode");
 const prod = rest.includes("--prod");
+const prodAgent = prod && rest.includes("--prod-agent");
 const tf = arg("--token-file", "");
 const owner = (tf ? readFileSync(tf, "utf8") : process.env.TOKEN ?? "test-token").trim();
 const wrong = owner.length > 1 ? owner.slice(0, -1) + (owner.at(-1) === "x" ? "y" : "x") : "wrong";
 const UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36";
 
-async function call(method, path, body, token, extra = {}) {
+async function call(method, path, body, token, extra = {}, full = false) {
   const h = { "user-agent": UA, ...extra };
   if (token) h.authorization = "Bearer " + token;
   const r = await fetch(base + path, { method, headers: h, body: body === undefined ? undefined : typeof body === "string" ? body : JSON.stringify(body) });
   const buf = new Uint8Array(await r.arrayBuffer());
-  return { status: r.status, cc: r.headers.get("cache-control") ?? "", bytes: buf.length, text: new TextDecoder().decode(buf.subarray(0, 4000)) };
+  return { status: r.status, cc: r.headers.get("cache-control") ?? "", bytes: buf.length, text: new TextDecoder().decode(full ? buf : buf.subarray(0, 4000)) };
 }
 
 // a real object key, from the owner's manifest (empty if the site has no parts yet)
-const man = await call("GET", `/api/manifest?site=${encodeURIComponent(site)}`, undefined, owner);
+const man = await call("GET", `/api/manifest?site=${encodeURIComponent(site)}`, undefined, owner, {}, true);
 let realKey = "";
 try {
   const days = JSON.parse(man.text).days ?? [];
@@ -96,7 +99,7 @@ if (testMode) for (const t of ["bulk", "stats", "pause", "fxclear", "drop", "adv
 let fail = 0;
 const rows = [];
 let ro = null, an = null, rw = null;
-if (!prod && !rest.includes("--no-agent")) {
+if ((!prod || prodAgent) && !rest.includes("--no-agent")) {
   const mk = async (scope, prefix) => {
     const r = await call("POST", "/api/tokens", { name: "access-matrix-" + scope, scope }, owner, { "content-type": "application/json" });
     let t = null;
@@ -163,8 +166,15 @@ if (!rest.includes("--no-agent")) {
   rows.push({ route: "POST /api/mcp tools/call raw_export", kind: "raw", none: await rcell("", unauth), wrong: await rcell(wrong, unauth), owner: await rcell(owner, gives),
     read: await rcell(ro?.token ?? null, forbidden), annotate: await rcell(an?.token ?? null, forbidden), raw: await rcell(rw?.token ?? null, gives) });
 }
+// revocation is per isolate at once, elsewhere within the Worker's TOKEN_TTL_MS (60 s; src/adapters/cloudflare/agent.ts):
+// on production (many isolates) revoke all three first, wait it out, then check
+if (prodAgent) {
+  for (const t of [an, rw, ro]) if (t) t.revoked = (await call("DELETE", `/api/tokens/${t.id}`, undefined, owner)).status;
+  await new Promise((r) => setTimeout(r, 65_000));
+}
+const revoke = async (t) => t.revoked ?? (await call("DELETE", `/api/tokens/${t.id}`, undefined, owner)).status;
 if (an) {
-  const r = await call("DELETE", `/api/tokens/${an.id}`, undefined, owner);
+  const r = { status: await revoke(an) };
   if (r.status !== 200) fail++;
   const after = await call("POST", "/api/v1/annotations", { date: "2026-01-03", text: "after revoke" }, an.token, { "content-type": "application/json" });
   const ok = after.status === 401;
@@ -172,19 +182,32 @@ if (an) {
   rows.push({ route: "annotate token revoked -> POST /api/v1/annotations", kind: "write", none: "-", wrong: "-", owner: `${r.status}`, read: "-", annotate: `${after.status}${ok ? "" : " !!"}` });
 }
 if (rw) {
-  const r = await call("DELETE", `/api/tokens/${rw.id}`, undefined, owner);
+  const r = { status: await revoke(rw) };
   const after = await call("GET", `/api/v1/raw/${site}/2026-01-01.parquet`, undefined, rw.token);
   const ok = r.status === 200 && after.status === 401;
   if (!ok) fail++;
   rows.push({ route: "raw token revoked -> GET raw day", kind: "raw", none: "-", wrong: "-", owner: `${r.status}`, read: "-", raw: `${after.status}${ok ? "" : " !!"}` });
 }
 if (ro) {
-  const r = await call("DELETE", `/api/tokens/${ro.id}`, undefined, owner);
+  const r = { status: await revoke(ro) };
   if (r.status !== 200) fail++;
   const after = await call("GET", "/api/v1/config", undefined, ro.token);
   const ok = isPublic ? after.status === 200 : after.status === 401;
   if (!ok) fail++;
   rows.push({ route: "read token revoked -> GET /api/v1/config", kind: isPublic ? "public" : "owner", none: "-", wrong: "-", owner: `${r.status}`, read: `${after.status}${ok ? "" : " !!"}` });
+}
+if (prodAgent) {
+  // remove the notes this run wrote (owner and annotate token; MCP and REST)
+  const l = await call("GET", "/api/v1/annotations?from=2026-01-01&to=2026-01-05", undefined, owner);
+  let mine = [];
+  try { mine = (JSON.parse(l.text).annotations ?? []).filter((n) => /^(access-matrix|after revoke)/.test(n.text)); } catch { fail++; }
+  let del = 0;
+  for (const n of mine) if ((await call("DELETE", `/api/v1/annotations/${n.id}`, undefined, owner)).status === 200) del++;
+  const left = await call("GET", "/api/v1/annotations?from=2026-01-01&to=2026-01-05", undefined, owner);
+  const n2 = (() => { try { return JSON.parse(left.text).annotations.length; } catch { return -1; } })();
+  if (del !== mine.length || n2 !== 0) fail++;
+  const tl = await call("GET", "/api/tokens", undefined, owner);
+  rows.push({ route: `cleanup: ${del}/${mine.length} test notes deleted, ${n2} left; tokens list ${tl.status}`, kind: "owner", none: "-", wrong: "-", owner: "-" });
 }
 for (const r of rows) console.log([r.route.padEnd(70), r.kind.padEnd(6), String(r.none).padEnd(28), String(r.wrong).padEnd(28), String(r.owner).padEnd(28), String(r.read ?? "-").padEnd(28), String(r.annotate ?? "-").padEnd(28), r.raw ?? "-"].join(" "));
 console.log(JSON.stringify({ public: isPublic, testMode, routes: rows.length, realObject: !!realKey, readToken: !!ro, annotateToken: !!an, rawToken: !!rw, fail }));
