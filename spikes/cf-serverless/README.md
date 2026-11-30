@@ -453,7 +453,9 @@ and `spikes/v05-notes` merged into `spikes/v05`.
   (per-visit day files, `raw_export`) are separate grants and combine (`annotate,raw`). Neither implies the other.
   Prefix `hb_an_` if the token may annotate, else `hb_ro_`; the scope lives on the server; unknown stored values
   fail closed to read. `npx humble token create --scope read|annotate|raw|annotate,raw` (`--raw` adds raw).
-- **Installer default:** the agent token is `read`; the switch is `const AGENT_SCOPE = "read";` in `cli/humble.mjs`.
+- **Installer default:** the agent token is `annotate` (private notes, its own only; only the owner publishes;
+  Dima, 2026-11-30); the switch is `const AGENT_SCOPE = "annotate";` in `cli/humble.mjs` (`"read"`
+  for aggregates only).
 - **MCP:** 9 tools (sites, overview, list, realtime, export_day, query, raw_export, annotations, annotate).
 - **Worker:** 231.6 KiB gzip (before the merge: 192.6; v0.4.1: 171.2), 7.7% of the Free 3 MB limit. Page 31.7 KB gzip, 2 requests
   on the first screen. Runbook: `docs/CUTOVER-v05.md` (rollback re-rehearsed with notes and tokens).

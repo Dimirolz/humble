@@ -19,7 +19,7 @@ lists, titles, bot counters, link lists, raw export).
 ```
 npx humble init                     install or update; asks only for the site's hostname
 npx humble add-site <host>          one more site in the same install
-npx humble connect [--print]        register the read-only MCP with the user's agent (or print the commands)
+npx humble connect [--print]        register the MCP with the user's agent, annotate token (or print the commands)
 npx humble wait [--timeout S]       until the first view is counted
 npx humble status | link | snippet [host] [--patch FILE]... | token list|create|revoke <id> | stop
 ```
@@ -29,7 +29,7 @@ npx humble status | link | snippet [host] [--patch FILE]... | token list|create|
   Snippet opt-ins for `init`, `add-site` and `snippet`: `--outbound`, `--files` (and `--no-outbound`, `--no-files`).
 - **Exit codes:** 0 ok; 2 an argument or answer is missing; 3 a prerequisite is missing (login); 4 a step failed;
   5 no first view in time. Errors are `{code, message, hint, valid_values?}` in the JSON's `error`.
-- **Idempotent:** every command can be re-run. Keys, the read token and the patched file are kept. A re-run
+- **Idempotent:** every command can be re-run. Keys, the agent token and the patched file are kept. A re-run
   upgrades the deployed code and re-applies the config.
 - **[platform]** what `init` runs underneath. Cloudflare: `wrangler login` (wrangler's own OAuth in the browser, or
   `CLOUDFLARE_API_TOKEN`), a zone lookup (Zone:Read), `wrangler deploy --secrets-file`. Vercel and Netlify would use
@@ -55,15 +55,16 @@ npx humble status | link | snippet [host] [--patch FILE]... | token list|create|
 | key | form | can | where |
 |---|---|---|---|
 | owner key | `hb_owner_<32 base64url>` | everything: dashboard, tokens, admin endpoints | `.humble/keys.json` `owner`; **[platform]** stored as a secret (CF: `DASHBOARD_TOKEN`) |
-| read token | `hb_ro_<id8>_<32 alnum>` | the dashboard API v1 aggregates (config, sites, overview, list, realtime) and the MCP tools, read-only; no raw data (not `export`), no admin | `.humble/keys.json` `read`; any number, each revocable |
-| annotate token | `hb_an_<id8>_<32 alnum>` (scope `annotate`) | a read token that also writes annotations: `private` only, and changes only its own (v0.5 N4) | `npx humble token create --scope annotate --name <agent>`; the name labels its notes |
+| read token | `hb_ro_<id8>_<32 alnum>` | the dashboard API v1 aggregates (config, sites, overview, list, realtime) and the MCP tools, read-only; no raw data (not `export`), no admin | `npx humble token create` (`--scope read` is the default there); any number, each revocable |
+| annotate token | `hb_an_<id8>_<32 alnum>` (scope `annotate`) | a read token that also writes annotations: `private` only, and changes only its own (v0.5 N4) | **the installer's agent token** (`.humble/keys.json` `read`, named `agent`); more with `npx humble token create --scope annotate --name <agent>`; the name labels its notes |
 | raw token | `hb_ro_<id8>_<32 alnum>` (scope `raw`) | what a read token can, plus the raw day files `api/v1/raw/…` and the MCP `raw_export` (per-visit rows: the owner grants it) | `npx humble token create --scope raw`; not in `keys.json`; made on demand, revocable |
 | annotate + raw | `hb_an_<id8>_<32 alnum>` (scope `annotate,raw`) | both grants | `npx humble token create --scope annotate,raw` |
 
 Token scopes (src/core/scopes.ts): every token reads; `annotate` and `raw` are grants on top of read, given only by
 the owner key, and they combine. The scope is stored on the server (`tokens.scope`: `read`, `annotate`, `raw`,
-`annotate,raw`); the prefix is a hint (`hb_an_` = may write). The installer's agent token is `read`
-(`AGENT_SCOPE` in cli/humble.mjs). Only the owner key manages tokens, publishes notes, edits others' notes, and reads
+`annotate,raw`); the prefix is a hint (`hb_an_` = may write). The installer's agent token is `annotate`
+(`AGENT_SCOPE` in cli/humble.mjs; set to `"read"` for an aggregates-only agent; a re-run rotates a live token whose
+scope differs). The keys.json field and the init JSON field keep the name `read` / `mcp.read_token`. Only the owner key manages tokens, publishes notes, edits others' notes, and reads
 `/api/v1/export` and the v0.3 raw endpoints.
 
 - Read tokens are stored as SHA-256 hashes, created through `POST /_a/api/tokens` (the token is shown once),
@@ -131,10 +132,10 @@ The installer prints the same three things and then waits for the first view its
   names `site` and `tz`, and the dates are resolved into local `from`/`to`. Tool errors are `isError` results with
   `{code, message, hint, valid_values}`. `initialize`, `tools/list` and `ping` never touch storage.
 - `init`/`connect` register it with Claude Code (`claude mcp add --transport http --scope user humble <url>
-  --header "Authorization: Bearer <read token>"`) and install the skill (`~/.claude/skills/humble/SKILL.md`).
+  --header "Authorization: Bearer <agent token>"`) and install the skill (`~/.claude/skills/humble/SKILL.md`).
   For other agents, `connect --print` prints the commands for Codex (`codex mcp add … --bearer-token-env-var`),
   Gemini CLI (`gemini mcp add --transport http … --header`), VS Code (`code --add-mcp {…}`), Cursor
-  (`~/.cursor/mcp.json`), and the URL form `…/api/mcp?key=<read token>` for claude.ai / ChatGPT connectors.
+  (`~/.cursor/mcp.json`), and the URL form `…/api/mcp?key=<agent token>` for claude.ai / ChatGPT connectors.
 - An agent that installs humble follows `llms.txt` (`<base>llms.txt`; `agent/llms.txt` in the repo). The skill
   (`agent/skill/SKILL.md`) gives the reading rules: compare before concluding, the small-numbers caveat, per-day
   visitors, bots.

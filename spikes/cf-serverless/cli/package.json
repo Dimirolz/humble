@@ -1,7 +1,7 @@
 {
   "name": "humble",
   "version": "0.5.0",
-  "description": "Cookieless web analytics in your own Cloudflare account: one command to install, a read-only MCP for your agent.",
+  "description": "Cookieless web analytics in your own Cloudflare account: one command to install, an MCP for your agent (reads, private notes).",
   "type": "module",
   "bin": { "humble": "humble.mjs" },
   "files": ["humble.mjs", "README.md", "runtime/"],

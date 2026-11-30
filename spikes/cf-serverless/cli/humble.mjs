@@ -337,8 +337,11 @@ async function waitHealthy(c) {
 }
 
 /** The scope of the token the installer makes for the agent (keys.json `read`, registered with Claude Code).
- *  "read": aggregates only (the default). "annotate": the agent may also write private notes on the chart. */
-const AGENT_SCOPE = "read";
+ *  "annotate" (the default since 2026-11-30): aggregates + private notes on the chart, changing only its own; only the
+ *  owner publishes. "read": aggregates only. */
+const AGENT_SCOPE = "annotate";
+/** how the printed text names the agent's key */
+const AGENT_KEY = AGENT_SCOPE === "read" ? "read-only" : "read + private notes";
 
 /** the agent's token: kept if it still works with AGENT_SCOPE, else a new one */
 async function ensureReadToken(c, keys) {
@@ -349,7 +352,7 @@ async function ensureReadToken(c, keys) {
     if (r.status === 200 && keys.read.id) await api(c, `tokens/${keys.read.id}`, { key: keys.owner, method: "DELETE" });
   }
   const r = await api(c, "tokens", { key: keys.owner, method: "POST", body: { name: "agent", scope: AGENT_SCOPE } });
-  if (r.status !== 201) fail(4, "token_failed", `Could not create a read token (HTTP ${r.status}): ${r.text.slice(0, 200)}`, "Check that the owner key in .humble/keys.json matches the deployed DASHBOARD_TOKEN; re-run init.");
+  if (r.status !== 201) fail(4, "token_failed", `Could not create the agent token (HTTP ${r.status}): ${r.text.slice(0, 200)}`, "Check that the owner key in .humble/keys.json matches the deployed DASHBOARD_TOKEN; re-run init.");
   keys.read = { id: r.json.id, token: r.json.token, created: r.json.created };
   saveKeys(keys);
   return true;
@@ -397,7 +400,7 @@ function patchFile(file, snippet, site) {
 function mcpUrl(c) {
   return apiBase(c) + "api/mcp";
 }
-/** the commands for each agent (the read token in place) */
+/** the commands for each agent (the agent token in place) */
 function agentCommands(c, token) {
   const url = mcpUrl(c);
   return {
@@ -406,7 +409,7 @@ function agentCommands(c, token) {
     gemini_cli: `gemini mcp add --transport http humble ${url} --header "Authorization: Bearer ${token}"`,
     vscode: `code --add-mcp '${JSON.stringify({ name: "humble", type: "http", url, headers: { Authorization: "Bearer " + token } })}'`,
     cursor: `~/.cursor/mcp.json: ${JSON.stringify({ mcpServers: { humble: { url, headers: { Authorization: "Bearer " + token } } } })}`,
-    url_only_clients: `${url}?key=${token}   (claude.ai / ChatGPT custom connectors: no headers; the read key rides in the URL)`,
+    url_only_clients: `${url}?key=${token}   (claude.ai / ChatGPT custom connectors: no headers; the agent key rides in the URL)`,
   };
 }
 function hasCmd(name) {
@@ -516,7 +519,7 @@ async function setupInstall({ adding } = {}) {
   if (flags["dry-run"]) return { c, keys, dry: true };
   await waitHealthy(c);
   const made = await ensureReadToken(c, keys);
-  done(made ? "made a read-only key for agents" : "kept the read-only key for agents");
+  done(made ? `made the agents' key (${AGENT_KEY})` : `kept the agents' key (${AGENT_KEY})`);
   return { c, keys };
 }
 
@@ -555,7 +558,7 @@ function summary(c, keys, snippets, agent) {
     snippet: snippetFor(c, s.site), ...(snippets?.find((x) => x.site === s.site)?.patched ? { patched: snippets.find((x) => x.site === s.site).patched } : {}),
     ...(snippets?.find((x) => x.site === s.site)?.patched_files ? { patched_files: snippets.find((x) => x.site === s.site).patched_files } : {}) }));
   return { platform: c.platform, mode: c.mode, worker: c.name, tz: c.tz, sites,
-    mcp: { url: mcpUrl(c), read_token: keys.read?.token ?? null, registered: agent ?? null, commands: keys.read ? agentCommands(c, keys.read.token) : null },
+    mcp: { url: mcpUrl(c), read_token: keys.read?.token ?? null, token_scope: keys.read ? AGENT_SCOPE : null, registered: agent ?? null, commands: keys.read ? agentCommands(c, keys.read.token) : null },
     ...(c.mode === "local" ? { local_note: "Local trial: the snippet points at localhost. Deploy with `npx humble init --deploy`; it replaces the snippet in the patched file." } : {}),
     llms_txt: apiBase(c) + "llms.txt", config_file: relative(process.cwd(), join(DIR, CONFIG)) || CONFIG, keys_file: relative(process.cwd(), keysPath()) };
 }
@@ -570,9 +573,9 @@ function printHuman(s, c) {
     say(`    ${x.owner_link}`);
   }
   say("");
-  if (s.mcp.registered?.registered) say(`Claude Code: humble is connected (MCP "humble", read-only). Ask it: "How did my blog do this week?"`);
+  if (s.mcp.registered?.registered) say(`Claude Code: humble is connected (MCP "humble", ${AGENT_KEY}: it may add private notes to your chart; only you publish them). Ask it: "How did my blog do this week?"`);
   else {
-    say(`Connect an agent (read-only key):`);
+    say(`Connect an agent (${AGENT_KEY} key):`);
     for (const k of ["claude_code", "codex", "gemini_cli"]) say(`  ${k}: ${s.mcp.commands[k]}`);
     say(`  others: npx humble connect --print`);
   }
@@ -589,7 +592,7 @@ async function cmdInit({ adding } = {}) {
   const which = String(flags.agent ?? (adding ? "none" : "auto"));
   if (which === "auto" || which === "claude") {
     agent = registerClaude(c, keys.read.token);
-    if (agent.registered) done("connected Claude Code (MCP \"humble\", user scope) and installed the humble skill");
+    if (agent.registered) done(`connected Claude Code (MCP "humble", user scope, ${AGENT_KEY}) and installed the humble skill`);
     else if (which === "claude") warn(`Claude Code not connected: ${agent.why}`);
   }
   const s = summary(c, keys, snippets, agent);
@@ -634,11 +637,12 @@ async function cmdConnect() {
   let agent = null;
   if (!flags.print) {
     agent = registerClaude(c, keys.read.token);
-    if (agent.registered) done("connected Claude Code (MCP \"humble\", user scope) and installed the humble skill");
+    if (agent.registered) done(`connected Claude Code (MCP "humble", user scope, ${AGENT_KEY}) and installed the humble skill`);
     else warn(`Claude Code not connected: ${agent.why}`);
   }
+  if (!JSON_OUT) say(`The agents' key: ${AGENT_KEY} (scope ${AGENT_SCOPE}). Notes it writes are private; only you publish them.`);
   if (!JSON_OUT) for (const [k, v] of Object.entries(cmds)) say(`${k}:\n  ${v}`);
-  Object.assign(result, { ok: true, mcp: { url: mcpUrl(c), registered: agent, commands: cmds } });
+  Object.assign(result, { ok: true, mcp: { url: mcpUrl(c), token_scope: AGENT_SCOPE, registered: agent, commands: cmds } });
 }
 
 async function cmdToken() {
@@ -721,7 +725,7 @@ const HELP = `humble ${VERSION}: cookieless analytics in your own Cloudflare acc
 
   npx humble init                 install (asks only for the site's hostname), deploy, keys, snippet, agent, wait for the first view
   npx humble add-site <host>      count one more site with the same install
-  npx humble connect [--print]    register the read-only MCP with Claude Code (or print the commands for other agents)
+  npx humble connect [--print]    register the MCP with Claude Code (read + private notes; or print the commands for other agents)
   npx humble wait [--timeout S]   wait until the first view is counted
   npx humble status | link | snippet [host] [--patch FILE]...
   npx humble token list | create [--name N] [--scope read|annotate|raw|annotate,raw] | revoke <id>

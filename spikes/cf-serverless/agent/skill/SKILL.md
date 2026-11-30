@@ -21,8 +21,9 @@ description: Read the owner's web analytics through the humble MCP server (tools
 7. Found the cause of a spike or drop? Write it on the owner's chart with `annotate` (ONE short note on the day it
    started, naming the cause and its numbers, e.g. "Hacker News front page: /posts/x/ (6.1k visitors)"). Call
    `annotations` first (no duplicates). Only with evidence from `list` or `query` (ref_host, path, utm_campaign for
-   that day vs the days before); never a guess, never noise, never one note per hour. A `read_only` error means the
-   token has no annotate scope: tell the owner (`npx humble token create --scope annotate`), do not retry.
+   that day vs the days before); never a guess, never noise, never one note per hour. The installer's token has the annotate
+   scope; your notes stay private until the owner publishes them, and you change only your own. A `read_only` error
+   means this token has no annotate scope: tell the owner (`npx humble token create --scope annotate`), do not retry.
 
 Rules for the answer:
 - **Compare before concluding.** Quote both numbers ("412 visitors, up from 301 the week before"), not only a percentage.

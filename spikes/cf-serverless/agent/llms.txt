@@ -36,7 +36,8 @@ The init JSON:
 - `sites[]`: `site`, `snippet` (one `<script>` line for every page, before `</head>`), `patched` (`{file, result:
   patched|updated|present}`; with several `--patch` files, `patched` is the first and `patched_files` lists all), `dashboard` (URL without a key) and `owner_link` (the owner's dashboard with the owner
   key in the `#token=` fragment: give it to the owner privately as a link; never paste it anywhere public).
-- `mcp.url` (the MCP endpoint; `<base>` is that URL without `api/mcp`), `mcp.read_token` (read-only),
+- `mcp.url` (the MCP endpoint; `<base>` is that URL without `api/mcp`), `mcp.read_token` (the agent's token; the name is kept for compatibility), `mcp.token_scope` (`annotate`: it
+  reads aggregates and writes private notes, changing only its own; only the owner publishes),
   `mcp.registered` (Claude Code at user scope, if `claude` is on PATH; `null` from add-site, which does not register
   again), `mcp.commands` (one command per agent). `mcp.read_token` and `mcp.commands` hold the key in full: do not
   log or echo that JSON; show the owner the token's first 8 characters at most.
@@ -50,7 +51,7 @@ ordinary Chrome user agent (`--user-agent=...`) counts like a real one.
 
 ## Read the numbers (MCP)
 `POST <base>/_a/api/mcp`: streamable HTTP, but stateless and JSON-only (no SSE, no session id). Send
-`Authorization: Bearer <read token>` (clients that cannot send headers: `?key=<read token>`). `initialize` is
+`Authorization: Bearer <token>` (clients that cannot send headers: `?key=<token>`). `initialize` is
 optional (any protocolVersion from 2024-11-05 to 2025-11-25 is echoed); `tools/list` and `tools/call` work directly.
 Tools (all read-only except `annotate`):
 - `sites`: hostnames, time zone, today's local date, dashboard URLs, `default_site` (set when there is only one).
@@ -163,8 +164,8 @@ When you see a spike or a drop in `overview` (a day far above or below its neigh
 
   | scope | prefix | adds |
   |---|---|---|
-  | `read` (the installer's, `keys.json` → `read`) | `hb_ro_` | nothing: aggregates only |
-  | `annotate` | `hb_an_` | `annotate`: write private notes, change only its own; the token's name labels them |
+  | `read` | `hb_ro_` | nothing: aggregates only |
+  | `annotate` (the installer's, `keys.json` → `read`) | `hb_an_` | `annotate`: write private notes, change only its own; the token's name labels them |
   | `raw` | `hb_ro_` | `raw_export` and the raw day files `/_a/api/v1/raw/…` (per-visit rows) |
   | `annotate,raw` | `hb_an_` | both |
 
