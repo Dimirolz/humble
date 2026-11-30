@@ -197,6 +197,8 @@ v0.1 numbers are from [napkin/README.md](napkin/README.md).
   Range on B. Browser Store, bundle and Range protocol are unchanged.
 - **Migration from v0.2:** `POST /api/migrate?site=` in bounded steps (salts, manifest, B objects, D1 log
   tail). D1 is only read.
+- **Upgrade of pre-v0.5 data:** `POST /api/admin/rewrite?site=[&dry=1]` (owner key; one-off, idempotent): stored
+  paths through the v0.5 URL hygiene, so `/post/` and `/post` become one row (docs/CUTOVER-v05.md).
 - **Checks:**
   - differential 0 diffs: Node (both variants, crash fuzz), Worker, Chrome, after migration;
   - local e2e 9 / 3 / 3 / 1;

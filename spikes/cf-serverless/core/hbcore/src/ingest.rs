@@ -68,7 +68,7 @@ pub fn parse_url(s: &[u8]) -> Url<'_> {
     u
 }
 
-fn lower(s: &[u8]) -> Cow<'_, [u8]> {
+pub fn lower(s: &[u8]) -> Cow<'_, [u8]> {
     if !s.iter().any(|c| c.is_ascii_uppercase()) {
         return Cow::Borrowed(s);
     }
@@ -220,7 +220,13 @@ pub fn is_bot(ua: &[u8]) -> bool {
 /// Every other query parameter is dropped (utm_* go to their own dimensions). The host is lowercased by
 /// the caller. The oracle applies the same rule (oracle/hygiene.go).
 pub fn clean_path<'a>(path: &'a [u8], query: &'a [u8], keep: &[&[u8]]) -> Cow<'a, [u8]> {
-    let mut p = url_decode(path);
+    tidy_path(url_decode(path), query, keep)
+}
+
+/// The part of the hygiene rule that works on a decoded path: trailing slashes merged, then the
+/// allow-listed query parameters. Shared by ingest (`clean_path`) and the stored-data rewrite
+/// (`clean_stored`), so both apply the very same rule.
+pub fn tidy_path<'a>(mut p: Cow<'a, [u8]>, query: &'a [u8], keep: &[&[u8]]) -> Cow<'a, [u8]> {
     let mut n = p.len();
     while n > 1 && p[n - 1] == b'/' {
         n -= 1;
@@ -257,6 +263,46 @@ pub fn clean_path<'a>(path: &'a [u8], query: &'a [u8], keep: &[&[u8]]) -> Cow<'a
         Some(v) => Cow::Owned(v),
         None => p,
     }
+}
+
+/// The hygiene rule applied to a path as it is already stored (pre-v0.5 data: decoded, no query, no
+/// fragment; v0.5 data: `tidy_path`'s output, so this is idempotent). Not decoded again: a stored "%"
+/// is literal. A stored "?" starts the kept query parameters, which `keep` filters again.
+pub fn clean_stored<'a>(stored: &'a [u8], keep: &[&[u8]]) -> Cow<'a, [u8]> {
+    let qi = stored.iter().position(|&c| c == b'?').unwrap_or(stored.len());
+    let path: &[u8] = if qi == 0 { b"/" } else { &stored[..qi] };
+    let query: &[u8] = if qi < stored.len() { &stored[qi + 1..] } else { b"" };
+    tidy_path(Cow::Borrowed(path), query, keep)
+}
+
+/// One-off upgrade of stored events (pre-v0.5 data) through the ingest hygiene: the page path through
+/// `clean_stored`, the host lowercased; visitor id, time, type and every other field unchanged. Events
+/// whose `drop` dimension equals the value are left out (removing test hits). Appends the framed
+/// records (u32 LE length + record) to `out`. Returns (changed, dropped).
+pub fn rewrite_events(evs: &[Event], keep: &[&[u8]], drop: Option<(usize, &[u8])>, out: &mut Vec<u8>) -> (usize, usize) {
+    let (mut changed, mut dropped) = (0, 0);
+    let mut one = Vec::new();
+    for e in evs {
+        if let Some((d, v)) = drop {
+            if e.strs[d] == v {
+                dropped += 1;
+                continue;
+            }
+        }
+        let path = clean_stored(e.strs[dim::PATH], keep);
+        let host = lower(e.strs[dim::HOST]);
+        let mut x = *e;
+        x.strs[dim::PATH] = &path;
+        x.strs[dim::HOST] = &host;
+        if x.strs[dim::PATH] != e.strs[dim::PATH] || x.strs[dim::HOST] != e.strs[dim::HOST] {
+            changed += 1;
+        }
+        one.clear();
+        event::encode(&mut one, &x);
+        out.extend_from_slice(&(one.len() as u32).to_le_bytes());
+        out.extend_from_slice(&one);
+    }
+    (changed, dropped)
 }
 
 /// The page title (N7): whitespace trimmed and runs collapsed to one space, at most 300 bytes (on a
@@ -520,6 +566,56 @@ mod v05 {
         let t = clean_title(odd.as_bytes());
         assert_eq!(t.len(), 299);
         assert!(core::str::from_utf8(&t).is_ok());
+    }
+
+    #[test]
+    fn stored_rewrite() {
+        // pre-v0.5 stored paths (decoded, no query) -> what v0.5 ingest stores for the same URL
+        assert_eq!(&*clean_stored(b"/orbterm/", &[]), b"/orbterm");
+        assert_eq!(&*clean_stored(b"/", &[]), b"/");
+        assert_eq!(&*clean_stored(b"//", &[]), b"/");
+        assert_eq!(&*clean_stored(b"", &[]), b"/");
+        assert_eq!(&*clean_stored(b"/a b/", &[]), b"/a b");
+        assert_eq!(&*clean_stored(b"/100%/", &[]), b"/100%"); // no second decode
+        assert_eq!(&*clean_stored(b"/s?page=2", &[b"page"]), b"/s?page=2");
+        assert_eq!(&*clean_stored(b"/s/?page=2&x=1", &[b"page"]), b"/s?page=2");
+        assert_eq!(&*clean_stored(b"/s?page=2", &[]), b"/s");
+        // the same rule as ingest, and idempotent on its output
+        for u in [&b"https://A.com/post/"[..], b"https://a.com/a%20b//?x=1&page=3", b"https://a.com/", b"https://a.com/s/?page=2#f"] {
+            let x = parse_url(u);
+            let once = clean_path(x.path, x.query, &[b"page"]).into_owned();
+            let raw = [url_decode(x.path).as_ref(), if x.query.is_empty() { b"" } else { b"?" }, x.query].concat();
+            assert_eq!(&*clean_stored(&raw, &[b"page"]), &once[..], "{}", core::str::from_utf8(u).unwrap());
+            assert_eq!(&*clean_stored(&once, &[b"page"]), &once[..]);
+        }
+        // records: path and host rewritten, everything else byte for byte; drop by a dimension
+        let mut a = Event { site: b"a.com", ts: 1_744_415_111_454_299, user: [7; 16], ..Event::default() };
+        a.strs[dim::PATH] = b"/orbterm/";
+        a.strs[dim::HOST] = b"A.com";
+        a.strs[dim::CITY] = b"Tbilisi";
+        let mut b = a;
+        b.strs[dim::PATH] = b"/";
+        b.strs[dim::HOST] = b"a.com";
+        b.strs[dim::UTM_SOURCE] = b"humble-check-v05";
+        let mut c = b;
+        c.strs[dim::UTM_SOURCE] = b"";
+        c.typ = event::TYPE_CUSTOM;
+        c.strs[dim::EVENT_NAME] = b"x";
+        let mut out = Vec::new();
+        assert_eq!(rewrite_events(&[a, b, c], &[], None, &mut out), (1, 0));
+        let mut evs = Vec::new();
+        event::decode_framed(&out, &mut evs).unwrap();
+        assert_eq!(evs.len(), 3);
+        assert_eq!(evs[0].strs[dim::PATH], b"/orbterm");
+        assert_eq!(evs[0].strs[dim::HOST], b"a.com");
+        assert_eq!((evs[0].ts, evs[0].user, evs[0].strs[dim::CITY]), (a.ts, a.user, &b"Tbilisi"[..]));
+        assert_eq!((evs[2].typ, evs[2].strs[dim::EVENT_NAME]), (event::TYPE_CUSTOM, &b"x"[..]));
+        // idempotent: a second pass changes nothing and gives the same bytes
+        let mut again = Vec::new();
+        assert_eq!(rewrite_events(&evs, &[], None, &mut again), (0, 0));
+        assert_eq!(again, out);
+        let mut out2 = Vec::new();
+        assert_eq!(rewrite_events(&[a, b, c], &[], Some((dim::UTM_SOURCE, b"humble-check-v05")), &mut out2), (1, 1));
     }
 
     fn facts<'a>(body: &'a [u8], keep: Vec<&'a [u8]>) -> Facts<'a> {

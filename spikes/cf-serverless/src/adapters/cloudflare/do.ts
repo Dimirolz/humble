@@ -11,7 +11,8 @@ import { parseOverview, parseList, parseExport, configOf, isDate, localDate, V1E
 import { DurableObject, RpcTarget } from "cloudflare:workers";
 import wasm from "../../../core/hbcore.wasm";
 import { Core, OP, CoreError } from "../../core/wasm.ts";
-import { Engine, type Facts } from "../../core/engine.ts";
+import { Engine, type Facts, type RewriteOpts } from "../../core/engine.ts";
+import { EVENT_DIMS } from "../../core/export.ts";
 import { handle, OBJECT_HEADERS, CACHE_PUT, parseRange, parseQueryBody, queryBySite, BadRequest, clientError, denied, privatize, PUBLIC_PATHS, type Platform } from "../../core/http.ts";
 import type { Query } from "../../core/engine.ts";
 import type { ServeOpts } from "../../core/serve.ts";
@@ -181,6 +182,16 @@ export class SiteLogDO extends DurableObject<Env> {
     sl.acct.requests++;
     sl.acct.read_requests++;
     return new ReadSession(sl);
+  }
+
+  /** POST /api/admin/rewrite: the one-off upgrade of pre-v0.5 data (SiteLog.rewrite) */
+  async rewrite(site: string, o: RewriteOpts & { dropDays?: number[] }) {
+    const sl = await this.#log(site);
+    sl.acct.requests++;
+    sl.acct.other_requests++;
+    const c0 = sl.core.coreMs;
+    const r = await sl.rewrite(o);
+    return { r, meter: { ...sl.st.meter, core_ms: sl.core.coreMs - c0 } };
   }
 
   async compact(site: string, nowUs: number | undefined, steps: number, force: boolean, maintenance: boolean) {
@@ -586,6 +597,20 @@ async function routeDo(req: Request, orig: Request, env: Env, ctx: ExecutionCont
     return json({ ...last, more }, 200, { "x-meter": JSON.stringify(meter) });
   }
   if (path === "/api/migrate" && req.method === "POST") return json(await stub(site).migrate(site));
+  // One-off upgrade tool for sites with pre-v0.5 data: rewrites every stored day of ?site=
+  // through the v0.5 URL hygiene (paths: trailing slash merged, non-kept query cut; host lowercased); visitor
+  // ids, times and every other field stay. Owner key only (not in PUBLIC_PATHS, so `denied` above asked for it).
+  // ?dry=1 reports what would change. Idempotent: days the rule does not change are not written.
+  // Optional removal of test hits: drop_dim=utm_source&drop_value=X&drop_day=YYYY-MM-DD (UTC day; required with drop).
+  if (path === "/api/admin/rewrite" && req.method === "POST") {
+    const dd = url.searchParams.get("drop_dim"), dv = url.searchParams.get("drop_value"), dday = url.searchParams.getAll("drop_day");
+    if ((dd === null) !== (dv === null)) return json({ error: "drop_dim and drop_value go together" }, 400);
+    if (dd !== null && (!EVENT_DIMS.includes(dd as any) || !dv || !dday.length || !dday.every((d) => /^\d{4}-\d{2}-\d{2}$/.test(d) && !isNaN(Date.parse(d)))))
+      return json({ error: "drop needs drop_dim (an event dimension), a non-empty drop_value and drop_day=YYYY-MM-DD (UTC)" }, 400);
+    const o = { dry: url.searchParams.get("dry") === "1", ...(dd !== null ? { drop: { dim: dd, value: dv! }, dropDays: dday.map((d) => Date.parse(d) / 86_400_000) } : {}) };
+    const x = (await stub(site).rewrite(site, o)) as { r: any; meter: Record<string, number> };
+    return json(x.r, 200, { "x-meter": JSON.stringify(x.meter) });
+  }
   if (cfg.testMode && path.startsWith("/api/test/")) {
     if (path === "/api/test/bulk" && req.method === "POST") {
       const items = (await req.json()) as any[];

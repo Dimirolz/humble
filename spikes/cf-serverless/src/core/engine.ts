@@ -317,6 +317,77 @@ export class Engine {
     return st;
   }
 
+  // ---------------------------------------------------------------- pre-v0.5 data upgrade (one shot)
+
+  /**
+   * One-off upgrade of a day's stored events through the v0.5 URL hygiene (core op `rewrite`, which calls the
+   * ingest's own path rule): every non-rollup segment of the day is decoded, each event's path is cleaned and
+   * its host lowercased (visitor id, time and all other fields unchanged), optionally events whose `drop.dim`
+   * equals `drop.value` are left out, and the day becomes one unsealed part (same seq and level) back on the
+   * work list, so the compactor seals, splits and rolls it up as usual. A day the rule does not change is not
+   * touched (idempotent). The log must be drained first (compactAll force): tail events are not rewritten.
+   */
+  async rewriteDay(site: string, day: number, o: RewriteOpts, nowUs = this.clock.nowUs()): Promise<RewriteDay> {
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const s = await this.state();
+      const row = await this.st.getDay(site, day);
+      const out: RewriteDay = { day, n: 0, changed: 0, dropped: 0, segsIn: 0, segsOut: 0, written: false };
+      if (!row || row.legacy) return out;
+      const shards = row.segs.filter((g) => !g.rollupOnly);
+      out.segsIn = row.segs.length;
+      if (!shards.length) return out;
+      const recs: Uint8Array[] = [];
+      for (const g of shards) {
+        const obj = await this.st.getObject(g.k);
+        if (!obj) throw new Error(`rewrite: object ${g.k} missing`);
+        recs.push(this.core.call(OP.events, {}, [obj[0]]).bufs[0]);
+      }
+      const all = concat(recs);
+      const r = this.core.call(OP.rewrite, { keep: this.cfg.keepParams ?? [], drop_dim: o.drop?.dim ?? null, drop_value: o.drop?.value ?? null }, [all]);
+      Object.assign(out, { n: r.json.n, changed: r.json.changed, dropped: r.json.dropped });
+      const want = shards.reduce((a, g) => a + g.n, 0);
+      if (r.json.n !== want) throw new Error(`rewrite: day ${day} decoded ${r.json.n} events, manifest says ${want}`);
+      if ((!out.changed && !out.dropped) || o.dry) return out;
+      const segs: Seg[] = [];
+      if (r.json.n > r.json.dropped) {
+        const level = Math.max(...shards.map((g) => g.level));
+        const seq = Math.min(...shards.map((g) => g.seq));
+        const p = this.core.call(OP.part, { site, day, level, codec: this.cfg.codec }, [r.bufs[0]]);
+        segs.push(...(await this.putSegs(site, day, p, [p.json], seq)));
+        if (segs[0].n !== r.json.n - r.json.dropped) throw new Error(`rewrite: day ${day} lost events`);
+      }
+      out.segsOut = segs.length;
+      const live = new Set(segs.map((g) => g.k));
+      const k = workKey(site, day);
+      const next: State = {
+        ...s.body,
+        work: s.body.work.includes(k) || !segs.length ? s.body.work : [...s.body.work, k],
+        trash: [...(s.body.trash ?? []), ...row.segs.filter((g) => !live.has(g.k)).map((g) => [g.k, nowUs] as [string, number])],
+      };
+      this.hit("before-commit");
+      if (await this.st.commit(s.version, next, [{ site, day, segs }])) {
+        this.hit("after-commit");
+        out.written = true;
+        return out;
+      }
+    }
+    throw new Error(`rewrite: day ${day}: manifest conflicts`);
+  }
+
+  /** The whole site: drain the log, rewrite every stored day (drop only on `drop.days`), then compact. */
+  async rewriteSite(site: string, o: RewriteOpts & { dropDays?: number[] }, nowUs = this.clock.nowUs()) {
+    // the log drained first, so every stored event is in a part (a dry run only reads: it sees the parts as they are)
+    const pre = o.dry ? [] : await this.compactAll(10_000, nowUs, true);
+    const days: RewriteDay[] = [];
+    for (const row of await this.st.getDays(site, -1e9, 1e9)) {
+      const drop = o.drop && (!o.dropDays || o.dropDays.includes(row.day)) ? o.drop : undefined;
+      days.push(await this.rewriteDay(site, row.day, { dry: o.dry, drop }, nowUs));
+    }
+    const post = o.dry ? [] : await this.compactAll(10_000, nowUs, true);
+    const sum = (f: keyof RewriteDay) => days.reduce((a, d) => a + (d[f] as number), 0);
+    return { site, dry: !!o.dry, days: days.filter((d) => d.changed || d.dropped), events: sum("n"), changed: sum("changed"), dropped: sum("dropped"), daysWritten: days.filter((d) => d.written).length, compactRuns: { before: pre.length, after: post.length } };
+  }
+
   // ---------------------------------------------------------------- v0.1 migration (one shot)
 
   /** Creates the v0.2 state from the v0.1 manifest: same log position, one legacy row per day. */
@@ -681,4 +752,17 @@ export async function runQueries(core: Core, src: ReadSource, qs: Query[], opts:
     st.mergeDays += x.stats.merge_days;
   }
   return { results, stats: st };
+}
+
+export interface RewriteOpts {
+  dry?: boolean; // report only
+  drop?: { dim: string; value: string }; // leave out events whose dimension equals the value (test hits)
+}
+export interface RewriteDay { day: number; n: number; changed: number; dropped: number; segsIn: number; segsOut: number; written: boolean }
+
+function concat(bs: Uint8Array[]): Uint8Array {
+  const out = new Uint8Array(bs.reduce((a, b) => a + b.length, 0));
+  let o = 0;
+  for (const b of bs) { out.set(b, o); o += b.length; }
+  return out;
 }

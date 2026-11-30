@@ -114,6 +114,7 @@ fn dispatch(op: u32, req: &[u8]) -> Result<Vec<u8>> {
         10 => op_day_rollup(&m),
         11 => op_fx_block(&m),
         12 => op_fx_cols(&m),
+        13 => op_rewrite(&m),
         _ => Err(Error::UnknownOp),
     }
 }
@@ -228,6 +229,37 @@ fn op_events(m: &Msg) -> Result<Vec<u8>> {
         b.extend_from_slice(&one);
     }
     Ok(write_msg(b"{}", &[&b]))
+}
+
+/// 13 rewrite: {keep?: [param...], drop_dim?, drop_value?} + [framed events] -> [framed events] through the
+/// ingest's URL hygiene (ingest::rewrite_events): the one-off upgrade of pre-v0.5 data.
+fn op_rewrite(m: &Msg) -> Result<Vec<u8>> {
+    let doc = json::parse(m.json)?;
+    let [keep, ddim, dval] = doc.fields(0, ["keep", "drop_dim", "drop_value"])?;
+    let keep = match keep.filter(|&i| !doc.is_null(i)) {
+        None => Vec::new(),
+        Some(i) => doc.elems(i)?.into_iter().map(|e| doc.string(e)).collect::<Result<Vec<_>>>()?,
+    };
+    let drop = match ddim.filter(|&i| !doc.is_null(i)) {
+        None => None,
+        Some(i) => Some((event::dim_index(doc.string(i)?).ok_or(Error::BadMessage)?, doc.req_str(dval)?)),
+    };
+    if m.bufs.len() != 1 {
+        return Err(Error::BadMessage);
+    }
+    let mut evs: Vec<Event> = Vec::new();
+    event::decode_framed(m.bufs[0], &mut evs)?;
+    let mut out = Vec::new();
+    let (changed, dropped) = ingest::rewrite_events(&evs, &keep, drop, &mut out);
+    let mut j = Vec::new();
+    j.extend_from_slice(b"{\"n\":");
+    write_int(&mut j, evs.len() as i64);
+    j.extend_from_slice(b",\"changed\":");
+    write_int(&mut j, changed as i64);
+    j.extend_from_slice(b",\"dropped\":");
+    write_int(&mut j, dropped as i64);
+    j.push(b'}');
+    Ok(write_msg(&j, &[&out]))
 }
 
 /// Raw chunks of a whole HBD2 object, or None for an HBD1 blob.

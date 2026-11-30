@@ -37,6 +37,9 @@ M = [
     ("scope-grants-all", "src/core/scopes.ts", '(!!role && role.split(",").includes(g))', "!!role"),
     ("annotate-token-is-raw", "src/core/scopes.ts", '(!!role && role.split(",").includes(g))', '(!!role && (role.split(",").includes(g) || role === "annotate"))'),
     ("raw-token-annotates", "src/core/scopes.ts", '(!!role && role.split(",").includes(g))', '(!!role && (role.split(",").includes(g) || role === "raw"))'),
+    # the one-off rewrite: owner key only
+    ("rewrite-public", H, '"/api/v1/realtime"]);', '"/api/v1/realtime", "/api/admin/rewrite"]);'),
+    ("rewrite-for-tokens", D, '(PUBLIC_PATHS.has(path) && role && role !== "owner")', '((PUBLIC_PATHS.has(path) || path === "/api/admin/rewrite") && role && role !== "owner")'),
     ("objects-public-cache+privatize-noop", None, None, None),
 ]
 

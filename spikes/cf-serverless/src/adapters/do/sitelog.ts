@@ -20,7 +20,7 @@ import { planOverview, planList, realtimeOf, configOf, combinedEtag, localDate, 
 import { exportEvents, eventJson, decodeEvent } from "../../core/export.ts";
 import { rawSnapshot, rawEvents, rawFile, type RawFormat } from "../../core/raw.ts";
 import { Core, OP, CoreError } from "../../core/wasm.ts";
-import { Engine, type Facts, type StepStats } from "../../core/engine.ts";
+import { Engine, type Facts, type StepStats, type RewriteOpts } from "../../core/engine.ts";
 import type { Config, LogRecord, State } from "../../core/interfaces.ts";
 import { DAY_US } from "../../core/interfaces.ts";
 import { TRASH_GRACE_US } from "../../core/engine.ts";
@@ -649,6 +649,19 @@ export class SiteLog {
     this.state = null;
     await this.schedule();
     return { ...runs[runs.length - 1], runs: runs.length > 1 ? runs.length : undefined };
+  }
+
+  /**
+   * One-off upgrade of pre-v0.5 data (POST /api/admin/rewrite, owner key): every stored day through the v0.5 URL
+   * hygiene (Engine.rewriteSite). The pending ingest batch is flushed first so the drain sees it. Idempotent.
+   */
+  async rewrite(o: RewriteOpts & { dropDays?: number[] }) {
+    if (this.pending) this.advance(Math.max(this.now(), this.pending.at));
+    this.state = null;
+    const r = await this.eng.rewriteSite(this.site, o, this.now() * 1000);
+    this.state = null;
+    await this.schedule();
+    return r;
   }
 
   /** A crash or restart of the object: the pending batch is gone and its requests fail. Returns how many. */

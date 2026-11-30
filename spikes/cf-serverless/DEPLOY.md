@@ -82,7 +82,8 @@ Everything else needs `DASHBOARD_TOKEN` (`authorization: Bearer …` or `?token=
 - event-level data: parts/objects (`/api/o/*`), `/api/bundle` (the log tail), `/api/manifest`, `/api/read` and
   `/api/fx` (raw ranges and filter-set blocks), D1 mode's `/api/blob` and `/api/tail`;
 - arbitrary queries: `/api/query`; and `/api/config`, `/api/realtime` (v0.3 endpoints);
-- maintenance: `/api/compact`, `/api/migrate`, and `/api/test/*` in test mode.
+- maintenance: `/api/compact`, `/api/migrate`, the one-off `/api/admin/rewrite` (pre-v0.5 data through the v0.5
+  URL hygiene, docs/CUTOVER-v05.md), and `/api/test/*` in test mode.
 
 Answers to the token holder are `private` (objects: `private, max-age=31536000, immutable`), so no shared cache
 keeps them. The thin and browser-compute builds (`dashboard/`, `browser.html`) read raw parts, so they need the

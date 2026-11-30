@@ -73,6 +73,9 @@ const R = [
   ["object (guessed)", "GET", `/api/o/${encodeURIComponent(guessed)}`, undefined, "owner"],
   ["compact", "POST", "/api/compact?site=" + site, undefined, "owner"],
   ["migrate", "POST", "/api/migrate?site=" + site, undefined, "owner"],
+  // the one-off v0.5 rewrite: a dry run writes nothing, so it is called on production too
+  ["admin rewrite (dry run)", "POST", `/api/admin/rewrite?site=${site}&dry=1`, undefined, "owner"],
+  ["admin rewrite (bad drop, 400)", "POST", `/api/admin/rewrite?site=${site}&dry=1&drop_dim=nope&drop_value=x`, undefined, "owner"],
   ["unknown", "GET", "/api/nope", undefined, "owner"],
   ["event GET", "GET", "/api/event", undefined, "owner"],
   // v0.5 agent door: key info and read-token admin are owner-only (read tokens: scripts/agent-test.mjs)
