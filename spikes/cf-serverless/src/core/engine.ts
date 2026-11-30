@@ -376,8 +376,8 @@ export class Engine {
 
   /** The whole site: drain the log, rewrite every stored day (drop only on `drop.days`), then compact. */
   async rewriteSite(site: string, o: RewriteOpts & { dropDays?: number[] }, nowUs = this.clock.nowUs()) {
-    // the log drained first, so every stored event is in a part (a dry run only reads: it sees the parts as they are)
-    const pre = o.dry ? [] : await this.compactAll(10_000, nowUs, true);
+    // the log drained first (also on a dry run: the usual compaction, no data change), so every event is in a part
+    const pre = await this.compactAll(10_000, nowUs, true);
     const days: RewriteDay[] = [];
     for (const row of await this.st.getDays(site, -1e9, 1e9)) {
       const drop = o.drop && (!o.dropDays || o.dropDays.includes(row.day)) ? o.drop : undefined;
