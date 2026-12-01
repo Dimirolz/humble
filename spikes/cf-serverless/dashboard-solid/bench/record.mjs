@@ -2,7 +2,7 @@
 //   node bench/record.mjs <name> --base http://127.0.0.1:8797/_a/ --now <µs> [--dark] [--net none|fast4g|slow4g] [--cpu 4]
 //        [--filter-dim country]
 // Script: the default view (7 days) -> tap "30 days" -> tap the first row of --filter-dim -> tap the chip away ->
-// "More" -> "12 months" (v0.5) -> reload (of the 30-day view)
+// tap an AI agent (v0.6; its pages, the chip and the tab in one frame) -> "More" -> "12 months" (v0.5) -> reload (of the 30-day view)
 // (this browser now keeps a copy of the view, so the reload draws it at once and revalidates it by etag).
 // Writes shots/<name>.mp4 and .gif (CDP screencast frames, timed by their timestamps) and shots/<name>.frames.json:
 // what was on screen in every animation frame (the big number, the tiles, the words about the period, the chip
@@ -35,7 +35,8 @@ const SAMPLER = `(() => { const log = window.__frames = []; const q = (s) => doc
   const tick = (t) => { const fig = q('.figure');
     log.push({ t: Math.round(t), big: tx('.answer .v'), cmp: tx('.answer .cmp'), tiles: [...document.querySelectorAll('.tile .v')].map((e) => e.textContent).join('|'),
       legend: tx('.legend span:last-child'), period: tx('.bar2 [aria-pressed=true]'), foot: tx('.foot p'), chips: document.querySelectorAll('.chip').length,
-      rows: document.querySelectorAll('.list .row').length, skel: !!q('.skel'), busy: q('.app')?.getAttribute('aria-busy'), busyBar: !!q('.busy-bar'),
+      rows: document.querySelectorAll('.list .row').length, ag: tx('[data-agents-sum]') ?? tx('[data-agents] .none'), agChip: tx('[data-agent-chip] b'),
+      agPage: q('[data-agent-page]')?.dataset.agentPage ?? null, skel: !!q('.skel'), busy: q('.app')?.getAttribute('aria-busy'), busyBar: !!q('.busy-bar'),
       y: fig ? Math.round(fig.getBoundingClientRect().top + scrollY) : null, dim: log.length % 6 ? undefined : dimmed() });
     requestAnimationFrame(tick); };
   requestAnimationFrame(tick); })()`;
@@ -63,6 +64,10 @@ try {
   steps.push(await stamp("period 30d")); await tap('[data-period="30d"]'); await until(b, ready); await sleep(1400);
   steps.push(await stamp("filter")); await tap(`.list .row[data-dim=${DIM}]`); await until(b, ready + " && document.querySelectorAll('.chip').length === 1"); await sleep(1400);
   steps.push(await stamp("unfilter")); await tap(".filters .chip"); await until(b, ready + " && !document.querySelector('.chip')"); await sleep(1400);
+  // v0.6: an AI agent's pages: the chip, the tab and the agent's pages land in one frame (no blank list between)
+  if (await b.evalJs("!!document.querySelector('[data-agent]')")) {
+    steps.push(await stamp("agent pages")); await tap("[data-agent]"); await until(b, "!!document.querySelector('[data-agent-chip]')"); await sleep(1400);
+  }
   // v0.5: a period from the "More" menu (12 months, month buckets): the menu closes and the answer lands in one frame
   await tap(".pmore"); await sleep(500);
   steps.push(await stamp("period 12mo")); await tap('.pmenu [data-period="12mo"]'); await until(b, ready + " && !document.querySelector('.pmenu')"); await sleep(1600);
@@ -79,12 +84,13 @@ const fails = [], notes = {};
 const blank = (f) => f.big === "" || f.big === "–" || /\|\||^\||\|$|–/.test(f.tiles);
 const drawn = logA.findIndex((f) => f.big !== null && !f.skel);
 logA.slice(drawn).forEach((f, i) => { if (blank(f)) fails.push(`blank number at frame ${drawn + i}: ${JSON.stringify(f)}`); });
+logA.slice(drawn).forEach((f, i) => { if (f.ag === null || f.ag === "") fails.push(`agents line blank at frame ${drawn + i}`); });
 const dims = [...logA, ...logB].filter((f) => f.dim); if (dims.length) fails.push("dimmed: " + dims[0].dim);
 const ys = new Set(logA.slice(drawn).map((f) => f.y)); if (ys.size !== 1) fails.push("chart moved: y " + [...ys].join(","));
 notes.chartY = [...ys];
 // each step: the first frame where each field differs from the step's start; every field that changes must change in
 // the same frame (numbers, the comparison line, the legend, the footer's dates)
-const FIELDS = ["big", "tiles", "cmp", "legend", "foot"];
+const FIELDS = ["big", "tiles", "cmp", "legend", "foot", "ag", "agChip", "agPage"];
 for (let s = 0; s < steps.length; s++) {
   const a = steps[s].at, z = s + 1 < steps.length ? steps[s + 1].at : logA.length, f0 = logA[a];
   const first = Object.fromEntries(FIELDS.map((k) => [k, logA.findIndex((f, i) => i >= a && i < z && f[k] !== f0[k])]));

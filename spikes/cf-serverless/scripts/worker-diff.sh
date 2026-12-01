@@ -11,7 +11,8 @@
 #      and filter-set blocks, and the v0.3 path with --no-batch);
 #   5. the API v1 (scripts/v1-http.mjs): vs Go v3, vs /api/query, etags, 400s; and in Chrome
 #      (scripts/v1-browser.mjs): the Solid dashboard's adapter, cold, then warm from its etag cache.
-#   6. (last) bot filtering v2 through the Worker (scripts/bots-http.mjs: UAs, no screen class, X-Test-ASN).
+#   6. (last) bot filtering v2 through the Worker (scripts/bots-http.mjs: UAs, no screen class, X-Test-ASN), named bot
+#      counters and AI agents (v0.6).
 #   D=dir O=cforacle W=workdir [VARIANT=B] [CHROME=bin] sh scripts/worker-diff.sh
 set -e
 SPIKE=$(cd "$(dirname "$0")/.." && pwd)
@@ -35,7 +36,10 @@ trap 'kill -- -$DEV 2>/dev/null || true' EXIT
 U=http://127.0.0.1:$PORT/_a
 for i in $(seq 1 120); do curl -sf "$U/api/config" -H "authorization: Bearer test-token" >/dev/null 2>&1 && break; sleep 1; done
 echo "== ingest (variant $VARIANT)"
-node scripts/do-http.ts "$U" "$D/ev20k.jsonl" --tail 2500
+# v0.6: an AI agent's hit after every 7th event (scripts/do-http.ts --agents): Go never sees them, so every compare below
+# stays at 0 diffs only if none of them reaches the human numbers; each must be answered class "agent"
+r=$(node scripts/do-http.ts "$U" "$D/ev20k.jsonl" --tail 2500 --agents 7); echo "$r"
+echo "$r" | python3 -c 'import json,sys; j=json.loads(sys.stdin.read().strip().splitlines()[-1]); sys.exit(0 if j["fails"]==0 and j["agents_sent"]>0 and j["agents_ok"]==j["agents_sent"] else 1)' || { echo "agents in ingest: FAIL"; AGENTFAIL=1; }
 tails() { for s in site-a site-b site-c site-d; do printf '%s ' "$s $(curl -s "$U/api/bundle?site=$s&from=0&since=0&after=0" -H 'authorization: Bearer test-token' | python3 -c 'import json,sys; j=json.load(sys.stdin); print("tail", len(j["tail"]), "logPos", j["logPos"], end=";")')"; done; echo; }
 echo "before queries: $(tails)"
 fail=0
@@ -66,4 +70,5 @@ echo "after queries: $(tails)"
 # v0.5 bot filtering through the Worker (X-Test-ASN for request.cf.asn): drops counted per reason, batched to the DO
 NOWB=$(node -e 'let m=0; for (const l of require("fs").readFileSync(process.argv[1],"utf8").split("\n")) if (l) { const j=JSON.parse(l); if (JSON.parse(j.body).d==="site-d" && j.ts>m) m=j.ts; } console.log(m+120000000)' "$D/ev20k.jsonl")
 r=$(node scripts/bots-http.mjs "$U" site-d "$NOWB") || fail=1; echo "bots: $r"
+[ -n "$AGENTFAIL" ] && fail=1
 [ $fail = 0 ] && echo "worker-diff: OK" || { echo "worker-diff: FAIL"; exit 1; }

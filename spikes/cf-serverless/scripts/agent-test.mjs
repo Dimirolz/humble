@@ -51,6 +51,8 @@ for (const e of events) {
 // a bot (curl): dropped by the Worker, counted in `dropped` (it rides the next accepted event)
 await req("/api/event", { method: "POST", headers: { "user-agent": "curl/8.5.0", "x-test-time": String(NOW - 60_000_000), "x-test-ip": "10.6.6.6" }, body: { d: "a.test", u: "https://a.test/", s: "desktop" } });
 await req("/api/event", { method: "POST", headers: { "user-agent": UA, "x-test-time": String(NOW - 50_000_000), "x-test-ip": "10.0.0.0", "x-test-country": "PT" }, body: { d: "a.test", u: "https://a.test/", s: "desktop", t: "Home" } });
+// v0.6: an AI agent (navigator.webdriver) reading a post: counted apart, never in the numbers above
+await req("/api/event", { method: "POST", headers: { "user-agent": UA, "x-test-time": String(NOW - 45_000_000), "x-test-ip": "10.7.7.7" }, body: { d: "a.test", u: "https://a.test/posts/a", s: "desktop", w: 1 } });
 await new Promise((r) => setTimeout(r, 300)); // group commit (FLUSH_MS)
 
 // ---- protocol
@@ -64,7 +66,7 @@ r = await req("/api/mcp", { method: "POST", body: { jsonrpc: "2.0", method: "not
 check("notification -> 202, no body", r.status === 202 && r.t === "", r);
 r = await rpc("tools/list");
 const names = r.j?.result?.tools?.map((t) => t.name) ?? [];
-check("tools/list without a key", JSON.stringify(names) === JSON.stringify(["sites", "overview", "list", "realtime", "export_day", "query", "raw_export", "annotations", "annotate"]), names);
+check("tools/list without a key", JSON.stringify(names) === JSON.stringify(["sites", "overview", "list", "agents", "realtime", "export_day", "query", "raw_export", "annotations", "annotate"]), names);
 check("tools are read-only (but annotate)", r.j?.result?.tools?.every((t) => (t.name === "annotate") !== (t.annotations?.readOnlyHint === true)), r.j);
 r = await rpc("nope/method");
 check("unknown method -> -32601", r.j?.error?.code === -32601, r.j);
@@ -123,7 +125,8 @@ check("overview: series aligned", o?.series?.length === 7 && o.series.every((x, 
   check("overview today: hourly series up to now only", tdo?.series?.length === 15 && tdo.series[0].hour === "00:00" && tdo.series.at(-1).hour === "14:00", tdo?.series?.map((x) => x.hour)); }
 check("overview: top 5 pages = v1 top", JSON.stringify(o?.top?.pages?.map((x) => x.path)) === JSON.stringify(v1.lists.path.rows.slice(0, 5).map((x) => x.key)), o?.top);
 check("overview: small-numbers note", o?.notes?.some((n) => /small numbers/i.test(n)), o?.notes);
-check("overview answer is small", JSON.stringify(o).length < 3000, JSON.stringify(o).length);
+// v0.6: + ai_agents (~270 B here with one agent; two numbers when a period has none): 3,000 -> 3,300
+check("overview answer is small", JSON.stringify(o).length < 3300, JSON.stringify(o).length);
 c = await call("overview", { site: "a.test", period: "today" }, ro);
 check("overview today: hourly, clipped compare", c.data?.series?.length === 15 && c.data?.series[0].hour === "00:00" && c.data?.compared_with?.clipped_to_same_time_of_day === true, c.data?.compared_with);
 c = await call("overview", { site: "a.test", filters: { ref_host: "news.ycombinator.com" } }, ro);
@@ -166,6 +169,12 @@ for (const period of ["yesterday", "30d", "90d", "12mo", "all"]) {
 check("overview: top channels = v1 channel list", JSON.stringify(o?.top?.channels?.map((x) => [x.key, x.visitors])) === JSON.stringify(v1.lists.channel.rows.slice(0, 5).map((x) => [x.key, x.visitors])), [o?.top?.channels, v1.lists.channel?.rows]);
 check("overview: pages carry titles", o?.top?.pages?.some((x) => x.title === "Post A"), o?.top?.pages);
 check("overview: bots_dropped (ua)", o?.bots_dropped?.period?.ua >= 1 && o?.bots_dropped?.today?.ua >= 1, o?.bots_dropped);
+check("overview: bots_dropped names a listed bot (ua/curl)", o?.bots_dropped?.today?.["ua/curl"] >= 1, o?.bots_dropped);
+check("overview: ai_agents apart from the human numbers", o?.ai_agents?.page_views === 1 && o.ai_agents.top?.[0]?.agent === "webdriver" && o.ai_agents.top_pages?.[0]?.path === "/posts/a", o?.ai_agents);
+{ const x = (await call("agents", { site: "a.test", period: "today", agent: "webdriver" }, ro)).data;
+  check("agents tool: one agent's pages", x?.agents?.[0]?.page_views === 1 && x?.pages?.[0]?.path === "/posts/a", x);
+  const y = await call("agents", { site: "a.test", period: "today", agent: "nobody" }, ro);
+  check("agents tool: unknown agent -> unknown_agent with valid_values", y.isError === true && y.data?.code === "unknown_agent" && y.data?.valid_values?.includes("webdriver"), y.data); }
 { // the brief's question: "where did my visitors come from last 90 days, by channel" in one call, small
   const x = await call("list", { site: "a.test", dim: "channels", period: "90d" }, ro);
   const y = await v1x("/api/v1/list", { period: "90d", dim: "channel", limit: 10 });
@@ -217,7 +226,7 @@ await err("overview", { site: "a.test", filters: { path: 5 } }, "bad_argument");
 await err("export_day", { site: "a.test", date: "2026-02-30" }, "bad_argument");
 await err("export_day", { site: "a.test", date: "2026-11-20" }, "bad_argument");
 r = await rpc("tools/call", { name: "drop_tables", arguments: {} }, ro);
-check("unknown tool -> -32602 with valid_values", r.j?.error?.code === -32602 && r.j?.error?.data?.valid_values?.length === 9, r.j);
+check("unknown tool -> -32602 with valid_values", r.j?.error?.code === -32602 && r.j?.error?.data?.valid_values?.length === 10, r.j);
 c = await call("overview", { site: "https://A.test/some/page" }, ro);
 check("site given as a URL is normalized", c.isError === false && c.data?.site === "a.test", c.data);
 

@@ -132,6 +132,12 @@ select.site.pick { min-width: 0; max-width: 60vw; height: 32px; padding: 0 4px; 
 .tile[aria-pressed="true"]::before { content: ""; position: absolute; top: -1px; left: 0; right: 16px; height: 1.5px; background: var(--accent); }
 @media (hover: hover) { .tile:hover .l { color: var(--ink); } }
 
+/* v0.6 AI agents: a list like the others, with one summary line */
+.agents { margin-top: 8px; }
+.agsum { margin: 0 0 6px; color: var(--ink2); }
+.agsum b { color: var(--ink); font-weight: 600; }
+.agsum .d { white-space: nowrap; }
+.agents .chip { margin: 0 0 6px; }
 /* top lists: a hairline, a heading, rows */
 .list { border-top: 1px solid var(--line); padding: 6px 0 14px; }
 .list header { display: flex; align-items: center; height: 36px; }

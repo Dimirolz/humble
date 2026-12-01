@@ -89,7 +89,7 @@ function backendFor(env: Env, cfg: Config, req: Request, nowUs: () => number, wh
     nowUs,
     dashboard: (site) => (new URL(req.url).hostname === site ? `${origin}${pre}/` : `${origin}${pre}/?site=${encodeURIComponent(site)}`),
     overview: (site, q: V1Query, now) => run(site, { kind: "overview", q, rt: false, have: null, now: null }, now),
-    list: (site, q: V1Query, dim: ListDim, limit, search, channel, now) => run(site, { kind: "list", q, dim, limit, search, channel, now: null }, now),
+    list: (site, q: V1Query, dim: ListDim, limit, search, channel, now, ext) => run(site, { kind: "list", q, dim, limit, search, channel, now: null, ...(ext?.agent ? { agent: ext.agent } : {}) }, now),
     realtime: (site, now) => run(site, { kind: "realtime", now: null }, now),
     // annotations (N4): every MCP writer is an agent; the owner key through MCP is an agent with the owner's rights
     notes: (site) => noteBackend(stub(site), site, who ? { by: "agent", author: who.role === "owner" ? "agent" : who.name, owner: who.role === "owner", tokenId: who.id } : null),

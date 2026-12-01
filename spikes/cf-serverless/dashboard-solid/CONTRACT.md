@@ -67,8 +67,13 @@ interface Overview {
   series: Point[]; prevSeries: Point[];              // every bucket, zeros included, aligned 1:1
   lists: Record<OvDim, ListPage>;                    // top 10 per dimension (the ten + host + channel)
   dropped?: { today: Drops; period: Drops };         // v0.5: hits the Worker dropped as bots (CF adapter)
+  agents?: Agents | null;                            // v0.6: AI agents (side tables); null = a filter agents cannot follow
 }
-type Drops = { total: number; ua?: number; nojs?: number; asn?: number }
+type Drops = { total: number; ua?: number; nojs?: number; asn?: number; [named: `${"ua" | "nojs"}/${string}`]: number }
+interface AgentSum { hits; events; visitors: number | null }       // visitors: null under a path filter
+interface AgentRow { key; name; hits; events; visitors: number | null }   // key = agent id (list or signal id)
+interface AgentPage { key; hits; agents; title? }                  // key = stored path (or event name)
+interface Agents extends AgentSum { prev: AgentSum; top: AgentRow[]; agents_total; pages: AgentPage[]; pages_total; path? }
 ```
 
 ## Semantics the DO must follow
@@ -112,6 +117,14 @@ type Drops = { total: number; ua?: number; nojs?: number; asn?: number }
   suffix while titles exist, so a title change alone is not `same`.
 - **`dropped`**: bot drop counters by reason (`ua` bot user agent, `nojs` no screen class, `asn` cloud/hosting
   network), for today and for the period. It rides outside the etag, on `same` answers too.
+- **AI agents (v0.6)**: `agents` in the overview: the period's agent page views, events and
+  visitors, the previous period (clipped like `prev`), the top 5 agents and the top 5 pages they read; under a path
+  filter cut to that page (visitors null); under any other filter `null`. Outside the etag, like `dropped` (a `same`
+  answer carries it too; the adapter puts it on the cached overview). `list` takes `dim: "agent" | "agent_page" |
+  "agent_event"` with an optional `agent` (an id: that agent's pages/events) and a path filter only (other filters:
+  400). The human numbers never include agents (napkin/AGENTS.md). The dashboard shows them in the "AI agents" block
+  under the lists (`src/parts/Agents.tsx`): tapping an agent loads its pages (one list request); tapping a page filters
+  the dashboard by it.
 - **Link lists**: `list` also takes `dim: "outbound" | "download"` (custom events "Outbound Link: Click" /
   "File Download", key = the `url` prop, ordered by events). Not in the overview; no filter on them yet (M6).
   The dashboard shows them as the Events card's "Outbound" / "Downloads" tabs, only when the period's event list has

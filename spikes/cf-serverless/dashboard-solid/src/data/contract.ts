@@ -61,7 +61,16 @@ export interface Overview {
   lists: Record<OvDim, ListPage>; // top 10 per dimension
   /** the period's annotations (N4), oldest first; without a key only the public ones */
   annotations?: Note[];
+  /** v0.6: AI agents, counted apart from every number above (never in totals or lists); null: a filter they cannot follow */
+  agents?: Agents | null;
 }
+
+/** AI agents (agentic browsers, AI assistants and automated browsers that ran the tracker), from the DO's side tables.
+ *  hits = page views; visitors = distinct agent browsers per day, summed (null under a path filter). Outside the etag. */
+export interface AgentSum { hits: number; events: number; visitors: number | null }
+export interface AgentRow { key: string; name: string; hits: number; events: number; visitors: number | null }
+export interface AgentPage { key: string; hits: number; agents: number; title?: string }
+export interface Agents extends AgentSum { prev: AgentSum; top: AgentRow[]; agents_total: number; pages: AgentPage[]; pages_total: number; path?: string }
 
 /** An annotation (src/core/notes.ts): a dated note by the owner or an agent */
 export interface Note {
@@ -84,6 +93,8 @@ export interface Adapter {
   overview(q: Query): Promise<Overview>;
   /** One list (a tab, "Show all", a channel's parts), optionally searched (substring, case-insensitive). */
   list(q: Query, dim: Dim, opts: { limit: number; search?: string; channel?: string }): Promise<ListPage>;
+  /** one agent's pages (dim agent_page with agent) */
+  agentPages?(q: Query, agent: string, limit: number): Promise<{ rows: AgentPage[]; total: number }>;
   realtime(): Promise<Realtime>;
   /** annotations: create (id null), update (edit) or delete (edit null); the kept copy of view q is patched to match */
   annotate?(q: Query, id: number | null, edit: NoteEdit | null): Promise<Note | null>;

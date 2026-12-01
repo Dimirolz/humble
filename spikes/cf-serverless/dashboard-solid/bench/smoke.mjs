@@ -41,8 +41,23 @@ try {
   await goto(b, url()); await settle();
   await c("mode", `document.documentElement.dataset.mode`);
   await c("tiles", `[...document.querySelectorAll('.tile')].map(t=>t.dataset.tile+'='+t.querySelector('.v').textContent+' '+t.querySelector('.delta').textContent).join(' | ')`);
-  await c("cards", `[...document.querySelectorAll('.list')].map(l=>(l.querySelector('[role=tab][aria-selected=true]')?.textContent||l.querySelector('h2').textContent)+':'+l.querySelectorAll('.row').length).join(' ')`);
+  await c("cards", `[...document.querySelectorAll('.list:not(.agents)')].map(l=>(l.querySelector('[role=tab][aria-selected=true]')?.textContent||l.querySelector('h2').textContent)+':'+l.querySelectorAll('.row').length).join(' ')`);
   expect("cards", (checks.cards.match(/:/g) || []).length === 5);
+  // v0.6 AI agents: one quiet block under the lists, from the same overview answer (no extra request)
+  await c("agents", `(()=>{const a=document.querySelector('[data-agents]'); return a ? a.querySelector('[data-agents-sum]')?.textContent.trim() + ' rows=' + a.querySelectorAll('[data-agent]').length : 'none'})()`);
+  expect("agents", /page views? by AI agents/.test(checks.agents));
+  if (/rows=[1-9]/.test(checks.agents)) {
+    const reqs0 = await b.evalJs(`performance.getEntriesByType('resource').filter(e=>e.name.includes('api/v1/list')).length`);
+    await b.evalJs(`document.querySelector('[data-agent]').click()`);
+    await until(b, `!!document.querySelector('[data-agent-chip]')`);
+    await c("agentPick", `(()=>{const a=document.querySelector('[data-agents]'); return a.querySelector('[data-agent-chip] b').textContent + ' tab=' + a.querySelector('[role=tab][aria-selected=true]').textContent + ' pages=' + a.querySelectorAll('[data-agent-page]').length + ' lists=' + (performance.getEntriesByType('resource').filter(e=>e.name.includes('api/v1/list')).length - ${reqs0})})()`);
+    expect("agentPick", /tab=Pages they read pages=[1-9]\d* lists=1$/.test(checks.agentPick));
+    await shot(`${data}-agents-light`, false);
+    await b.evalJs(`document.querySelector('[data-agent-page]').click()`); await settle();
+    await c("agentPage", `location.search + ' chips=' + document.querySelectorAll('.filters .chip, .chips .chip').length + ' pick=' + !!document.querySelector('[data-agent-chip]')`);
+    expect("agentPage", /f=path/.test(decodeURIComponent(checks.agentPage)) && /pick=false$/.test(checks.agentPage));
+    await goto(b, url()); await settle();
+  }
   await c("bars", `document.querySelectorAll('.plot .bar').length`);
   expect("bars", checks.bars === 7);
   // metric switch

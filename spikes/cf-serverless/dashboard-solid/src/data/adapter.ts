@@ -1,4 +1,4 @@
-import type { Adapter, Dim, ListPage, Overview, Query, Realtime, Config, Note, NoteEdit } from "./contract.ts";
+import type { Adapter, Dim, ListPage, Overview, Query, Realtime, Config, Note, NoteEdit, AgentPage } from "./contract.ts";
 
 /** The adapter in use: the fixture one when a fixture script set it (spikes/dashboard-design), else the HTTP API. */
 export function adapter(): Adapter & { peek?(q: Query): Overview | null; setSite?(s: string): void } {
@@ -100,12 +100,14 @@ export function http(base: string): Adapter & { peek(q: Query): Overview | null;
       first = false;
       take(a);
       if (!config) req<Config>("config").then((c) => { config = c; waitConfig?.(c); }, () => {});
-      if (a.same && held) return held.data;
+      // the agents ride outside the etag (side tables): a `same` answer still brings fresh ones
+      if (a.same && held) return a.agents !== undefined ? { ...held.data, agents: a.agents } : held.data;
       if (a.same) return this.load(q); // the cache entry vanished meanwhile: ask again without the etag
       const o = strip(a);
       if (a.etag) write(k, a.etag, o);
       return o;
     },
+    agentPages: (q: Query, agent: string, limit: number) => req<{ rows: AgentPage[]; total: number }>("list", { ...viewBody(q), dim: "agent_page", agent, limit }),
     list: (q: Query, dim: Dim, opts) => req<ListPage>("list", { ...viewBody(q), dim, limit: opts.limit, search: opts.search ?? "", ...(opts.channel ? { channel: opts.channel } : {}) }),
     async annotate(q: Query, id: number | null, edit: NoteEdit | null): Promise<Note | null> {
       const u = base + "annotations" + (id ? "/" + id : "") + (site ? "?site=" + encodeURIComponent(site) : "");

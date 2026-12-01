@@ -9,7 +9,7 @@
 //   - errors are {code, message, hint, valid_values?}: a tool error (isError) for bad arguments, JSON-RPC
 //     errors only for protocol faults;
 //   - initialize, tools/list and ping need no data and no token check against storage.
-import { DIMS, LIST_DIMS, FILTER_DIMS, LINK_DIMS, PERIODS as V1_PERIODS, MAX_DAYS, V1Error, readQuery, addDays, localDate, localMidnight,
+import { DIMS, LIST_DIMS as ALL_LIST_DIMS, AGENT_DIMS, FILTER_DIMS, LINK_DIMS, PERIODS as V1_PERIODS, MAX_DAYS, V1Error, readQuery, addDays, localDate, localMidnight,
   type Dim, type ListDim, type Filter, type ListPage, type Overview, type Period, type Realtime, type Totals, type V1Query } from "./v1.ts";
 import { CHANNELS } from "./channels.ts";
 import type { Query } from "./engine.ts";
@@ -22,6 +22,8 @@ export const MCP_VERSION = "0.5.0";
 const PROTOCOLS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 /** the v1 presets (src/core/v1.ts); a custom range is from/to instead */
 export const PERIODS: Period[] = [...V1_PERIODS];
+/** the list tool's dimensions (the AI agents have their own tool, `agents`) */
+const LIST_DIMS: readonly ListDim[] = ALL_LIST_DIMS.filter((d) => !(AGENT_DIMS as readonly string[]).includes(d));
 /** dimensions an agent may name, with friendlier aliases */
 const ALIAS: Record<string, ListDim> = { page: "path", pages: "path", referrer: "ref_host", referrers: "ref_host", source: "ref_host", sources: "ref_host",
   utm: "utm_source", campaign: "utm_campaign", campaigns: "utm_campaign", medium: "utm_medium", term: "utm_term", content: "utm_content",
@@ -39,8 +41,8 @@ export interface AgentBackend {
   nowUs(): number;
   /** the dashboard URL of a site (no key in it) */
   dashboard(site: string): string;
-  overview(site: string, q: V1Query, nowUs: number): Promise<Overview & { dropped?: { today: Drops; period: Drops }; annotations?: Note[] }>;
-  list(site: string, q: V1Query, dim: ListDim, limit: number, search: string, channel: string | null, nowUs: number): Promise<ListPage>;
+  overview(site: string, q: V1Query, nowUs: number): Promise<Overview & { dropped?: { today: Drops; period: Drops }; annotations?: Note[]; agents?: AgentsOut | null }>;
+  list(site: string, q: V1Query, dim: ListDim, limit: number, search: string, channel: string | null, nowUs: number, ext?: { agent: string | null }): Promise<ListPage>;
   realtime(site: string, nowUs: number): Promise<Realtime>;
   /** annotations (N4, src/core/notes.ts) of one site, as the caller's key may use them */
   notes?(site: string): NoteBackend;
@@ -57,6 +59,9 @@ export type RangeArgFn = (a: Args) => V1Query;
 
 /** bot hits dropped before storage, by reason (ua, nojs, asn) and total; CF adapter */
 export type Drops = Record<string, number>;
+/** the overview's AI agents block (src/adapters/do/sitelog.ts AgentsBlock) */
+export interface AgentsSumOut { hits: number; events: number; visitors: number | null }
+export interface AgentsOut extends AgentsSumOut { prev: AgentsSumOut; top: { key: string; name: string; hits: number; events: number; visitors: number | null }[]; agents_total: number; pages: { key: string; hits: number; agents: number; title?: string }[]; pages_total: number }
 
 export class ToolError extends Error {
   constructor(public code: string, message: string, public hint: string, public valid_values?: string[]) {
@@ -86,6 +91,9 @@ export const TOOLS = [
     inputSchema: { type: "object", required: ["dim"], properties: { site: siteProp, dim: { type: "string", enum: [...LIST_DIMS], description: DIM_HELP },
       ...rangeProps, filters: filtersProp, channel: { type: "string", enum: [...CHANNELS], description: "With dim channel: list this channel's parts (referrer hosts and utm_mediums) instead of the channels." },
       limit: { type: "integer", minimum: 1, maximum: 100, default: 10 }, search: { type: "string", description: "case-insensitive substring of the key" } } }, annotations: { readOnlyHint: true } },
+  { name: "agents", title: "AI agents", description: "AI agents (agentic browsers, AI assistants and automated browsers that ran the tracker) for a period: who they were, how many page views and visitors, and the pages they read and the events they sent. They are counted apart from the human numbers (never in visitors or pageviews). Give `agent` (an id from this tool) for one agent's pages and events.",
+    inputSchema: { type: "object", properties: { site: siteProp, ...rangeProps, agent: { type: "string", description: "an agent id (the `agent` field of a row), e.g. \"chatgpt\" or \"webdriver\"" },
+      path: { type: "string", description: "only this page (a stored path, e.g. \"/posts/x\")" }, limit: { type: "integer", minimum: 1, maximum: 100, default: 10 } } }, annotations: { readOnlyHint: true } },
   { name: "realtime", title: "Reading now", description: "Visitors in the last 5 minutes and the pages they read.",
     inputSchema: { type: "object", properties: { site: siteProp } }, annotations: { readOnlyHint: true } },
   { name: "export_day", title: "Export one day", description: "Everything about one local day as format humble-day/1: totals, 24 hourly buckets, and every list (path, entry/exit page, referrer, UTM source/medium/campaign/term/content, country, city, browser and version, OS and version, device, host, event) up to `limit` rows each. For archiving or your own analysis. (Raw events: the raw_export tool.)",
@@ -99,6 +107,7 @@ const INSTRUCTIONS = "humble: cookieless web analytics for this install's sites.
   "(it always includes the previous period). Rules: compare before concluding; with under ~50 visitors a percentage change is noise, say so; " +
   "known bots are already excluded, visitors are counted per day (a person on two days counts twice in a 7-day total); all dates are local to the site's tz. " +
   "For a slice the fixed tools lack, use `query` (any dimension, filters, time buckets); for questions about sequences or per-visit logic, `raw_export` (needs the raw scope). " +
+  "Traffic has three classes: bots (dropped, counted in bots_dropped), AI agents (counted apart: ai_agents in overview, the `agents` tool) and humans (every other number). " +
   "Annotations: when you find the cause of a spike or drop (with evidence: the referrer, page or campaign that moved), write one short note with `annotate` (needs the annotate scope); check `annotations` first, never guess.";
 
 /** tools/list: the read tools (incl. query, raw_export), then the annotation tools (src/core/notes.ts) */
@@ -231,8 +240,10 @@ export async function callTool(name: string, a: Args, b: AgentBackend, role: Rol
       },
       ...(o.annotations ? { annotations: o.annotations.map((n) => ({ id: n.id, date: n.date, ...(n.time ? { time: n.time } : {}), text: n.text, by: n.by, author: n.author })) } : {}),
       ...(o.dropped ? { bots_dropped: { period: dropsOut(o.dropped.period), today: dropsOut(o.dropped.today) } } : {}),
+      ...(o.agents !== undefined ? { ai_agents: agentsOut(o.agents) } : {}),
       notes: [...smallNote(t.visitors, p.visitors), "Visitors are counted per day: in a multi-day total a returning reader counts once per day.", CH_NOTE,
-        ...(o.dropped?.period?.total ? ["bots_dropped: hits not counted (ua = bot user agent, nojs = no JavaScript, asn = cloud network)."] : [])],
+        ...(o.dropped?.period?.total ? ["bots_dropped: hits not counted (ua = bot user agent, nojs = no JavaScript, asn = cloud network; ua/<name> = a listed bot by name)."] : []),
+        ...(o.agents?.hits || o.agents?.events ? ["ai_agents: AI agents and automated browsers that ran the tracker, counted apart; none of them is in totals. Use the agents tool for their pages."] : [])],
     };
   }
   if (name === "list") {
@@ -256,6 +267,7 @@ export async function callTool(name: string, a: Args, b: AgentBackend, role: Rol
     return { site, tz: b.tz, period: periodOut(q, pg.range!), dim, ...(channel ? { channel } : {}), ...(filters.length ? { filters: Object.fromEntries(filters.map((f) => [f.dim, f.value])) } : {}),
       distinct_keys: pg.total, shown: pg.rows.length, rows: keyed(dim, pg.rows, 0).map((x, i) => ({ rank: i + 1, ...x })), notes };
   }
+  if (name === "agents") return agentsTool(siteArg(a, b), a, b, now);
   if (name === "realtime") {
     const site = siteArg(a, b);
     const r = await b.realtime(site, now);
@@ -265,6 +277,51 @@ export async function callTool(name: string, a: Args, b: AgentBackend, role: Rol
   if (name === "query") return runQueryTool(siteArg(a, b), a, b, now, ToolError, (x) => rangeArg(x, []));
   if (name === "raw_export") return runRawTool(siteArg(a, b), a, b, now, role, ToolError, (x) => rangeArg(x, []));
   throw new ToolError("unknown_tool", `No tool ${JSON.stringify(name)}.`, "Call tools/list.", TOOLS.map((t) => t.name));
+}
+
+/** the overview's ai_agents: page views, visitors and events, the change, the top agents and the pages they read */
+function agentsOut(g: AgentsOut | null) {
+  if (!g) return { unavailable: "AI agents are not split by this filter (only a path filter applies to them)." };
+  // none now and none before: two numbers (the overview answer stays small)
+  if (!g.hits && !g.events && !g.prev.hits && !g.prev.events) return { page_views: 0, previous: { page_views: 0 } };
+  return {
+    page_views: g.hits, events: g.events, ...(g.visitors !== null ? { visitors: g.visitors } : {}),
+    previous: { page_views: g.prev.hits, events: g.prev.events, ...(g.prev.visitors !== null ? { visitors: g.prev.visitors } : {}) },
+    top: g.top.map((x) => ({ agent: x.key, name: x.name, page_views: x.hits, ...(x.events ? { events: x.events } : {}), ...(x.visitors !== null ? { visitors: x.visitors } : {}) })),
+    distinct_agents: g.agents_total,
+    top_pages: g.pages.map((x) => ({ path: x.key, ...(x.title ? { title: x.title } : {}), page_views: x.hits, agents: x.agents })),
+  };
+}
+
+/** the agents tool: the agents of a period (or one agent) with their pages and events; three side-table lists */
+async function agentsTool(site: string, a: Args, b: AgentBackend, now: number) {
+  const limit = intArg(a.limit, 10, 1, 100, "limit");
+  if (a.agent !== undefined && (typeof a.agent !== "string" || !a.agent || a.agent.length > 64)) throw new ToolError("bad_argument", "agent must be an agent id.", "Call agents without `agent` and use a row's `agent` field.");
+  if (a.path !== undefined && typeof a.path !== "string") throw new ToolError("bad_argument", "path must be a string.", "A stored path, e.g. \"/posts/x\".");
+  const q = rangeArg(a, typeof a.path === "string" ? [{ dim: "path", value: a.path }] : []);
+  const agent = (a.agent as string | undefined) ?? null;
+  const ext = { agent };
+  const [ag, pg, ev] = await Promise.all([
+    b.list(site, q, "agent", agent ? 1 : limit, "", null, now, ext),
+    b.list(site, q, "agent_page", limit, "", null, now, ext),
+    b.list(site, q, "agent_event", limit, "", null, now, ext),
+  ]);
+  const rows = ag.rows as unknown as AgentsOut["top"];
+  if (agent && !rows.length) {
+    const all = await b.list(site, q, "agent", 100, "", null, now, { agent: null });
+    throw new ToolError("unknown_agent", `No hits from agent ${JSON.stringify(agent)} in this period.`, "Use an id from valid_values (agents seen in this period), or a longer period.", (all.rows as unknown as AgentsOut["top"]).map((x) => x.key));
+  }
+  return {
+    site, tz: b.tz, period: periodOut(q, pg.range!), ...(agent ? { agent } : {}), ...(typeof a.path === "string" ? { path: a.path } : {}),
+    agents: rows.map((x) => ({ agent: x.key, name: x.name, page_views: x.hits, events: x.events, ...(x.visitors !== null ? { visitors: x.visitors } : {}) })),
+    distinct_agents: ag.total,
+    pages: (pg.rows as unknown as AgentsOut["pages"]).map((x) => ({ path: x.key, ...(x.title ? { title: x.title } : {}), page_views: x.hits, agents: x.agents })),
+    distinct_pages: pg.total,
+    events: (ev.rows as unknown as AgentsOut["pages"]).map((x) => ({ event: x.key, count: x.hits, agents: x.agents })),
+    notes: ["AI agents are counted apart from humans: none of these hits is in the visitors or pageviews of overview/list/query.",
+      "An agent is named by its User-Agent (AgentCake's lists), a Web Bot Auth signer, or the tracker's automation signals (webdriver = navigator.webdriver; ua-rewritten = a User-Agent rewritten in an automated Chromium).",
+      "Visitors: distinct agent browsers per day (the same daily-salted hash as human visitors), summed over days."],
+  };
 }
 
 /** the lists of humble-day/1: every dimension a filter can use (channel is derived; see the list tool) */

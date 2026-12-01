@@ -1,5 +1,6 @@
 // HTTP handlers over web-standard Request/Response: shared by every JS target (Workers, Vercel/Netlify
 // edge functions, Deno, Bun). The adapter supplies Storage, the request facts (IP, geo) and the clock.
+import { classifyAgent } from "./traffic.ts";
 import { Engine, type Query, type Facts } from "./engine.ts";
 import { frames, readFxBody, readMany, serveFx } from "./fx.ts";
 import { serveQueries, readQueryBody, type ServeReply } from "./serve.ts";
@@ -135,6 +136,10 @@ async function route(req: Request, p: Platform): Promise<Response | null> {
       city = h.get("x-test-city") ?? city;
     }
     const facts: Facts = { body, ua: req.headers.get("user-agent") ?? "", ip, country, city };
+    // v0.6: AI agents never reach the event log (src/core/traffic.ts). This path (the v0.2 D1 mode, Node hosts)
+    // has no agent tables: an agent hit is not stored; the DO mode counts it (src/adapters/cloudflare/do.ts)
+    const ag = classifyAgent({ ua: facts.ua, body, signature: req.headers.get("signature-agent") });
+    if (ag) return json({ ok: false, reason: "Agent", agent: ag.name }, 202, meterHeaders(p));
     const r = await eng.ingest(facts, ts);
     if (cfg.lazyCompactEvery > 0 && Math.random() * cfg.lazyCompactEvery < 1) p.defer(eng.tick().catch(() => {}));
     return json("rejected" in r ? { ok: false, reason: r.rejected } : { ok: true }, 202, meterHeaders(p));

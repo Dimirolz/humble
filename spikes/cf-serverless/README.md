@@ -88,7 +88,8 @@ scheduler migrates one legacy day per step into HBD2 shards in R2 (169 steps for
 
 - Tracker `GET /script.js`: 1017 B minified, **608 B gzipped**. Cookieless, sendBeacon with fetch-keepalive
   fallback, pushState/replaceState/popstate/`astro:page-load`, `data-site`, optional `data-dnt` (DNT/GPC),
-  screen-width bucket (mobile <576, tablet <992, desktop), and it skips localhost/webdriver unless `data-allow-local`.
+  screen-width bucket (mobile <576, tablet <992, desktop), and it skips localhost unless `data-allow-local` (v0.1-v0.5
+  also skipped webdriver; v0.6 sends it with a flag, see below).
 - Ingest: site allow-list, bot UA list, `request.cf` country/city, small UA parser in the core (browser,
   OS, versions), referrer host/path (internal navigation is not a referral), UTM params. Visitor id is
   SHA-256(salt, site, IP, UA)[:16] with a D1 salt rotated at UTC midnight; IP and full UA are never stored.
@@ -497,3 +498,17 @@ R2 storage and compaction CPU are far from their limits (napkin/V02.md section 5
   Class B read (38 per cold 1M view). That is still far under 10M/month.
 - **The wasm grew 37%** (119.8 KB gz).
 - **Tail records travel as base64 JSON** (~190 B/event) and are not persisted in IndexedDB.
+
+## v0.6 AI agents (branch `spikes/v06-agents`, not deployed)
+Three traffic classes: **bots** (dropped at the edge, counted by reason and now by name: `ua/gptbot`), **AI agents**
+(ran the page's JavaScript but are automated: a listed AI product or automated browser in the UA, a Web Bot Auth
+`Signature-Agent`, or the tracker's `webdriver` / `ua-rewritten` signals; counted apart) and **humans** (the event
+log; unchanged). Rules, lists, storage and limits: `napkin/AGENTS.md`; migration and rollback:
+`docs/CUTOVER-v06-agents.md`.
+- Tracker: sends webdriver visits with `w` (bit 1 webdriver, bit 2 a rewritten UA: `userAgentData` brands empty or of
+  another version than the UA) instead of skipping them; localhost and DNT/GPC skips stay. 825 B gz (721 before).
+- Worker: `classifyAgent` (src/core/traffic.ts) before the core; an agent goes to the DO's `agent()` RPC, which parses
+  it with the core (URL hygiene, the site check) under a neutral UA and counts it in the side tables `agents` and
+  `agent_v`. The ASN rule does not apply to agents. Lists: AgentCake (MIT) via `scripts/agent-lists.mjs`.
+- API v1: `overview.agents`, `list` dims `agent`, `agent_page`, `agent_event` (+ `agent`). MCP: `ai_agents` in
+  `overview`, the `agents` tool. Dashboard: the "AI agents" block under the lists.

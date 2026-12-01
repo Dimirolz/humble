@@ -11,7 +11,7 @@ import { join } from "node:path";
 const [bin, owner, blog, out] = process.argv.slice(2);
 mkdirSync(join(out, "frames"), { recursive: true });
 const dir = mkdtempSync(join(tmpdir(), "cdp-"));
-const chrome = spawn(bin, ["--headless=new", "--no-sandbox", "--remote-debugging-port=0", `--user-data-dir=${dir}`, "--no-first-run", "--window-size=390,844", "about:blank"], { stdio: "ignore" });
+const chrome = spawn(bin, ["--headless=new", "--no-sandbox", "--remote-debugging-port=0", `--user-data-dir=${dir}`, "--no-first-run", "--window-size=390,844", "--disable-blink-features=AutomationControlled", "about:blank"], { stdio: "ignore" });
 const kill = () => { try { chrome.kill("SIGKILL"); } catch {} rmSync(dir, { recursive: true, force: true }); };
 process.on("exit", kill);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -44,8 +44,12 @@ await sleep(300);
 const t = await (await fetch(`http://127.0.0.1:${port}/json/new?about:blank`, { method: "PUT" })).json();
 const B = await connect(t.webSocketDebuggerUrl);
 await B.cdp("Page.enable");
-// headless Chrome says "HeadlessChrome" in its UA, which the core drops as a bot: the reader is a normal desktop Chrome
-await B.cdp("Network.setUserAgentOverride", { userAgent: "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36" });
+// headless Chrome says "HeadlessChrome" in its UA and sets navigator.webdriver, which make it an AI agent (v0.6), not a
+// view: the reader is a normal desktop Chrome (webdriver hidden by the flag above; the UA and userAgentData's brands
+// name the binary's own version, as in a person's Chrome)
+const ver = (await B.cdp("Browser.getVersion")).product.split("/")[1].split(".")[0];
+await B.cdp("Network.setUserAgentOverride", { userAgent: `Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${ver}.0.0.0 Safari/537.36`,
+  userAgentMetadata: { brands: [{ brand: "Chromium", version: ver }, { brand: "Google Chrome", version: ver }], fullVersion: `${ver}.0.0.0`, platform: "Linux", platformVersion: "", architecture: "x86", model: "", mobile: false } });
 const visitAt = Date.now();
 await B.cdp("Page.navigate", { url: blog });
 let flip = null, data = null, n = 0;

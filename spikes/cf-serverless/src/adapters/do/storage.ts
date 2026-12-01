@@ -63,6 +63,13 @@ export const SCHEMA = [
   "CREATE TABLE IF NOT EXISTS drops (slot INTEGER NOT NULL, reason TEXT NOT NULL, n INTEGER NOT NULL, PRIMARY KEY (slot, reason)) WITHOUT ROWID",
   // the last title seen per stored path (N7); v orders the changes (the newest v is the titles version in etags)
   "CREATE TABLE IF NOT EXISTS titles (path TEXT PRIMARY KEY, title TEXT NOT NULL, v INTEGER NOT NULL) WITHOUT ROWID",
+  // v0.6 AI agents (src/core/traffic.ts): agent hits never enter the event log. Per 15-minute slot
+  // (UTC), agent id, kind (0 pageview: key = stored path; 1 custom event: key = event name) -> hits
+  "CREATE TABLE IF NOT EXISTS agents (slot INTEGER NOT NULL, agent TEXT NOT NULL, kind INTEGER NOT NULL, key TEXT NOT NULL, n INTEGER NOT NULL, PRIMARY KEY (slot, agent, kind, key)) WITHOUT ROWID",
+  // distinct agent visitors per UTC day (h = the same daily-salted hash as a human visitor id, cut to 64 bits;
+  // the salt is deleted after its day), with the slot of the first hit: visitors in a range = rows in its slots
+  "CREATE TABLE IF NOT EXISTS agent_v (day INTEGER NOT NULL, agent TEXT NOT NULL, h TEXT NOT NULL, slot INTEGER NOT NULL, PRIMARY KEY (day, agent, h)) WITHOUT ROWID",
+  "CREATE INDEX IF NOT EXISTS agent_v_slot ON agent_v (slot)",
 ];
 
 /** drop counters are kept per 15-minute slot, so any zone's local day (also :30 and :45 zones) sums exactly */
@@ -477,6 +484,7 @@ export class DoStorage implements Storage {
       bytes -= keep[i].b;
     }
     this.sweepDrops(DROP_KEEP_DAYS * 96);
+    this.sweepAgents(DROP_KEEP_DAYS * 96);
   }
 
   /** test/measurement: entries and bytes of the block cache */
@@ -516,6 +524,39 @@ export class DoStorage implements Storage {
       const i = k.indexOf("|");
       this.q("INSERT INTO drops (slot, reason, n) VALUES (?, ?, ?) ON CONFLICT (slot, reason) DO UPDATE SET n = n + excluded.n", +k.slice(0, i), k.slice(i + 1), n);
     }
+  }
+  /** agent rows: one upsert per (slot, agent, kind, key) and one insert per new (day, agent, visitor) */
+  writeAgents(hits: Map<string, number>, seen: [number, string, string, number][]) {
+    for (const [k, n] of hits) {
+      const [slot, agent, kind, key] = k.split("\u0000");
+      this.q("INSERT INTO agents (slot, agent, kind, key, n) VALUES (?, ?, ?, ?, ?) ON CONFLICT (slot, agent, kind, key) DO UPDATE SET n = n + excluded.n", +slot, agent, +kind, key, n);
+    }
+    for (const [day, agent, h, slot] of seen) this.q("INSERT OR IGNORE INTO agent_v (day, agent, h, slot) VALUES (?, ?, ?, ?)", day, agent, h, slot);
+  }
+  /** is this (day, agent, visitor) stored already */
+  agentSeen(day: number, agent: string, h: string): boolean {
+    return this.q("SELECT 1 AS x FROM agent_v WHERE day = ? AND agent = ? AND h = ?", day, agent, h).length > 0;
+  }
+  /** hits per agent and kind in slots [a, b), optionally of one stored path (pageviews) */
+  agentHits(a: number, b: number, path: string | null): { agent: string; kind: number; n: number }[] {
+    return (path === null
+      ? this.q("SELECT agent, kind, sum(n) AS n FROM agents WHERE slot >= ? AND slot < ? GROUP BY agent, kind", a, b)
+      : this.q("SELECT agent, kind, sum(n) AS n FROM agents WHERE slot >= ? AND slot < ? AND kind = 0 AND key = ? GROUP BY agent, kind", a, b, path)) as any;
+  }
+  /** distinct visitors per agent in slots [a, b) (counted per UTC day, in the slot of their first hit) */
+  agentVisitors(a: number, b: number): { agent: string; v: number }[] {
+    return this.q("SELECT agent, count(*) AS v FROM agent_v WHERE slot >= ? AND slot < ? GROUP BY agent", a, b) as any;
+  }
+  /** keys (paths or event names) by hits in slots [a, b), of one agent or all */
+  agentKeys(a: number, b: number, kind: number, agent: string | null, path: string | null): { key: string; n: number; agents: number }[] {
+    const w = (agent === null ? "" : " AND agent = ?") + (path === null ? "" : " AND key = ?");
+    const args = [a, b, kind, ...(agent === null ? [] : [agent]), ...(path === null ? [] : [path])];
+    return this.q(`SELECT key, sum(n) AS n, count(DISTINCT agent) AS agents FROM agents WHERE slot >= ? AND slot < ? AND kind = ?${w} GROUP BY key`, ...args) as any;
+  }
+  /** keeps the newest `slots` slots of agent rows (relative to the newest stored slot, like drops) */
+  sweepAgents(slots: number) {
+    this.q("DELETE FROM agents WHERE slot < (SELECT max(slot) FROM agents) - ?", slots);
+    this.q("DELETE FROM agent_v WHERE slot < (SELECT max(slot) FROM agent_v) - ?", slots);
   }
   /** keeps the newest `slots` slots (relative to the newest stored slot) */
   sweepDrops(slots: number) {

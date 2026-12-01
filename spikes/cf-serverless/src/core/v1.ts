@@ -27,10 +27,19 @@ export type Dim = (typeof DIMS)[number] | Exclude<(typeof MORE_DIMS)[number], "c
  *  sends with data-outbound / data-files (props {"url": ...}; grouped by the raw props on the core's scan path) */
 export const LINK_DIMS = { outbound: "Outbound Link: Click", download: "File Download" } as const;
 export type LinkDim = keyof typeof LINK_DIMS;
-export type ListDim = Dim | "channel" | LinkDim;
-export const LIST_DIMS: readonly ListDim[] = [...DIMS, ...MORE_DIMS, ...(Object.keys(LINK_DIMS) as LinkDim[])];
-/** dimensions a filter can use (channel is not one: it is an OR of hosts and mediums; the link lists are props) */
-export const FILTER_DIMS: readonly Dim[] = LIST_DIMS.filter((d): d is Dim => d !== "channel" && !Object.hasOwn(LINK_DIMS, d));
+/** v0.6 (list only): AI agents from the DO's side tables, never the event log: the agents, the pages
+ *  they read and the custom events they sent (`agent` narrows the last two to one agent). Only a path filter applies. */
+export const AGENT_DIMS = ["agent", "agent_page", "agent_event"] as const;
+export type AgentDim = (typeof AGENT_DIMS)[number];
+export type ListDim = Dim | "channel" | LinkDim | AgentDim;
+export const LIST_DIMS: readonly ListDim[] = [...DIMS, ...MORE_DIMS, ...(Object.keys(LINK_DIMS) as LinkDim[]), ...AGENT_DIMS];
+/** dimensions a filter can use (channel is not one: it is an OR of hosts and mediums; the link lists are props; agents are side tables) */
+export const FILTER_DIMS: readonly Dim[] = LIST_DIMS.filter((d): d is Dim => d !== "channel" && !Object.hasOwn(LINK_DIMS, d) && !(AGENT_DIMS as readonly string[]).includes(d));
+/** the path the agent numbers are cut to: null = all paths; undefined = a filter agents cannot follow (country, ...) */
+export function agentPath(q: V1Query): string | null | undefined {
+  if (q.filters.some((f) => f.dim !== "path")) return undefined;
+  return q.filters.find((f) => f.dim === "path")?.value ?? null;
+}
 export const PERIODS = ["today", "yesterday", "7d", "30d", "90d", "12mo", "all"] as const;
 export type Period = (typeof PERIODS)[number] | "custom";
 export type Granularity = "hour" | "day" | "week" | "month";
@@ -113,7 +122,7 @@ export function readQuery(b: any): V1Query {
 }
 
 export interface OverviewReq { kind: "overview"; q: V1Query; rt: boolean; have: string | null; now: number | null }
-export interface ListReq { kind: "list"; q: V1Query; dim: ListDim; limit: number; search: string; channel: string | null; now: number | null }
+export interface ListReq { kind: "list"; q: V1Query; dim: ListDim; limit: number; search: string; channel: string | null; now: number | null; agent?: string | null }
 export interface ExportReq { kind: "export"; day: string; now: number | null }
 export type V1Req = OverviewReq | ListReq | ExportReq | { kind: "realtime"; now: number | null };
 
@@ -139,7 +148,10 @@ export function parseList(b: any, testMode: boolean): ListReq {
   if (typeof search !== "string" || search.length > 200) throw new V1Error("search: a string, at most 200 chars");
   const channel = b.channel ?? null;
   if (channel !== null && (b.dim !== "channel" || !(CHANNELS as readonly string[]).includes(channel))) throw new V1Error("channel: with dim channel, one of " + CHANNELS.join(", ") + " (its referrers and mediums)");
-  return { kind: "list", q, dim: b.dim, limit, search, channel, now: readNow(b.now, testMode) };
+  const agent = b.agent ?? null;
+  if (agent !== null && (!(AGENT_DIMS as readonly string[]).includes(b.dim) || typeof agent !== "string" || !agent || agent.length > 64)) throw new V1Error("agent: with dim agent, agent_page or agent_event, an agent id (the key of a dim agent row)");
+  if ((AGENT_DIMS as readonly string[]).includes(b.dim) && agentPath(q) === undefined) throw new V1Error("filters: the agent lists take a path filter only");
+  return { kind: "list", q, dim: b.dim, limit, search, channel, now: readNow(b.now, testMode), ...(agent !== null ? { agent } : {}) };
 }
 
 /** GET /api/v1/export?day=YYYY-MM-DD (a local date): the raw events of one day as NDJSON */

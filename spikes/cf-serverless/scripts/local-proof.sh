@@ -24,8 +24,11 @@ TMP=$(mktemp -d)
 RULES="--host-resolver-rules=MAP *.test 127.0.0.1"
 CHROME_UA="Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML like Gecko) Chrome/142.0.0.0 Safari/537.36"
 FIREFOX_UA="Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:144.0) Gecko/20100101 Firefox/144.0"
-printf '{"args":"--no-sandbox,%s,--user-agent=%s"}' "$RULES" "$CHROME_UA" > $TMP/chrome.json
-printf '{"args":"--no-sandbox,%s,--user-agent=%s"}' "$RULES" "$FIREFOX_UA" > $TMP/firefox.json
+# v0.6: an automated Chrome is an AI agent unless it hides navigator.webdriver; the readers here hide
+# it (AutomationControlled off), and the blog is plain http, so Chrome has no userAgentData to give the UA away
+HUMAN="--disable-blink-features=AutomationControlled"
+printf '{"args":"--no-sandbox,%s,%s,--user-agent=%s"}' "$RULES" "$HUMAN" "$CHROME_UA" > $TMP/chrome.json
+printf '{"args":"--no-sandbox,%s,%s,--user-agent=%s"}' "$RULES" "$HUMAN" "$FIREFOX_UA" > $TMP/firefox.json
 printf '{"args":"--no-sandbox,%s"}' "$RULES" > $TMP/plain.json
 # One Chrome at a time: a headless Chrome is ~160 threads, and small containers cap pids (512 here).
 ab() { s=$1; shift; timeout 60 agent-browser --session "$s" --config "$TMP/$s.json" "$@" >/dev/null; }
@@ -51,12 +54,12 @@ done_s chrome; budget
 echo "== phone (iPhone 14 emulation): direct visit with utm_source=mastodon, two SPA navigations"
 CHROME=${CHROME:-$(ls -d ~/.agent-browser/browsers/chrome-*/chrome | sort -V | tail -1)}
 # agent-browser drops device emulation on every `open`, so the phone runs through a tiny CDP driver
-node scripts/cdp-phone.mjs "$CHROME" '[["goto","http://blog.test:4321/?utm_source=mastodon"],["eval","innerWidth"],["click","#p2"],["click","#home"]]'
+CDP_ARGS="$HUMAN" node scripts/cdp-phone.mjs "$CHROME" '[["goto","http://blog.test:4321/?utm_source=mastodon"],["eval","innerWidth"],["click","#p2"],["click","#home"]]'
 budget
 echo "== desktop Firefox: direct visit"
 ab firefox open http://blog.test:4321/; pause
 done_s firefox; budget
-echo "== headless Chrome with its own UA (HeadlessChrome): must be dropped as a bot"
+echo "== headless Chrome as it comes (HeadlessChrome UA, navigator.webdriver): an AI agent (headlesschrome), not a view"
 ab plain open http://blog.test:4321/posts/second.html; pause
 done_s plain
 
@@ -106,9 +109,9 @@ node napkin/run.mjs "$CHROME" "$W$P" '[{"q":"path=do&days=7&end='"$TODAY"'&site=
 budget
 node napkin/run.mjs "$CHROME" "$W$P" '[{"q":"path=browser&days=7&end='"$TODAY"'&site=dimailin.com&f=path:/","net":"none","cpu":1,"warm":0}]' 1 | show
 echo "== v0.5: bot hits dropped today by reason (the overview's rider), page titles, outbound and download URLs"
-curl -s -X POST "$W/api/v1/overview" -H "authorization: Bearer $TOKEN" --data '{"period":"today"}' | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const o=JSON.parse(s);console.log("dropped", JSON.stringify(o.dropped));console.log("pages", JSON.stringify(o.lists.path.rows.map(r=>[r.key,r.title??null,r.visitors])))})'
+curl -s -X POST "$W/api/v1/overview" -H "authorization: Bearer $TOKEN" --data '{"period":"today"}' | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const o=JSON.parse(s);console.log("dropped", JSON.stringify(o.dropped));console.log("agents", JSON.stringify({hits:o.agents?.hits,top:o.agents?.top?.map(r=>[r.key,r.hits])}));console.log("pages", JSON.stringify(o.lists.path.rows.map(r=>[r.key,r.title??null,r.visitors])))})'
 for d in outbound download; do curl -s -X POST "$W/api/v1/list" -H "authorization: Bearer $TOKEN" --data "{\"period\":\"today\",\"dim\":\"$d\"}" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>console.log(process.argv[1], JSON.stringify(JSON.parse(s).rows.map(r=>[r.key,r.events]))))' $d; done
 echo "== phone-width dashboard screenshot -> docs/dashboard-phone.png"
 budget
-node scripts/cdp-phone.mjs "$CHROME" "[[\"goto\",\"$W$P/?p=7d#token=$TOKEN\"],[\"wait\",3000]]" "$PWD/docs/dashboard-phone.png"
+CDP_ARGS="$HUMAN" node scripts/cdp-phone.mjs "$CHROME" "[[\"goto\",\"$W$P/?p=7d#token=$TOKEN\"],[\"wait\",3000]]" "$PWD/docs/dashboard-phone.png"
 rm -rf $TMP

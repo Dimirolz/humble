@@ -8,6 +8,7 @@ import { TopList, tabDim, type ListDef } from "./parts/TopList.tsx";
 import { MoreDialog } from "./parts/MoreDialog.tsx";
 import { IgnoreToggle } from "./parts/IgnoreToggle.tsx";
 import { FirstRun } from "./parts/FirstRun.tsx";
+import { AgentsBlock } from "./parts/Agents.tsx";
 
 const api = adapter();
 // The first screen is one overview request. Lists the overview does not carry (UTM medium..content, cities, versions)
@@ -354,6 +355,11 @@ export function App() {
                   filters={ov.q.filters} total={v().totals.visitors} events={v().totals.events} onTab={(t, s) => pickTab(i(), t, s)} onPick={pick} onMore={openMore} />}
               </For>
             </div>
+            {/* v0.6: AI agents, counted apart (never in the numbers above); only with a server that sends them */}
+            <Show when={v().agents !== undefined}>
+              <AgentsBlock a={v().agents} q={ov.q} inPeriod={inPeriod()} prevName={prevName()} pages={api.agentPages ? (ag) => api.agentPages!(ov.q, ag, 10) : undefined}
+                onPage={(path) => addFilter("path", path)} />
+            </Show>
           </main>
         )}
       </Show>

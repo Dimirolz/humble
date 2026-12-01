@@ -60,6 +60,9 @@ const R = [
   ["v1 realtime", "GET", "/api/v1/realtime", undefined, "public"],
   ["v1 sites", "GET", "/api/v1/sites", undefined, "public"],
   ["v1 list channel", "POST", "/api/v1/list", { period: "12mo", dim: "channel" }, "public"],
+  // v0.6 AI agents: aggregates like the other lists (public when public)
+  ["v1 list agents", "POST", "/api/v1/list", { period: "30d", dim: "agent" }, "public"],
+  ["v1 list one agent's pages", "POST", "/api/v1/list", { period: "30d", dim: "agent_page", agent: "webdriver" }, "public"],
   ["v1 export (raw events)", "GET", "/api/v1/export?day=2026-01-01", undefined, "owner"],
   ["v1 unknown", "GET", "/api/v1/nope", undefined, "owner"],
   ["config", "GET", "/api/config", undefined, "owner"],

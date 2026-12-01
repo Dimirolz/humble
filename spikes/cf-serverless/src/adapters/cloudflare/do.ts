@@ -18,7 +18,8 @@ import type { Query } from "../../core/engine.ts";
 import type { ServeOpts } from "../../core/serve.ts";
 import type { Storage, LogRecord, State, DayRow, Versioned, LogPos } from "../../core/interfaces.ts";
 import { systemClock, type Config } from "../../core/interfaces.ts";
-import { SiteLog, type Drop } from "../do/sitelog.ts";
+import { SiteLog, AGENT_PARSE_UA, type Drop, type AgentIn } from "../do/sitelog.ts";
+import { classifyAgent, namedReason } from "../../core/traffic.ts";
 import { asnBot, asnMode, drops, DROP_REASON } from "./bots.ts";
 import { fxBlocks, serveFx, type FxItem, type FxWireItem } from "../../core/fx.ts";
 import { D1Storage } from "./d1.ts";
@@ -121,6 +122,12 @@ export class SiteLogDO extends DurableObject<Env> {
     return { ...(await sl.ingest(f, tsUs, ds)), born: this.#born };
   }
 
+  /** an AI agent's hit (src/core/traffic.ts): counted in the side tables, never in the event log */
+  async agent(site: string, f: Facts, a: AgentIn, tsUs?: number, ds?: Drop[]) {
+    const sl = await this.#log(site);
+    return { ...(await sl.agentIngest(f, a, tsUs, ds)), born: this.#born };
+  }
+
   /** bot drop counters of a Worker isolate that had no accepted event to send them with */
   async drops(site: string, ds: Drop[]) {
     const sl = await this.#log(site);
@@ -135,7 +142,7 @@ export class SiteLogDO extends DurableObject<Env> {
       return await sl.query(site, qs, o);
     } catch (e) {
       // the error class does not survive RPC: say it is the request's fault (400, not 500)
-      if (e instanceof CoreError && !/out of memory/.test(e.message)) return { badRequest: e.message };
+      if ((e instanceof CoreError && !/out of memory/.test(e.message)) || e instanceof V1Error) return { badRequest: e.message };
       throw e;
     }
   }
@@ -531,6 +538,26 @@ async function routeDo(req: Request, orig: Request, env: Env, ctx: ExecutionCont
       city = h.get("x-test-city") ?? city;
     }
     const facts: Facts = { body, ua: req.headers.get("user-agent") ?? "", ip, country, city };
+    // v0.6: an AI agent (a named agentic browser or AI product, a Web Bot Auth signer, the tracker's automation
+    // signals) goes to the side tables, never into the event log; it skips the bot rules (agents often run in clouds)
+    const ag = classifyAgent({ ua: facts.ua, body, signature: req.headers.get("signature-agent") });
+    if (ag) {
+      let site = "";
+      try {
+        site = core.call(OP.ingest, { ...facts, ua: AGENT_PARSE_UA, ts, salt: ZERO_SALT, sites: cfg.sites }).json.site;
+      } catch (e) {
+        if (!(e instanceof CoreError)) throw e;
+        return json({ ok: false, reason: e.message }, 202);
+      }
+      if (site.startsWith("~")) return json({ ok: false, reason: "BadSite" }, 202);
+      try {
+        const r = await stub(site).agent(site, facts, { agent: ag.name, via: ag.via } satisfies AgentIn, cfg.testMode ? ts : undefined, drops.take(site));
+        return json(cfg.testMode ? { ...r, class: "agent", via: ag.via } : { ok: r.ok }, 202, { "x-meter": JSON.stringify({ core_ms: core.coreMs, do_requests: 1 }) });
+      } catch (e: any) {
+        console.error("agent ingest failed", e?.message ?? e);
+        return json({ ok: false, reason: "unavailable" }, 202);
+      }
+    }
     // bots and unknown sites stop here (the salt only changes the visitor id, which is discarded)
     let site = "", reason: string | undefined, why = "Bot";
     try {
@@ -548,7 +575,7 @@ async function routeDo(req: Request, orig: Request, env: Env, ctx: ExecutionCont
     if (site.startsWith("~")) return json({ ok: false, reason: "BadSite" }, 202); // never the install object (no drop counters either)
     // a dropped bot: counted in this isolate's batch (no DO request now); batches that waited long enough go alone
     const nowMs = Date.now();
-    if (reason && site) drops.add(site, ts, reason, nowMs);
+    if (reason && site) drops.add(site, ts, reason === "asn" ? reason : namedReason(reason, facts.ua), nowMs); // ua/gptbot: a listed bot's name
     for (const s of drops.due(nowMs)) if (s !== site || reason) ctx.waitUntil(stub(s).drops(s, drops.take(s)!).catch(() => {}));
     if (reason) return json({ ok: false, reason: why }, 202);
     try {

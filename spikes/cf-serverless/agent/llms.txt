@@ -45,9 +45,26 @@ The init JSON:
 
 Then start `npx humble wait --timeout 120 --json` and open a page of the blog with the snippet (before or during the
 wait; exit 0 = the first view is counted; `first_view: {site, path, after_s}`). Open it in a real browser: curl,
-empty or non-browser user agents, headless browsers (`HeadlessChrome`) and hits without JavaScript are dropped as
-bots by design (counted in `dropped`, never as views). On a machine without a display, a headless Chrome with an
-ordinary Chrome user agent (`--user-agent=...`) counts like a real one.
+empty or non-browser user agents and hits without JavaScript are dropped as bots by design (counted in `dropped`,
+never as views), and an automated browser (headless Chrome, Playwright, an agent's browser: `navigator.webdriver`, a
+`HeadlessChrome` UA, a rewritten UA) counts as an AI agent, not a view. On a machine without a display, a headless
+Chrome counts like a person's only with `--disable-blink-features=AutomationControlled` and a `--user-agent` naming
+the binary's own Chrome version (`chrome --version`).
+
+## Three kinds of traffic
+Every hit is one of three classes; the human numbers (visitors, pageviews, every list, `query`, `raw_export`) never
+contain the other two.
+- **Bots** are dropped at the edge and only counted: `bots_dropped` by reason (`ua` a bot user agent, `nojs` no
+  JavaScript, `asn` a cloud network); a bot that names itself is also counted by name (`ua/gptbot`, `nojs/chatgpt-user`).
+  Server-side AI fetchers (ChatGPT-User, Claude-User, Perplexity-User) run no JavaScript, so they are bots here.
+- **AI agents** ran the page's JavaScript but are automated: a listed AI product or automated browser in the User-Agent
+  (ChatGPT agent, Claude desktop, Devin, Manus, Headless Chrome, Playwright, ...; AgentCake's MIT lists), a Web Bot Auth
+  `Signature-Agent` header (chatgpt.com, ...; not verified), or the tracker's signals: `webdriver` (navigator.webdriver
+  set) and `ua-rewritten` (Chrome's own version disagrees with its User-Agent). They get their own counts:
+  `ai_agents` in `overview` and the `agents` tool.
+- **Humans**: everything else.
+An agent that drives a person's own Chrome (an extension, a desktop app that sets no flag) looks like a person and is
+counted as one; humble cannot tell.
 
 ## Read the numbers (MCP)
 `POST <base>/_a/api/mcp`: streamable HTTP, but stateless and JSON-only (no SSE, no session id). Send
@@ -63,7 +80,14 @@ Tools (all read-only except `annotate`):
   `compared_with {from,to}`, `totals` and `previous` (visitors, pageviews, sessions, bounce_rate_pct, avg_visit_s,
   events), `change` (`{now, before, diff, pct}`; pct is null when before is 0), `series` (keyed hour/date/week/month;
   today only up to now), `top` (5 pages with titles, channels, referrers, countries with share_pct), `bots_dropped`
-  (hits not counted, by reason: ua, nojs, asn; for the period and today), `notes`.
+  (hits not counted, by reason: ua, nojs, asn, and `ua/<name>` for a listed bot; for the period and today),
+  `ai_agents` (`page_views`, `events`, `visitors`, `previous`, `top` 5 agents `{agent, name, page_views,
+  events?, visitors}`, `distinct_agents`, `top_pages` 5 `{path, title?, page_views, agents}`; with a path filter cut to
+  that page; only `{page_views: 0, previous: {page_views: 0}}` when there were none in either period; with any other
+  filter `{unavailable}`: agents are not split by country, browser, ...), `notes`.
+- `agents {site?, period?|from+to, agent?, path?, limit?}`: the AI agents of a period with their page views, events
+  and visitors, the pages they read and the events they sent; `agent` (an id from `ai_agents.top`) narrows the pages
+  and events to one agent; `path` cuts to one page. An unknown agent id gets `unknown_agent` with the valid ones.
 - `list {site?, dim, period?|from+to, filters?, channel?, limit? (default 10, max 100), search?}`: one ranked list
   with `distinct_keys`. dims: path, entry_page, exit_page, ref_host, channel, utm_source, utm_medium, utm_campaign,
   utm_term, utm_content, country, city, browser, browser_version, os, os_version, device, host, event_name,
@@ -140,6 +164,9 @@ site's UTC offset. Errors: a tool result with `isError: true` and `{code, messag
 - Channels: a reader who came from two channels on one day counts in both, so channels can add up to more than the
   visitors; Direct is the remainder (visitors minus the other channels).
 - `bots_dropped` are hits humble refused (bot user agents, no JavaScript, cloud networks); they are not in any number.
+- `ai_agents` are counted apart: never add them to the human numbers, and say "AI agents" (not "visitors") for them.
+  Their visitors are distinct (IP, User-Agent) per day and agent. A wave of agents on one page usually means someone
+  asked an assistant about it; it is not readers.
 - "today" runs from local midnight; its comparison stops at the same time of day yesterday.
 
 ## Annotate what you find (recipe)

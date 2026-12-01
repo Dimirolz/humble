@@ -29,11 +29,26 @@ import { serveQueries, type ServeOpts, type ServeReply } from "../../core/serve.
 import type { Query } from "../../core/engine.ts";
 import { NoteStore } from "./notes.ts";
 import type { Audience } from "../../core/notes.ts";
+import { labelOf, classifyAgent, type AgentHit } from "../../core/traffic.ts";
+import { ranges, rangeOf, agentPath, AGENT_DIMS, V1Error, type Range, type Ranges } from "../../core/v1.ts";
 
 /** bot hits the Worker dropped: [15-minute slot (UTC), reason, count] (src/adapters/cloudflare/bots.ts) */
 export type Drop = [slot: number, reason: string, n: number];
+/** a drop reason: ua, nojs or asn, with a listed bot's id after a slash (v0.6, src/core/traffic.ts namedReason) */
+const DROP_REASON_RE = /^(ua|nojs|asn)(\/[a-z0-9][a-z0-9._-]{0,63})?$/;
+/** an agent id: a list id or a signal id (src/core/traffic.ts), so the side tables hold a bounded set of names */
+const AGENT_ID_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 /** the drop counters kept in memory: the last 40 days (any period the dashboard asks for) */
 const DROP_MEM_SLOTS = 40 * 96;
+/** the neutral User-Agent an agent hit is parsed with (the core's bot rules are for hits that are not agents) */
+export const AGENT_PARSE_UA = "Mozilla/5.0 (agent) Chrome/1.0";
+/** an agent hit as the Worker hands it over (src/core/traffic.ts classified it) */
+export interface AgentIn { agent: string; via: AgentHit["via"] }
+/** the agents block of the overview and the agent lists (API v1, CONTRACT.md "AI agents") */
+export interface AgentRow { key: string; name: string; hits: number; events: number; visitors: number | null }
+export interface AgentPage { key: string; hits: number; agents: number; title?: string }
+export interface AgentsSum { hits: number; events: number; visitors: number | null }
+export interface AgentsBlock extends AgentsSum { prev: AgentsSum; top: AgentRow[]; agents_total: number; pages: AgentPage[]; pages_total: number; path?: string }
 /** dimensions whose keys are paths: their rows carry the page title when one is known */
 const PATH_DIMS = new Set(["path", "entry_page", "exit_page"]);
 
@@ -93,6 +108,12 @@ interface Pending {
 }
 
 const coreNow = () => (typeof performance !== "undefined" ? performance.now() : Date.now());
+/** an agent visitor of one UTC day: SHA-256(daily salt | site | 0 | IP | 0 | UA), the first 8 bytes in hex (the
+ *  idea of the core's visitor id; the salt is deleted after its day, so the hash cannot be linked or recomputed) */
+export async function visitorHash(salt: string, site: string, ip: string, ua: string): Promise<string> {
+  const d = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(salt + "|" + site + "\u0000" + ip + "\u0000" + ua)));
+  return Array.from(d.subarray(0, 8), (x) => x.toString(16).padStart(2, "0")).join("");
+}
 
 export class SiteLog {
   readonly core: Core;
@@ -141,6 +162,7 @@ export class SiteLog {
     this.state = null;
     this.titles = null;
     this.drops = null;
+    this.agentSeenMem.clear();
     this.notesStore?.reset();
   }
 
@@ -182,7 +204,7 @@ export class SiteLog {
   addDrops(ds: Drop[]) {
     const mem = this.dropMem();
     for (const [slot, reason, n] of ds) {
-      if (!Number.isInteger(slot) || typeof reason !== "string" || reason.length > 16 || !Number.isInteger(n) || n <= 0) continue;
+      if (!Number.isInteger(slot) || typeof reason !== "string" || !DROP_REASON_RE.test(reason) || !Number.isInteger(n) || n <= 0) continue;
       const k = slot + "|" + reason;
       this.sideDrops.set(k, (this.sideDrops.get(k) ?? 0) + n);
       if (slot >= this.dropFrom) mem.set(k, (mem.get(k) ?? 0) + n); // older slots are read from SQLite once written
@@ -196,38 +218,164 @@ export class SiteLog {
     this.writeSide();
   }
   private writeSide() {
-    if (!this.sideTitles.length && !this.sideDrops.size) return;
-    const t = this.sideTitles, d = this.sideDrops;
+    if (!this.sideTitles.length && !this.sideDrops.size && !this.sideAgents.size && !this.sideSeen.length) return;
+    const t = this.sideTitles, d = this.sideDrops, ag = this.sideAgents, sn = this.sideSeen;
     this.sideTitles = [];
     this.sideDrops = new Map();
+    this.sideAgents = new Map();
+    this.sideSeen = [];
+    this.lastSideWrite = this.now();
     try {
       this.st.writeSide(t, d);
+      if (ag.size || sn.length) this.st.writeAgents(ag, sn);
     } catch (e) {
       this.titles = null; // memory may hold titles that were not written: reload on the next use
       this.drops = null;
+      this.agentSeenMem.clear();
       throw e;
     }
   }
-  /** bot hits dropped in [fromUs, toUs), by reason, plus total */
+  /** bot hits dropped in [fromUs, toUs), by reason (and "reason/name" for listed bots), plus total */
   droppedIn(fromUs: number, toUs: number): Record<string, number> {
     const a = Math.floor(fromUs / DROP_SLOT_US), b = Math.ceil(toUs / DROP_SLOT_US);
     const out: Record<string, number> = { total: 0 };
     const mem = this.dropMem();
     // older than the in-memory window (or before it, on a replayed clock): SQLite. Rows written since the load
     // are both in memory and in SQLite, so the SQL part stops where the window starts.
-    if (a < this.dropFrom) for (const r of this.st.sumDrops(a, Math.min(b, this.dropFrom))) {
-      out[r.reason] = (out[r.reason] ?? 0) + r.n;
-      out.total += r.n;
-    }
+    // a named reason ("ua/gptbot", v0.6) counts in its base reason too, and once in total
+    const add = (reason: string, n: number) => {
+      const i = reason.indexOf("/");
+      if (i > 0) out[reason.slice(0, i)] = (out[reason.slice(0, i)] ?? 0) + n;
+      out[reason] = (out[reason] ?? 0) + n;
+      out.total += n;
+    };
+    if (a < this.dropFrom) for (const r of this.st.sumDrops(a, Math.min(b, this.dropFrom))) add(r.reason, r.n);
     for (const [k, n] of mem) {
       const i = k.indexOf("|"), s = +k.slice(0, i);
       if (s < a || s >= b) continue;
-      const r = k.slice(i + 1);
-      out[r] = (out[r] ?? 0) + n;
-      out.total += n;
+      add(k.slice(i + 1), n);
     }
     return out;
   }
+  // ---------------------------------------------------------------- AI agents (v0.6)
+  // Agent hits never enter the event log (src/core/traffic.ts). Their counters are side rows like the drops:
+  // kept in memory and written with the next group commit, or alone at most once per W ms (rows written per W
+  // stay bounded whatever the agent traffic).
+  private sideAgents = new Map<string, number>();
+  private sideSeen: [number, string, string, number][] = [];
+  /** (day, agent, visitor) known to be stored or pending in this wake: no SQLite read for them */
+  private agentSeenMem = new Set<string>();
+  private lastSideWrite = 0;
+  private sideTimer = false;
+
+  /** One agent hit from the Worker: parsed by the core (a neutral UA: the site, the stored path, a title), counted. */
+  async agentIngest(f: Facts, a: AgentIn, tsUs?: number, drops?: Drop[]): Promise<{ ok: true; agent: string } | { ok: false; reason: string }> {
+    this.acct.requests++;
+    this.acct.other_requests++;
+    const t0 = this.now();
+    const ts = tsUs ?? t0 * 1000;
+    if (drops?.length) this.addDrops(drops);
+    if (typeof a?.agent !== "string" || !AGENT_ID_RE.test(a.agent)) return { ok: false, reason: "BadAgent" };
+    let body: any;
+    try {
+      body = JSON.parse(f.body);
+    } catch {
+      return { ok: false, reason: "BadPayload" };
+    }
+    const event = typeof body?.n === "string" && body.n !== "" && body.n !== "pageview";
+    // a pageview gets a title so the core returns the stored path (it reports the path only with a title)
+    const given = typeof body.t === "string" ? body.t : null;
+    const probe = event ? f.body : JSON.stringify({ ...body, t: given && given.trim() ? given : "-" });
+    const day = Math.floor(ts / DAY_US);
+    let r: any;
+    try {
+      r = this.core.call(OP.ingest, { ...f, body: probe, ua: AGENT_PARSE_UA, ts, salt: await this.salt(day), sites: this.cfg.sites, keep: this.cfg.keepParams ?? null }).json;
+    } catch (e) {
+      if (e instanceof CoreError) return { ok: false, reason: e.message };
+      throw e;
+    }
+    const slot = Math.floor(ts / DROP_SLOT_US);
+    const key = event ? String(body.n).slice(0, 200) : (r.path as string);
+    if (!event && given && given.trim()) this.noteTitle(r.path, r.title);
+    const k = slot + "\u0000" + a.agent + "\u0000" + (event ? 1 : 0) + "\u0000" + key;
+    this.sideAgents.set(k, (this.sideAgents.get(k) ?? 0) + 1);
+    const h = await visitorHash(await this.salt(day), r.site, f.ip, f.ua);
+    const vk = day + "|" + a.agent + "|" + h;
+    if (!this.agentSeenMem.has(vk)) {
+      this.agentSeenMem.add(vk);
+      if (this.agentSeenMem.size > 50_000) this.agentSeenMem.clear(); // a bound; a cleared key is checked in SQLite again
+      if (!this.st.agentSeen(day, a.agent, h)) this.sideSeen.push([day, a.agent, h, slot]);
+    }
+    this.sideSoon();
+    if (!this.o.virtual) this.addActive(t0, this.now());
+    return { ok: true, agent: a.agent };
+  }
+  /** writes the side rows now, or (a write less than W ago, or a human batch about to flush) with the next flush */
+  private sideSoon() {
+    const t = this.now();
+    if (this.pending) return; // the batch's flush writes them
+    if (this.o.virtual || t - this.lastSideWrite >= this.o.flushMs) {
+      this.writeSide();
+      return;
+    }
+    if (this.sideTimer) return;
+    this.sideTimer = true;
+    this.host.timer(Math.max(0, this.lastSideWrite + this.o.flushMs - t), () => {
+      this.sideTimer = false;
+      try {
+        this.writeSide();
+      } catch (e) {
+        console.error("agent side write failed", (e as Error)?.message ?? e);
+      }
+    });
+  }
+
+  /** the agents block of an overview: the range, its previous range (clipped like the human prev), top 5 each */
+  agentsBlock(r: Ranges, nowUs: number, path: string | null): AgentsBlock {
+    this.writeSide(); // pending side rows first: a read sees every acknowledged agent hit
+    const S = (us: number) => Math.floor(us / DROP_SLOT_US);
+    const a = S(r.fromUs), b = S(Math.min(r.toUs, nowUs + DROP_SLOT_US));
+    const cur = this.agentRows(a, b, path);
+    const pv = this.agentRows(S(r.prevFromUs), S(r.prevClipUs), path);
+    const pages = this.agentPages(a, b, 0, null, path);
+    const sum = (rows: AgentRow[]): AgentsSum => ({ hits: rows.reduce((x, y) => x + y.hits, 0), events: rows.reduce((x, y) => x + y.events, 0), visitors: path === null ? rows.reduce((x, y) => x + (y.visitors ?? 0), 0) : null });
+    return { ...sum(cur), prev: sum(pv), top: cur.slice(0, 5), agents_total: cur.length, pages: pages.slice(0, 5), pages_total: pages.length, ...(path !== null ? { path } : {}) };
+  }
+  /** agents in slots [a, b), by hits (then events, then id) */
+  private agentRows(a: number, b: number, path: string | null): AgentRow[] {
+    const by = new Map<string, AgentRow>();
+    const row = (id: string) => {
+      let x = by.get(id);
+      if (!x) by.set(id, (x = { key: id, name: labelOf(id), hits: 0, events: 0, visitors: path === null ? 0 : null }));
+      return x;
+    };
+    for (const h of this.st.agentHits(a, b, path)) row(h.agent)[h.kind === 0 ? "hits" : "events"] += h.n;
+    if (path === null) for (const v of this.st.agentVisitors(a, b)) row(v.agent).visitors = v.v;
+    return [...by.values()].sort((x, y) => y.hits - x.hits || y.events - x.events || (x.key < y.key ? -1 : 1));
+  }
+  /** paths (kind 0) or event names (kind 1) in slots [a, b), by hits; paths carry their title */
+  private agentPages(a: number, b: number, kind: number, agent: string | null, path: string | null): AgentPage[] {
+    const rows = this.st.agentKeys(a, b, kind, agent, path).sort((x, y) => y.n - x.n || (x.key < y.key ? -1 : 1));
+    const m = kind === 0 ? this.titleMap().map : null;
+    return rows.map((x) => {
+      const t = m?.get(x.key);
+      return { key: x.key, hits: x.n, agents: x.agents, ...(t !== undefined ? { title: t } : {}) };
+    });
+  }
+  /** API v1 list dim agent / agent_page / agent_event (one agent's pages or events with `agent`) */
+  agentList(r: Ranges, nowUs: number, dim: string, agent: string | null, path: string | null, limit: number, search: string): { rows: (AgentRow | AgentPage)[]; total: number; range: Range } {
+    this.writeSide();
+    const S = (us: number) => Math.floor(us / DROP_SLOT_US);
+    const a = S(r.fromUs), b = S(Math.min(r.toUs, nowUs + DROP_SLOT_US));
+    let rows: (AgentRow | AgentPage)[] = dim === "agent" ? this.agentRows(a, b, path) : this.agentPages(a, b, dim === "agent_event" ? 1 : 0, agent, dim === "agent_event" ? null : path);
+    if (dim === "agent" && agent !== null) rows = rows.filter((x) => x.key === agent);
+    if (search) {
+      const q = search.toLowerCase();
+      rows = rows.filter((x) => x.key.toLowerCase().includes(q) || ("name" in x && x.name.toLowerCase().includes(q)) || ("title" in x && !!x.title && x.title.toLowerCase().includes(q)));
+    }
+    return { rows: rows.slice(0, limit), total: rows.length, range: rangeOf(r) };
+  }
+
   private titledRt<T extends { pages: { key: string }[] }>(rt: T): T {
     return { ...rt, pages: this.titled("path", rt.pages) };
   }
@@ -505,6 +653,13 @@ export class SiteLog {
     }
     // "all": from the site's first local date with data (the oldest stored event)
     const first = req.q.period === "all" ? await this.firstDate(site, tz) : null;
+    if (req.kind === "list" && (AGENT_DIMS as readonly string[]).includes(req.dim)) {
+      this.acct.requests++;
+      this.acct.read_requests++;
+      const path = agentPath(req.q);
+      if (path === undefined) throw new V1Error("filters: the agent lists take a path filter only (agents are not split by country, browser, ...)");
+      return this.agentList(ranges(req.q, tz, nowUs, first), nowUs, req.dim, req.agent ?? null, path, req.limit, req.search);
+    }
     if (req.kind === "list") {
       const plan = planList(site, tz, nowUs, req, first);
       const r = await this.query(site, plan.queries);
@@ -523,8 +678,11 @@ export class SiteLog {
     const r = await this.query(site, plan.queries, { rt: req.rt ? { now: nowUs } : undefined, combined: { hashOf: combinedEtag, haveAll: have } });
     const today = localMidnight(localDate(nowUs, tz), tz);
     const dropped = { today: this.droppedIn(today, nowUs + 1), period: this.droppedIn(plan.r.fromUs, Math.min(plan.r.toUs, nowUs + 1)) };
+    // v0.6: AI agents (side tables, outside the etag like dropped); only a path filter applies to them
+    const ap = agentPath(req.q);
+    const agents = ap === undefined ? null : this.agentsBlock(plan.r, nowUs, ap);
     // no_data_yet (v0.5 first run): nothing was ever logged for this site; free, the log head is in memory
-    const head = { etag: r.etag + suffix, config: { ...configOf(site, tz, nowUs), ...(this.st.lastId() ? {} : { no_data_yet: true as const }) }, ...(r.rt ? { realtime: this.titledRt(realtimeOf(r.rt)) } : {}), dropped, stats: r.stats };
+    const head = { etag: r.etag + suffix, config: { ...configOf(site, tz, nowUs), ...(this.st.lastId() ? {} : { no_data_yet: true as const }) }, ...(r.rt ? { realtime: this.titledRt(realtimeOf(r.rt)) } : {}), dropped, agents, stats: r.stats };
     if (r.etag === have) return { ...head, same: true };
     // the channel list's second pass (referrers of hits without utm_medium), only when the range has utm_medium;
     // the combined etag already covers it (the same days)
@@ -615,6 +773,14 @@ export class SiteLog {
       await this.runUntil(t);
       this.maybeHibernate(t);
       this.vnow = t;
+      // v0.6: the Worker's classification (src/core/traffic.ts): an agent goes to the side tables, never to the log
+      const ag = classifyAgent({ ua: it.ua, body: it.body, signature: (it as { sig?: string }).sig ?? null });
+      if (ag) {
+        const a = await this.agentIngest(it, { agent: ag.name, via: ag.via }, it.ts);
+        this.addActive(t, t);
+        if (a.ok) n++;
+        continue;
+      }
       this.acct.requests++;
       this.acct.ingest_requests++;
       const r = await this.parse(it, it.ts);
