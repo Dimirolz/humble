@@ -8,10 +8,10 @@ The v0.2 D1 mode (`wrangler.d1.jsonc`) is what `npm run setup` / `npm run dev` /
 requests return 400 (`BadRequest`/`clientError` in src/core/http.ts), never 500.
 
 ## Installing humble for a user (v0.5): `cli/`, not `npm run setup`
-If you are an agent installing humble on someone's blog, follow `agent/llms.txt` (also `cli/README.md`): `npx humble init
+If you are an agent installing humble on someone's blog, follow `agent/llms.txt` (also `cli/README.md`): `npx humble-analytics init
 --site <host> --yes --json [--patch FILE] [--local]`. The `npm run setup` flow below is the developers' v0.2 D1 path.
 - `cli/humble.mjs`: the installer (init, add-site, connect, wait, status, link, snippet, token, stop); `cli/pack.mjs`
-  builds `cli/humble-0.5.0.tgz` (runtime copied into `cli/runtime/`). Contract for every platform: `docs/INSTALL-CONTRACT.md`.
+  builds `cli/humble-analytics-0.6.0.tgz` (runtime copied into `cli/runtime/`). Contract for every platform: `docs/INSTALL-CONTRACT.md`.
 - The agent door: `src/core/mcp.ts` (platform-neutral MCP: tools sites/overview/list/realtime/export_day),
   `src/adapters/cloudflare/agent.ts` (`/_a/api/mcp`, `/_a/api/auth`, `/_a/api/tokens`; read-token check with a per-isolate
   cache), `src/adapters/do/tokens.ts` (token hashes in the DO named `~install`; `~` names are never sites).
@@ -29,6 +29,9 @@ If you are an agent installing humble on someone's blog, follow `agent/llms.txt`
 - The installer's agent token (scope `annotate` by default, `AGENT_SCOPE` in `cli/humble.mjs`): `node
   scripts/installer-test.mjs WORKDIR [PORT]` (the real CLI with --local; no worker needed) and
   `python3 -I scripts/installer-mutants.py WORKDIR [PORT]`.
+
+- `npm test` (`scripts/test.mjs`): every suite that needs no Go oracle, each with its own local worker; `CHROME=…` adds the
+  key form (`scripts/key-form-test.mjs`: no key, wrong key, owner link, revoked token, public dashboard).
 
 ## Local run (no Cloudflare account; non-interactive)
 ```sh

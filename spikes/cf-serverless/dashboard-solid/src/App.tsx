@@ -1,13 +1,14 @@
 import { For, Show, createSignal, onCleanup, onMount, batch } from "solid-js";
 import { createStore, reconcile } from "solid-js/store";
 import { isLink, type NoteEdit, type Config, type Dim, type Filter, type ListPage, type OvDim, type Overview, type Period, type Query, type Realtime } from "./data/contract.ts";
-import { adapter, keyOf } from "./data/adapter.ts";
+import { NeedKey, adapter, keyOf } from "./data/adapter.ts";
 import { METRICS, PERIODS, type Metric, csv, dateLabel, delta, download, fmt, label, periodWords, value } from "./format.ts";
 import { Figure } from "./parts/Chart.tsx";
 import { TopList, tabDim, type ListDef } from "./parts/TopList.tsx";
 import { MoreDialog } from "./parts/MoreDialog.tsx";
 import { IgnoreToggle } from "./parts/IgnoreToggle.tsx";
 import { FirstRun } from "./parts/FirstRun.tsx";
+import { KeyForm } from "./parts/KeyForm.tsx";
 import { AgentsBlock } from "./parts/Agents.tsx";
 
 const api = adapter();
@@ -74,6 +75,7 @@ export function App() {
   const [cards, setCards] = createStore<Card[]>(LISTS.map((c) => ({ tab: 0, sub: 0, shown: tabDim(c.tabs[0], 0, init.q.filters) })));
   const [busy, setBusy] = createSignal(true);
   const [error, setError] = createSignal<string>();
+  const [locked, setLocked] = createSignal<string>(); // the API wants a key: why (the key form is on screen)
   const [cfg, setCfg] = createSignal<Config>();
   const [arrived, setArrived] = createSignal(false); // the first run saw its first view
   const [rt, setRt] = createSignal<Realtime>();
@@ -116,9 +118,12 @@ export function App() {
       if (init.view && ov.v) { openMore(init.view, document.body); init.view = undefined; } // ?v= on load
     } catch (e) {
       if (my !== seq) return;
-      batch(() => { setError((e as Error).message || "Could not load the data."); setBusy(false); });
+      batch(() => { failed(e); setBusy(false); });
     }
   }
+  const failed = (e: unknown) => void (e instanceof NeedKey && api.signIn ? setLocked((was) => was ?? e.message) : setError((e as Error).message || "Could not load the data."));
+  /** the key form's key works: load everything as on a first visit */
+  const unlock = () => { batch(() => { setLocked(undefined); setError(undefined); }); load(); pollRt(); };
   /** a tab or sub-word tapped: the word moves now; a list not fetched yet replaces the old rows when it arrives */
   async function pickTab(card: number, tab: number, sub: number) {
     setCards(card, { tab, sub });
@@ -129,7 +134,7 @@ export function App() {
       const [[, pg]] = await lazyFetch(query, [d]);
       if (my !== seq || cards[card].tab !== tab || cards[card].sub !== sub) return;
       batch(() => { setOv("lazy", d, pg); setCards(card, "shown", d); });
-    } catch (e) { setError((e as Error).message); }
+    } catch (e) { failed(e); }
   }
   const pageOf = (d: Dim): ListPage | undefined => (isLazy(d) ? ov.lazy[d] : ov.v?.lists[d as OvDim]);
   const sync = () => toUrl(q(), metric(), more()?.channel ? undefined : more()?.dim);
@@ -183,7 +188,8 @@ export function App() {
   let rtTimer: ReturnType<typeof setTimeout> | undefined;
   async function pollRt() {
     clearTimeout(rtTimer);
-    try { setRt(await api.realtime()); } catch { /* keep the last value */ }
+    if (locked()) return;
+    try { setRt(await api.realtime()); } catch (e) { if (e instanceof NeedKey) return failed(e); /* else keep the last value */ }
     if (!document.hidden) rtTimer = setTimeout(pollRt, Date.now() - lastInput > IDLE_MS ? RT_IDLE_MS : RT_MS);
   }
   let lastInput = Date.now();
@@ -261,11 +267,13 @@ export function App() {
             <For each={sites()}>{(s) => <option value={s}>{s}</option>}</For>
           </select>
         </Show>
-        <button type="button" class="live" aria-expanded={rtOpen()} onClick={() => setRtOpen(!rtOpen())}
+        <Show when={!locked()}><button type="button" class="live" aria-expanded={rtOpen()} onClick={() => setRtOpen(!rtOpen())}
           aria-label={rt() ? `${online()} reading now, in the last 5 minutes. Show pages` : "Reading now: loading"}>
           <i class="dot" classList={{ on: online() > 0 }} aria-hidden="true" /><span class="num">{rt() ? online() : "–"}</span> reading now
-        </button>
+        </button></Show>
       </header>
+      <Show when={locked()}>{(why) => <KeyForm why={why()} signIn={api.signIn!} onOpen={unlock} />}</Show>
+      <Show when={!locked()}>
       <Show when={rtOpen()}>
         <div class="livepanel" role="region" aria-label="Reading now">
           <Show when={rt()?.pages.length} fallback={<p>Nobody in the last 5 minutes.</p>}>
@@ -363,12 +371,13 @@ export function App() {
           </main>
         )}
       </Show>
+      </Show>
       <Show when={more()}>
         {(m) => <MoreDialog api={api} q={ov.q} dim={m().dim} channel={m().channel} title={m().title} total={m().total} file={`${fileBase()}-${m().channel ? "channel-" + m().channel!.replace(/\s+/g, "_") : m().dim}`}
           onPick={pick} onClose={() => { const o = m().opener; setMore(); sync(); if (o.isConnected && o !== document.body) o.focus(); }} />}
       </Show>
       <footer class="foot">
-        <Show when={ov.v}>
+        <Show when={ov.v && !locked()}>
           <p>{shown().cur}: {ov.v!.range.from} to {ov.v!.range.to}{ov.p === "all" ? "" : `, compared with ${ov.v!.range.prevFrom} to ${ov.v!.range.prevTo}${ov.v!.range.partial ? " (same time of day)" : ""}`}. Times in {ov.v!.range.tz}.</p>
           <p class="dl">Download this view: <button type="button" data-export="view-csv" onClick={() => saveView("csv")}>CSV</button> <button type="button" data-export="view-json" onClick={() => saveView("json")}>JSON</button></p>
         </Show>

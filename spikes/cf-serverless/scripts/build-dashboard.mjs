@@ -15,7 +15,7 @@
 // to the Worker, which strips PREFIX and fetches the asset itself.
 import { build } from "esbuild";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, copyFileSync, cpSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, copyFileSync, cpSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { gzipSync } from "node:zlib";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -88,7 +88,10 @@ console.log(JSON.stringify({ ok: true, ui, inline, compute, html_bytes: html.len
 async function buildSolid(pub) {
   const dir = join(root, "dashboard-solid"), out = join(root, ".solid-dist");
   rmSync(out, { recursive: true, force: true });
-  execFileSync(join(dir, "node_modules/.bin/vite"), ["build", "--outDir", out, "--emptyOutDir", "--logLevel", "warn"], { cwd: dir, stdio: "inherit" });
+  const vite = join(dir, "node_modules/vite/bin/vite.js");
+  // a fresh clone: `npm ci` at the root does not install the dashboard's own packages
+  if (!existsSync(vite)) execFileSync("npm", ["ci", "--no-audit", "--no-fund"], { cwd: dir, stdio: ["ignore", 2, 2], shell: process.platform === "win32" });
+  execFileSync(process.execPath, [vite, "build", "--outDir", out, "--emptyOutDir", "--logLevel", "warn"], { cwd: dir, stdio: "inherit" });
   let html = readFileSync(join(out, "index.html"), "utf8");
   const js = readdirSync(join(out, "assets")).find((f) => f.endsWith(".js"));
   if (inline) {

@@ -166,6 +166,16 @@ select.site.pick { min-width: 0; max-width: 60vw; height: 32px; padding: 0 4px; 
 .banner b { color: var(--ink); font-weight: 600; }
 .btn { flex: none; height: 28px; padding: 0 10px; border: 1px solid var(--line2); border-radius: 6px; font-size: 13px; font-weight: 500; }
 @media (hover: hover) { .btn:hover { border-color: var(--ink3); } }
+/* a private dashboard without a key */
+.keyform { padding: 16px 0 20px; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); color: var(--ink2); }
+.keyform b { color: var(--ink); font-weight: 600; }
+.keyrow { display: flex; gap: 8px; max-width: 480px; margin: 10px 0; }
+.keyrow input { flex: 1; min-width: 0; height: 36px; padding: 0 8px; border: 1px solid var(--line2); border-radius: 6px; background: none; color: var(--ink); font: inherit; font-size: 16px; }
+.keyrow input:focus { outline: none; border-color: var(--accent); }
+.keyrow .btn { height: 36px; padding: 0 14px; }
+.keyrow .btn:disabled { opacity: 0.5; cursor: default; }
+.keyform .nerr { margin: 0 0 8px; }
+.keyform code { font: 12.5px/18px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; color: var(--ink); }
 .busy-bar { position: fixed; z-index: 5; top: 0; left: 0; right: 0; height: 2px; overflow: hidden; opacity: 0; animation: show 0s 0.3s forwards; }
 .busy-bar::before { content: ""; position: absolute; inset: 0; width: 40%; background: var(--accent); animation: slide 0.9s linear infinite; }
 @keyframes show { to { opacity: 1; } }

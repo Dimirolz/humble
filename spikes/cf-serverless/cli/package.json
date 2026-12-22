@@ -1,11 +1,16 @@
 {
-  "name": "humble",
-  "version": "0.5.0",
-  "description": "Cookieless web analytics in your own Cloudflare account: one command to install, an MCP for your agent (reads, private notes).",
+  "name": "humble-analytics",
+  "version": "0.6.0",
+  "description": "Cookieless web analytics for your blog, in your own Cloudflare account: one command to install, a dashboard, and an MCP server for your agent.",
+  "keywords": ["analytics", "web-analytics", "privacy", "cookieless", "self-hosted", "cloudflare", "cloudflare-workers", "durable-objects", "blog", "mcp"],
+  "homepage": "https://github.com/Dimirolz/humble-analytics#readme",
+  "repository": { "type": "git", "url": "git+https://github.com/Dimirolz/humble-analytics.git", "directory": "cli" },
+  "bugs": "https://github.com/Dimirolz/humble-analytics/issues",
+  "license": "MIT",
+  "author": "Dima Ilin",
   "type": "module",
-  "bin": { "humble": "humble.mjs" },
-  "files": ["humble.mjs", "README.md", "runtime/"],
-  "engines": { "node": ">=20" },
-  "dependencies": { "wrangler": "4.158.0" },
-  "license": "MIT"
+  "bin": { "humble-analytics": "humble.mjs" },
+  "files": ["humble.mjs", "runtime/", "THIRD_PARTY_NOTICES.md"],
+  "engines": { "node": ">=22" },
+  "dependencies": { "wrangler": "4.158.0" }
 }

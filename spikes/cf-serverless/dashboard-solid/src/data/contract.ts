@@ -96,6 +96,8 @@ export interface Adapter {
   /** one agent's pages (dim agent_page with agent) */
   agentPages?(q: Query, agent: string, limit: number): Promise<{ rows: AgentPage[]; total: number }>;
   realtime(): Promise<Realtime>;
+  /** checks a key with the API and keeps it if it works (the key form of a private dashboard) */
+  signIn?(key: string): Promise<boolean>;
   /** annotations: create (id null), update (edit) or delete (edit null); the kept copy of view q is patched to match */
   annotate?(q: Query, id: number | null, edit: NoteEdit | null): Promise<Note | null>;
 }

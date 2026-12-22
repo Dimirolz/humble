@@ -17,11 +17,11 @@ lists, titles, bot counters, link lists, raw export).
 
 ## 1. Commands
 ```
-npx humble init                     install or update; asks only for the site's hostname
-npx humble add-site <host>          one more site in the same install
-npx humble connect [--print]        register the MCP with the user's agent, annotate token (or print the commands)
-npx humble wait [--timeout S]       until the first view is counted
-npx humble status | link | snippet [host] [--patch FILE]... | token list|create|revoke <id> | stop
+npx humble-analytics init                     install or update; asks only for the site's hostname
+npx humble-analytics add-site <host>          one more site in the same install
+npx humble-analytics connect [--print]        register the MCP with the user's agent, annotate token (or print the commands)
+npx humble-analytics wait [--timeout S]       until the first view is counted
+npx humble-analytics status | link | snippet [host] [--patch FILE]... | token list|create|revoke <id> | stop
 ```
 - **Same flags everywhere:** `--yes` (no questions), `--json` (one JSON object on stdout, progress on stderr),
   `--dir PATH`. For init: `--site`, `--tz` (default: the machine's zone), `--patch FILE` (repeatable: one per page of a plain-HTML site), `--no-patch`,
@@ -55,10 +55,10 @@ npx humble status | link | snippet [host] [--patch FILE]... | token list|create|
 | key | form | can | where |
 |---|---|---|---|
 | owner key | `hb_owner_<32 base64url>` | everything: dashboard, tokens, admin endpoints | `.humble/keys.json` `owner`; **[platform]** stored as a secret (CF: `DASHBOARD_TOKEN`) |
-| read token | `hb_ro_<id8>_<32 alnum>` | the dashboard API v1 aggregates (config, sites, overview, list, realtime) and the MCP tools, read-only; no raw data (not `export`), no admin | `npx humble token create` (`--scope read` is the default there); any number, each revocable |
-| annotate token | `hb_an_<id8>_<32 alnum>` (scope `annotate`) | a read token that also writes annotations: `private` only, and changes only its own (v0.5 N4) | **the installer's agent token** (`.humble/keys.json` `read`, named `agent`); more with `npx humble token create --scope annotate --name <agent>`; the name labels its notes |
-| raw token | `hb_ro_<id8>_<32 alnum>` (scope `raw`) | what a read token can, plus the raw day files `api/v1/raw/…` and the MCP `raw_export` (per-visit rows: the owner grants it) | `npx humble token create --scope raw`; not in `keys.json`; made on demand, revocable |
-| annotate + raw | `hb_an_<id8>_<32 alnum>` (scope `annotate,raw`) | both grants | `npx humble token create --scope annotate,raw` |
+| read token | `hb_ro_<id8>_<32 alnum>` | the dashboard API v1 aggregates (config, sites, overview, list, realtime) and the MCP tools, read-only; no raw data (not `export`), no admin | `npx humble-analytics token create` (`--scope read` is the default there); any number, each revocable |
+| annotate token | `hb_an_<id8>_<32 alnum>` (scope `annotate`) | a read token that also writes annotations: `private` only, and changes only its own (v0.5 N4) | **the installer's agent token** (`.humble/keys.json` `read`, named `agent`); more with `npx humble-analytics token create --scope annotate --name <agent>`; the name labels its notes |
+| raw token | `hb_ro_<id8>_<32 alnum>` (scope `raw`) | what a read token can, plus the raw day files `api/v1/raw/…` and the MCP `raw_export` (per-visit rows: the owner grants it) | `npx humble-analytics token create --scope raw`; not in `keys.json`; made on demand, revocable |
+| annotate + raw | `hb_an_<id8>_<32 alnum>` (scope `annotate,raw`) | both grants | `npx humble-analytics token create --scope annotate,raw` |
 
 Token scopes (src/core/scopes.ts): every token reads; `annotate` and `raw` are grants on top of read, given only by
 the owner key, and they combine. The scope is stored on the server (`tokens.scope`: `read`, `annotate`, `raw`,
@@ -115,7 +115,7 @@ place of the usual empty banner (which stays for a quiet period of a site that h
 - "**Waiting for the first view…**". It polls realtime every 5 s while visible (every 30 s after 15 min) and flips
   to "**First view counted** /path" when the first view arrives. The header's "reading now" changes in the same
   frame, and 1.5 s later the normal overview replaces the block;
-- "**Connect your agent**": `npx humble connect`, the MCP URL, and the `llms.txt` link.
+- "**Connect your agent**": `npx humble-analytics connect`, the MCP URL, and the `llms.txt` link.
 - When this browser is set not to be counted (the footer's "Don't count this browser"), the block says so and offers
   "Count it again", since the owner's own visit would never arrive.
 - With several sites, the header's site switcher picks the site; each site that has never logged a view shows its own

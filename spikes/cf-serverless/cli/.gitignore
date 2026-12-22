@@ -1,3 +1,5 @@
 runtime/
 *.tgz
 node_modules/
+LICENSE
+THIRD_PARTY_NOTICES.md

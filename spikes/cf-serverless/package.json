@@ -13,7 +13,9 @@
     "deploy": "node scripts/build-dashboard.mjs --prefix /_a && wrangler deploy",
     "deploy:d1": "node scripts/build-dashboard.mjs && wrangler d1 migrations apply DB --remote -c wrangler.d1.jsonc && wrangler deploy -c wrangler.d1.jsonc",
     "build:prod": "node scripts/build-dashboard.mjs --prefix /_a",
-    "test:core": "node --test test/",
+    "test": "node scripts/test.mjs",
+    "test:core": "cd core && ./build.sh test",
+    "pack": "node cli/pack.mjs",
     "typecheck": "tsc --noEmit -p . && tsc --noEmit -p dashboard",
     "build": "node scripts/build-dashboard.mjs"
   },

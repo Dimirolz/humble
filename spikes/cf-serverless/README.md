@@ -438,7 +438,7 @@ by the owner's agent through MCP; shown as quiet markers under the bars (owner: 
   counter (`notes_ver`) joins the overview etag as `.n<ver>` (`p` for the public copy).
 - **API:** the overview carries the period's notes (no extra request); `GET|POST /api/v1/annotations`,
   `PATCH|DELETE /api/v1/annotations/<id>` (`src/adapters/cloudflare/notes.ts`; rules and validation in
-  `src/core/notes.ts`). Token scope `annotate` (`hb_an_…`, `npx humble token create --scope annotate`): read + private
+  `src/core/notes.ts`). Token scope `annotate` (`hb_an_…`, `npx humble-analytics token create --scope annotate`): read + private
   notes, own notes only. Only the owner publishes; no key = public notes only. Caps: 280 chars, 10 per day, 5,000 per site.
 - **MCP:** tools `annotations` and `annotate`; llms.txt and the skill carry the "find the cause, then one note" recipe.
 - **Checks:** `scripts/notes-test.mjs` (56 checks, PUBLIC_DASHBOARD=true worker), `scripts/notes-mutants.py`,
@@ -453,7 +453,7 @@ and `spikes/v05-notes` merged into `spikes/v05`.
 - **Scopes** (`src/core/scopes.ts`): every token reads aggregates; `annotate` (private notes, own only) and `raw`
   (per-visit day files, `raw_export`) are separate grants and combine (`annotate,raw`). Neither implies the other.
   Prefix `hb_an_` if the token may annotate, else `hb_ro_`; the scope lives on the server; unknown stored values
-  fail closed to read. `npx humble token create --scope read|annotate|raw|annotate,raw` (`--raw` adds raw).
+  fail closed to read. `npx humble-analytics token create --scope read|annotate|raw|annotate,raw` (`--raw` adds raw).
 - **Installer default:** the agent token is `annotate` (private notes, its own only; only the owner publishes;
   Dima, 2026-11-30); the switch is `const AGENT_SCOPE = "annotate";` in `cli/humble.mjs` (`"read"`
   for aggregates only).

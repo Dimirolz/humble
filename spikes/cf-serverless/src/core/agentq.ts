@@ -60,7 +60,7 @@ export const QUERY_TOOL = {
 export const RAW_TOOL = {
   name: "raw_export", title: "Raw events (escape hatch)",
   description: "Download links for every stored event (one Parquet file per local day; columns time, local_time, type, visitor, session, channel, path, ref_host, utm_*, country, city, device, browser, os, event_name, props, ...) and a ready DuckDB script that loads a date range into a table `events`. " +
-    "Use when query cannot express the question (sequences, per-visit logic, cohorts). Needs a token with the raw scope (the owner grants it: `npx humble token create --scope raw`); a token without it gets forbidden_scope. " +
+    "Use when query cannot express the question (sequences, per-visit logic, cohorts). Needs a token with the raw scope (the owner grants it: `npx humble-analytics token create --scope raw`); a token without it gets forbidden_scope. " +
     "Each file is one GET with Authorization: Bearer <token>; DuckDB, pandas (pd.read_parquet with storage_options) or curl read them directly.",
   inputSchema: { type: "object", properties: {
     site: { type: "string", description: "Site hostname; optional with one site." },
@@ -290,7 +290,7 @@ export async function runQueryTool(site: string, a: Args, b: AgentBackend, now: 
 export async function runRawTool(site: string, a: Args, b: AgentBackend, now: number, role: string, TE: ToolErrorT, rangeArg: RangeArgFn) {
   if (!can(role as Role, "raw"))
     throw new TE("forbidden_scope", "The raw events need the owner key or a token with the raw scope; this token has no raw scope (aggregates only).",
-      "Ask the owner to run `npx humble token create --scope raw --name <agent>` and to register that token for you; until then, use query.");
+      "Ask the owner to run `npx humble-analytics token create --scope raw --name <agent>` and to register that token for you; until then, use query.");
   const f = (a.format ?? "parquet") as RawFormat;
   if (!RAW_FORMATS.includes(f)) throw new TE("bad_argument", `format ${JSON.stringify(a.format)} is not supported.`, "Use parquet unless your reader needs JSON lines.", [...RAW_FORMATS]);
   const q = rangeArg({ period: a.period ?? (a.from !== undefined ? undefined : "30d"), from: a.from, to: a.to });

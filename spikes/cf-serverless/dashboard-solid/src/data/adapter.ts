@@ -17,6 +17,10 @@ export const viewBody = (q: Query) => ({ ...(q.period === "custom" ? { from: q.f
 type Answer = Overview & { etag?: string; same?: boolean; config?: Config; realtime?: Realtime };
 interface Boot { key: string; data: Promise<Answer | { status: number }> }
 
+const KEY = "humble-token";
+/** no key, or one that does not work (HTTP 401): the dashboard shows the key form instead of an error */
+export class NeedKey extends Error {}
+
 const STORE = "humble-ov2:"; // v2: the v0.5 overview (channel and host lists); v0.4 copies are left to expire
 const MAX_KEPT = 24;
 
@@ -30,14 +34,24 @@ export function http(base: string): Adapter & { peek(q: Query): Overview | null;
   const u = new URLSearchParams(location.search);
   const hash = new URLSearchParams(location.hash.slice(1));
   if (hash.get("token")) {
-    localStorage.setItem("humble-token", hash.get("token")!);
+    localStorage.setItem(KEY, hash.get("token")!);
     history.replaceState(null, "", location.pathname + location.search);
   }
-  const token = localStorage.getItem("humble-token");
+  // the owner link pasted into a tab that already shows this dashboard changes only the hash: load it like a new visit
+  addEventListener("hashchange", () => { if (new URLSearchParams(location.hash.slice(1)).get("token")) location.reload(); });
+  let token = localStorage.getItem(KEY);
   const now = u.get("now") ? +u.get("now")! : undefined; // test mode: the server's clock for this page
   let site = u.get("site") || undefined; // a Worker with several sites (SITES); default: the first one
   const headers: Record<string, string> = { "content-type": "application/json", ...(token ? { authorization: "Bearer " + token } : {}) };
-  const fail = (status: number) => new Error(status === 401 ? "This dashboard needs a token (open it with #token=…)." : `The analytics API answered HTTP ${status}.`);
+  const fail = (status: number) => {
+    if (status !== 401) return new Error(`The analytics API answered HTTP ${status}.`);
+    // the key stopped working: forget it (unless another tab stored a new one) and the views it opened
+    if (token && localStorage.getItem(KEY) === token) {
+      localStorage.removeItem(KEY);
+      for (const x of Object.keys(localStorage)) if (x.startsWith(STORE)) localStorage.removeItem(x);
+    }
+    return new NeedKey(token ? "The saved key does not work." : "This dashboard is private.");
+  };
   const req = async <T>(path: string, body?: unknown): Promise<T> => {
     const qs = new URLSearchParams();
     if (body === undefined && site) qs.set("site", site);
@@ -125,6 +139,18 @@ export function http(base: string): Adapter & { peek(q: Query): Overview | null;
         write(k, held.etag + "~", held.data);
       }
       return note;
+    },
+    /** the key form: true and stored if the API accepts the key, false if it does not; throws when the API does not answer */
+    async signIn(key: string) {
+      if (!/^[\x21-\x7e]+$/.test(key)) return false; // not sendable in a header, so not a key
+      const auth = { authorization: "Bearer " + key };
+      const r = await fetch(new URL("../auth", base), { headers: auth });
+      if (r.status === 401) return false;
+      if (!r.ok) throw fail(r.status);
+      token = key;
+      Object.assign(headers, auth);
+      try { localStorage.setItem(KEY, key); } catch { /* storage off: the key lasts as long as this page */ }
+      return true;
     },
     async realtime() {
       if (firstDone) { await firstDone; firstDone = null; }
