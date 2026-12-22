@@ -21,6 +21,7 @@ const SUITES = {
   notes: worker(8841, true, (u) => ["scripts/notes-test.mjs", u]),
   agent: worker(8842, false, (u) => ["scripts/agent-test.mjs", u, "test-token"]),
   bots: worker(8843, true, (u) => ["scripts/bots-http.mjs", u, "a.test", nowUs()]),
+  replace: node("scripts/replace-test.mjs", join(work, "replace")),
   installer: node("scripts/installer-test.mjs", join(work, "installer"), "8844"),
   "key-form": { ...node("scripts/key-form-test.mjs", join(work, "key-form"), "8845"), skip: !process.env.CHROME && "set CHROME to run it" },
 };

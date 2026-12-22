@@ -22,7 +22,7 @@ const STATE = ".humble";
 
 // ------------------------------------------------------------------------------------------- args
 
-const BOOL = new Set(["json", "yes", "local", "deploy", "public", "no-patch", "no-wait", "print", "dry-run", "help", "outbound", "files", "no-outbound", "no-files", "raw"]);
+const BOOL = new Set(["json", "yes", "local", "deploy", "public", "no-patch", "no-wait", "print", "dry-run", "help", "outbound", "files", "no-outbound", "no-files", "raw", "replace"]);
 const argv = process.argv.slice(2);
 const cmd = argv[0] && !argv[0].startsWith("-") ? argv[0] : "help";
 const pos = [];
@@ -99,7 +99,7 @@ function wranglerBin() {
 /** runs wrangler and returns {status, out}; stdio "inherit" for the interactive login */
 function wrangler(args, { cwd = DIR, inherit = false, env = {} } = {}) {
   const r = spawnSync(process.execPath, [wranglerBin(), ...args], { cwd, stdio: inherit ? "inherit" : ["ignore", "pipe", "pipe"], env: { ...process.env, WRANGLER_SEND_METRICS: "false", ...env }, encoding: "utf8", maxBuffer: 64 << 20 });
-  return { status: r.status ?? 1, out: (r.stdout ?? "") + (r.stderr ?? "") };
+  return { status: r.status ?? 1, out: (r.stdout ?? "") + (r.stderr ?? ""), stdout: r.stdout ?? "" };
 }
 
 // ----------------------------------------------------------------------------------------- state
@@ -173,8 +173,8 @@ async function api(c, path, { key, method = "GET", body, site } = {}) {
 // -------------------------------------------------------------------------------------- the steps
 
 function prereqs() {
-  const major = +process.versions.node.split(".")[0];
-  if (major < 22) fail(3, "node_too_old", `Node ${process.versions.node}; humble needs Node 22 or newer (wrangler does).`, "Install Node 22+ (https://nodejs.org).");
+  const [major, minor] = process.versions.node.split(".").map(Number);
+  if (major < 22 || (major === 22 && minor < 19)) fail(3, "node_too_old", `Node ${process.versions.node}; humble needs Node 22.19 or newer (wrangler does).`, "Install the current Node (https://nodejs.org).");
 }
 
 /** Cloudflare login through wrangler's own (OAuth in the browser) or CLOUDFLARE_API_TOKEN; returns {account_id, email} */
@@ -230,6 +230,53 @@ async function findZone(host, account) {
   return { zone: null, why: "no zone on this account holds " + host };
 }
 
+// ---- whose Worker is it? A deploy replaces whatever has the name, so the first one from a folder looks first.
+
+/** the Workers this folder deployed: [{name, account_id, state}] in .humble (it goes with the keys, not with git).
+ *  "new": the name was free and an upload started; "replacing": an upload over somebody's Worker started (not yet ours);
+ *  "deployed": done */
+const workersPath = () => join(stateDir(), "workers.json");
+/** `old`: humble.json as it was. An install from before workers.json is known by its address there and its deploy log
+ *  here. Without the owner key nothing counts: a new key would lock the owner out (a clone of the blog's repo) */
+function ownWorkers(old, keys) {
+  if (!keys.owner) return [];
+  const { account_id, workers_dev } = old?.cloudflare ?? {};
+  return readJson(workersPath()) ?? (account_id && workers_dev && existsSync(join(stateDir(), "deploy.log")) ? [{ name: old.name, account_id, state: "deployed" }] : []);
+}
+const plain = (s) => s.replace(/\x1b\[[0-9;]*m/g, "");
+/** the last deploy's log says that the Worker's code was uploaded (a later step may still have failed) */
+const uploaded = (name) => plain(readFileSyncSafe(join(stateDir(), "deploy.log")) ?? "").split("\n").some((l) => l.trim().startsWith(`Uploaded ${name} (`));
+/** asks Cloudflare about a Worker name: {state: "missing"} | {state: "exists", last} | {state: "unclear", why} */
+function lookUpWorker(name, account) {
+  const d = join(stateDir(), "check"); // its own config: the blog may have a wrangler config of its own
+  writeJson(join(d, "wrangler.json"), { name, account_id: account });
+  const r = wrangler(["deployments", "list", "--name", name, "--json"], { cwd: d, env: { CLOUDFLARE_ACCOUNT_ID: account } });
+  rmSync(d, { recursive: true, force: true });
+  const out = plain(r.out);
+  if (r.status === 0) {
+    let list = null;
+    try { list = JSON.parse(r.stdout); } catch {}
+    if (Array.isArray(list)) return { state: "exists", last: list.map((x) => String(x?.created_on ?? "")).sort().at(-1)?.slice(0, 10) || null };
+  } else if (/\[code: 10007\]/.test(out)) return { state: "missing" };
+  const lines = out.split("\n").map((l) => l.trim()).filter(Boolean);
+  return { state: "unclear", why: (lines.find((l) => /\[code: \d+\]/.test(l)) ?? lines.find((l) => /error|failed/i.test(l)) ?? lines[0] ?? `wrangler exited with ${r.status} and said nothing`).slice(0, 300) };
+}
+/** stops unless the name is free or the owner agrees to replace what is there; returns the state for workers.json */
+async function mayDeploy(c, own) {
+  const { name } = c, account = c.cloudflare.account_id;
+  if (own.some((w) => w.name === name && w.account_id === account && w.state !== "replacing")) return "deployed";
+  if (flags.replace === true || flags.replace === "true") return "replacing";
+  const w = lookUpWorker(name, account);
+  if (w.state === "missing") return "new";
+  if (w.state === "unclear")
+    fail(4, "worker_check_failed", `Could not find out whether your account already has a Worker named ${name}: ${w.why}`, "Nothing was uploaded. Check the connection and that you may read Workers on this account, then re-run. (--replace skips this check.)");
+  const there = `Your Cloudflare account already has a Worker named ${name}${w.last ? `, last deployed on ${w.last}` : ""}, and it was not deployed from this folder.`;
+  const lost = "Replacing it removes its code. If it is an earlier humble install, its numbers stay, but its owner key stops working.";
+  if (INTERACTIVE) { warn(there); step(lost); if (await confirm(`Replace ${name}?`, false)) return "replacing"; }
+  fail(2, "worker_exists", INTERACTIVE ? `Stopped: ${name} was not replaced.` : there,
+    `Nothing was uploaded. Choose: --name another-name for a second Worker; or, if it is your earlier humble install, run this in its folder (the one with .humble/keys.json); or --replace to overwrite it. ${INTERACTIVE ? "" : lost}`.trim());
+}
+
 /** copies the runtime (Worker source, core wasm, dashboard, tracker, agent docs) into .humble/worker and writes its wrangler.jsonc */
 function stage(c, keys) {
   const w = join(stateDir(), "worker");
@@ -279,11 +326,11 @@ function deployCloud(c, keys, w) {
   try {
     const args = ["deploy", "--secrets-file", sec, ...(flags["dry-run"] ? ["--dry-run", "--outdir", join(w, "dist")] : [])];
     const r = wrangler(args, { cwd: w });
-    writeFileSync(join(stateDir(), "deploy.log"), r.out);
+    writeFileSync(join(stateDir(), flags["dry-run"] ? "dry-run.log" : "deploy.log"), r.out);
     if (r.status !== 0) {
       const z = /zone|route/i.test(r.out) && c.sites.some((s) => s.route === "zone");
-      fail(4, "deploy_failed", "wrangler deploy failed: " + (r.out.split("\n").filter((l) => /error|✘/i.test(l)).slice(0, 3).join(" ").slice(0, 400) || "see .humble/deploy.log"),
-        z ? "The zone route was refused: re-run with --route workers-dev, or check that the hostname is proxied (orange cloud) in Cloudflare DNS." : "Read .humble/deploy.log; re-running is safe.");
+      fail(4, "deploy_failed", "wrangler deploy failed: " + (plain(r.out).split("\n").filter((l) => /error|✘/i.test(l)).slice(0, 3).join(" ").slice(0, 400) || `see .humble/${flags["dry-run"] ? "dry-run.log" : "deploy.log"}`),
+        z ? "The zone route was refused: re-run with --route workers-dev, or check that no other Worker has this route and that the hostname is proxied (orange cloud) in Cloudflare DNS." : "Read the log in .humble; re-running is safe.");
     }
     const m = /https:\/\/[a-z0-9.-]+\.workers\.dev/.exec(r.out);
     return m ? m[0] : c.cloudflare?.workers_dev ?? null;
@@ -461,9 +508,10 @@ async function setupInstall({ adding } = {}) {
   prereqs();
   let c = loadConfig();
   const keys = loadKeys();
+  const dry = !!flags["dry-run"], own = ownWorkers(c, keys);
   // --local starts or keeps a local trial; --deploy moves it to Cloudflare; otherwise the mode stays as it was
   const local = flags.deploy ? false : flags.local !== undefined ? !!flags.local : c?.mode === "local";
-  if (!local && c?.mode === "local") stopLocal();
+  if (!local && !dry && c?.mode === "local") stopLocal();
   const fresh = !c;
   // ---- the questions (only the site; everything else has a default)
   let site = adding ?? flags.site;
@@ -489,7 +537,11 @@ async function setupInstall({ adding } = {}) {
   say(`humble ${VERSION}: ${fresh ? "installing" : adding ? `adding ${site}` : "updating"} in ${local ? "local wrangler dev" : "your Cloudflare account"} (${c.sites.map((s) => s.site).join(", ")}; times in ${tz})`);
 
   // ---- login + routes
-  if (!local) {
+  let state = null;
+  if (!local && dry) {
+    // no account needed: only the build is tried, and the address is decided by the real deploy
+    for (const s of c.sites) if (s.route !== "zone") s.route = "workers-dev";
+  } else if (!local) {
     const who = await login(c);
     c.cloudflare = { ...(c.cloudflare ?? {}), account_id: who.account_id };
     done(`logged in to Cloudflare${who.email ? " as " + who.email : ""}`);
@@ -503,6 +555,7 @@ async function setupInstall({ adding } = {}) {
       else if (want === "zone") fail(2, "zone_not_found", `No zone for ${s.site} on this account (${z.why}).`, "Use --route workers-dev, or add the domain to Cloudflare first.");
       else { s.route = "workers-dev"; delete s.zone; done(`${s.site}: not a zone on this account (${z.why}), so humble runs on workers.dev`); }
     }
+    state = await mayDeploy(c, own);
   } else for (const s of c.sites) s.route = "local";
 
   // ---- keys, stage, deploy
@@ -512,13 +565,25 @@ async function setupInstall({ adding } = {}) {
     await runLocal(c, w);
     done(`running locally at http://localhost:${c.local.port}/_a/ (wrangler dev; data in .humble/state)`);
   } else {
-    step("deploying (wrangler deploy)…");
-    const url = deployCloud(c, keys, w);
-    if (url) c.cloudflare.workers_dev = url;
-    done(flags["dry-run"] ? "dry run: the Worker builds (nothing uploaded)" : `deployed Worker ${c.name}${url ? " (" + url + ")" : ""}`);
+    step(dry ? "building (wrangler deploy --dry-run)…" : "deploying (wrangler deploy)…");
+    const mark = (st) => { // workers.json with this Worker's state; null: not ours after all
+      const { account_id } = c.cloudflare, rest = own.filter((x) => x.name !== c.name || x.account_id !== account_id);
+      writeJson(workersPath(), st ? [...rest, { name: c.name, account_id, state: st }] : rest);
+    };
+    if (state) mark(state);
+    let url;
+    try { url = deployCloud(c, keys, w); } catch (e) {
+      // half-way: ours if the upload got there; else forget it, so the next run looks again
+      if (state === "replacing") mark(uploaded(c.name) ? "deployed" : null);
+      if (state === "new" && !uploaded(c.name) && lookUpWorker(c.name, c.cloudflare.account_id).state === "missing") mark(null);
+      throw e;
+    }
+    if (state) mark("deployed");
+    if (url && !dry) c.cloudflare.workers_dev = url;
+    done(dry ? "dry run: the Worker builds (nothing uploaded)" : `deployed Worker ${c.name}${url ? " (" + url + ")" : ""}`);
   }
-  saveConfig(c);
-  if (flags["dry-run"]) return { c, keys, dry: true };
+  if (local || !dry) saveConfig(c);
+  if (dry) return { c, keys, dry: true };
   await waitHealthy(c);
   const made = await ensureReadToken(c, keys);
   done(made ? `made the agents' key (${AGENT_KEY})` : `kept the agents' key (${AGENT_KEY})`);
@@ -587,7 +652,7 @@ function printHuman(s, c) {
 async function cmdInit({ adding } = {}) {
   const t0 = Date.now();
   const { c, keys, dry } = await setupInstall({ adding });
-  if (dry) return Object.assign(result, { ok: true, dry_run: true, config_file: CONFIG, worker_dir: join(STATE, "worker") });
+  if (dry) return Object.assign(result, { ok: true, dry_run: true, worker_dir: join(STATE, "worker") });
   const sites = adding ? [normHost(adding)] : c.sites.map((s) => s.site);
   const snippets = await snippetStep(c, sites);
   let agent = null;
@@ -737,6 +802,7 @@ const HELP = `humble ${VERSION}: cookieless analytics in your own Cloudflare acc
 
 init flags: --site H  --tz Zone  --name humble  --route auto|zone|workers-dev  --account ID  --public
             --patch FILE (repeat per page) | --no-patch  --agent auto|claude|none  --wait S | --no-wait  --local [--port 8787] | --deploy  --dry-run
+            --replace (overwrite a Worker with this name that was not deployed from this folder; without it init stops)
 snippet opt-ins (init, add-site, snippet): --outbound (count clicks on links to other sites)  --files (count file downloads)
             --no-outbound | --no-files (turn off); each counted click is one more request
 every command: --yes (no questions)  --json (one JSON object on stdout)  --dir PATH (the install folder, default .)

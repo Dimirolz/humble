@@ -16,6 +16,10 @@ the folder above it, or the keys get served).
   when there is a list to pick from);
   3 a prerequisite is missing (`login_required`: the owner must run `npx wrangler login` once, it opens a browser);
   4 a step failed; 5 no first view in time. Re-running is safe.
+- `worker_exists` (exit 2): the account already has a Worker with this name (`humble`, or `--name`) and this folder did not
+  deploy it. Nothing was uploaded. Ask the owner which it is: `--name another-name`, or run in the folder of the earlier
+  install, or `--replace` to overwrite it. Never pass `--replace` on your own. `worker_check_failed` (exit 4): the account
+  gave no clear answer; nothing was uploaded, read `message`.
 - `--patch FILE` inserts the snippet before `</head>` (Astro: `src/layouts/*.astro`; Hugo: the head partial; Jekyll:
   `_includes/head.html`; plain HTML: each page, `--patch a.html --patch posts/b.html`). Without it nothing is patched
   and you place `snippet` yourself.

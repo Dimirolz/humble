@@ -25,10 +25,16 @@ npx humble-analytics status | link | snippet [host] [--patch FILE]... | token li
 ```
 - **Same flags everywhere:** `--yes` (no questions), `--json` (one JSON object on stdout, progress on stderr),
   `--dir PATH`. For init: `--site`, `--tz` (default: the machine's zone), `--patch FILE` (repeatable: one per page of a plain-HTML site), `--no-patch`,
-  `--agent auto|claude|none`, `--wait S` / `--no-wait`, `--local` (a trial on localhost), `--deploy` (local trial to live).
+  `--agent auto|claude|none`, `--wait S` / `--no-wait`, `--local` (a trial on localhost), `--deploy` (local trial to live), `--name`, `--replace`.
   Snippet opt-ins for `init`, `add-site` and `snippet`: `--outbound`, `--files` (and `--no-outbound`, `--no-files`).
 - **Exit codes:** 0 ok; 2 an argument or answer is missing; 3 a prerequisite is missing (login); 4 a step failed;
   5 no first view in time. Errors are `{code, message, hint, valid_values?}` in the JSON's `error`.
+- **Somebody else's Worker is not touched.** Before the first upload from a folder, `init` asks Cloudflare whether the
+  account has a Worker with this name (`wrangler deployments list`). If it has: `worker_exists` (exit 2), nothing is
+  uploaded; choose `--name`, the earlier install's folder, or `--replace`. In a terminal it asks, and the default is no;
+  `--yes` does not mean replace. If the answer is unclear: `worker_check_failed` (exit 4), nothing is uploaded.
+  "This folder" means `.humble/` with the owner key: a clone of the blog's repo without it counts as another folder.
+  `--local` and `--dry-run` need no account and do not check; `--dry-run` only builds and leaves `humble.json` alone.
 - **Idempotent:** every command can be re-run. Keys, the agent token and the patched file are kept. A re-run
   upgrades the deployed code and re-applies the config.
 - **[platform]** what `init` runs underneath. Cloudflare: `wrangler login` (wrangler's own OAuth in the browser, or
@@ -48,8 +54,8 @@ npx humble-analytics status | link | snippet [host] [--patch FILE]... | token li
   readable without a key), `sites[].site`, `sites[].patched_file` (and `sites[].patched_files` when several files were patched; `--deploy` re-patches them all), `sites[].outbound` / `sites[].files` (the snippet's
   opt-ins). The order of `sites` is the dashboard switcher's order; the first is the default.
 - **[platform]** `sites[].route` and the platform block (`cloudflare: {account_id, workers_dev}`).
-- `.humble/` holds what must not be committed and ignores itself: `keys.json` (mode 600), the generated deploy
-  folder, logs and the local trial's data.
+- `.humble/` holds what must not be committed and ignores itself: `keys.json` (mode 600), `workers.json` (the Workers
+  deployed from here), the generated deploy folder, logs and the local trial's data.
 
 ## 3. Keys
 | key | form | can | where |

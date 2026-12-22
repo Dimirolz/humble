@@ -7,7 +7,7 @@ What it counts, what it stores, the limits and how to remove it: https://github.
 
 ## Install
 
-Needs Node 22 or newer and a Cloudflare account. Run it in your blog's folder:
+Needs Node 22.19 or newer and a Cloudflare account. Run it in your blog's folder:
 
 ```sh
 npx humble-analytics init
@@ -47,7 +47,7 @@ The full guide for agents is `llms.txt`, served at `<base>/_a/llms.txt`.
 
 | command | does |
 |---|---|
-| `init` | install or update (flags: `--site --tz --name --route auto\|zone\|workers-dev --account --public --patch FILE --no-patch --agent auto\|claude\|none --wait S --no-wait --local --port --deploy --dry-run`) |
+| `init` | install or update. If the account has a Worker with this name from somewhere else, it stops and lets you choose (flags: `--site --tz --name --route auto\|zone\|workers-dev --account --public --patch FILE --no-patch --agent auto\|claude\|none --wait S --no-wait --local --port --deploy --dry-run --replace`) |
 | `add-site <host>` | count one more site |
 | `link` | your private dashboard link (it holds the key) |
 | `status`, `snippet [host] [--patch FILE]` | health, the snippet |
