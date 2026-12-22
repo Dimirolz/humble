@@ -261,7 +261,9 @@ function stage(c, keys) {
     workers_dev: true,
     preview_urls: false,
     triggers: { crons: [] },
-    vars: { STORAGE: "do", OBJECTS: "do", FLUSH_MS: "1000", SITES: c.sites.map((s) => s.site).join(","), TZ: c.tz, PUBLIC_DASHBOARD: c.public ? "true" : "false", PREFIX: "/_a", PART_EVENTS: "2000", PART_AGE_MIN: "15", MERGE_EVENTS: "8000" },
+    vars: { STORAGE: "do", OBJECTS: "do", FLUSH_MS: "1000", SITES: c.sites.map((s) => s.site).join(","), TZ: c.tz, PUBLIC_DASHBOARD: c.public ? "true" : "false", PREFIX: "/_a", PART_EVENTS: "2000", PART_AGE_MIN: "15", MERGE_EVENTS: "8000",
+      // the trial's "visitor network" is this machine's own: in a cloud (Codespaces, CI) every visit would be dropped as a bot
+      ...(c.mode === "local" ? { BOT_ASN: "off" } : {}) },
     rules: [{ type: "CompiledWasm", globs: ["**/*.wasm"], fallthrough: true }],
     observability: { enabled: true },
   };

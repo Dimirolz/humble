@@ -30,7 +30,7 @@ const keys = () => JSON.parse(readFileSync(keysFile, "utf8"));
 
 let base = `http://127.0.0.1:${port}/_a`;
 async function call(method, path, body, tok) {
-  const h = { "content-type": "application/json" };
+  const h = { "content-type": "application/json", connection: "close" }; // humble() blocks this process, so a kept socket may be dead by the next call
   if (tok) h.authorization = "Bearer " + tok;
   const r = await fetch(base + path, { method, headers: h, body: body === undefined ? undefined : JSON.stringify(body) });
   const t = await r.text();
