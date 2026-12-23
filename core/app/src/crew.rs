@@ -5,7 +5,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
 
 pub trait Crew: Sync {
-    /// the most threads there can be, the caller's own among them
+    /// How many threads could be had now, the caller's own among them. The work is cut for that many: one thread alone
+    /// would open the day anew for every slice.
     fn size(&self) -> usize;
     /// Calls `work` on this thread and, at the same time, on up to `most - 1` others; comes back when all are done.
     /// Fewer than `most` is always right.

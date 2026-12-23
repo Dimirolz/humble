@@ -15,7 +15,7 @@ use hbapp::Res;
 use std::collections::BTreeSet;
 use std::net::IpAddr;
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, RwLock};
 use std::time::{Duration, Instant};
 
@@ -50,16 +50,18 @@ pub struct Host {
 }
 
 /// At most one thread per core works on questions, however many are asked: more would only cost memory. A question that
-/// is worth several takes the cores nobody uses at that moment, and none if there are none.
+/// is worth several takes the cores nobody uses at that moment, and none if there are none. Page views come first: each
+/// one being taken counts as a core in use.
 struct Gate {
-    cores: usize,
     free: Mutex<usize>,
+    views: AtomicUsize,
     news: Condvar,
 }
 struct Pass<'a>(&'a Gate);
+struct View<'a>(&'a Gate);
 impl Gate {
     fn new(cores: usize) -> Gate {
-        Gate { cores, free: Mutex::new(cores), news: Condvar::new() }
+        Gate { free: Mutex::new(cores), views: AtomicUsize::new(0), news: Condvar::new() }
     }
     fn pass(&self) -> Pass<'_> {
         *self.news.wait_while(self.free.lock().unwrap(), |n| *n == 0).unwrap() -= 1;
@@ -67,8 +69,15 @@ impl Gate {
     }
     fn free_pass(&self) -> Option<Pass<'_>> {
         let mut n = self.free.lock().unwrap();
-        *n = n.checked_sub(1)?;
+        if *n <= self.views.load(Ordering::Relaxed) {
+            return None;
+        }
+        *n -= 1;
         Some(Pass(self))
+    }
+    fn view(&self) -> View<'_> {
+        self.views.fetch_add(1, Ordering::Relaxed);
+        View(self)
     }
 }
 impl Drop for Pass<'_> {
@@ -77,9 +86,14 @@ impl Drop for Pass<'_> {
         self.0.news.notify_one();
     }
 }
+impl Drop for View<'_> {
+    fn drop(&mut self) {
+        self.0.views.fetch_sub(1, Ordering::Relaxed);
+    }
+}
 impl Crew for Gate {
     fn size(&self) -> usize {
-        self.cores
+        1 + self.free.lock().unwrap().saturating_sub(self.views.load(Ordering::Relaxed))
     }
     fn all(&self, most: usize, work: &(dyn Fn() + Sync)) {
         std::thread::scope(|s| {
@@ -164,7 +178,9 @@ impl Host {
         let trusted = cfg.trusted(peer);
         let proto = req.header("x-forwarded-proto").filter(|p| trusted && matches!(*p, "http" | "https")).unwrap_or("http");
         req.origin = format!("{proto}://{}", req.header("host").unwrap_or(&cfg.core.sites[0]));
+        let mut _view = None;
         if path == "/api/event" && req.method == "POST" {
+            _view = Some(self.gate.view());
             req.client = self.client(&cfg, req, peer, trusted);
         }
         let _one = (path == "/api/compact").then(|| self.steps.lock().unwrap());
@@ -285,4 +301,33 @@ fn file(req: &Req, path: &str) -> Resp {
     let same = req.header_list("if-none-match").split(',').any(|e| e.trim().trim_start_matches("W/") == etag);
     let r = Resp { status: if same { 304 } else { 200 }, headers: vec![], body: Body::Gz(gz) };
     r.with("content-type", *kind).with("etag", etag).with("cache-control", "public, max-age=0, must-revalidate").with("x-robots-tag", "noindex").with("x-content-type-options", "nosniff")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn helpers_take_only_the_cores_nobody_needs() {
+        let g = Gate::new(4);
+        let threads = |most| {
+            let n = AtomicUsize::new(0);
+            g.all(most, &|| {
+                n.fetch_add(1, Ordering::Relaxed);
+                // a helper that is done gives its core to the next one
+                std::thread::sleep(Duration::from_millis(50));
+            });
+            n.into_inner()
+        };
+        let one = g.pass();
+        assert_eq!((threads(1), threads(3), threads(9), g.size()), (1, 3, 4, 4));
+        let two = g.pass();
+        assert_eq!(threads(9), 3);
+        let views: Vec<_> = (0..2).map(|_| g.view()).collect();
+        assert_eq!((threads(9), g.size()), (1, 1));
+        drop((two, views));
+        assert_eq!(threads(9), 4);
+        drop(one);
+        assert_eq!(*g.free.lock().unwrap(), 4);
+    }
 }
