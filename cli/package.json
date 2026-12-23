@@ -1,6 +1,6 @@
 {
   "name": "humble-analytics",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "description": "Cookieless web analytics for your blog, in your own Cloudflare account: one command to install, a dashboard, and an MCP server for your agent.",
   "keywords": ["analytics", "web-analytics", "cookieless", "self-hosted", "cloudflare", "cloudflare-workers", "durable-objects", "blog", "mcp"],
   "homepage": "https://github.com/Dimirolz/humble#readme",

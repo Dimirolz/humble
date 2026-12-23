@@ -1,7 +1,7 @@
 // The package as a stranger gets it: installs the packed tarball with npx (empty HOME, empty npm cache) on a blank blog
 // with --local, opens the blog once in Chrome and expects exactly one visitor. Then re-runs the install (the update) and
 // expects the view, the keys and the settings to be there still. Exit 1 on any failure.
-//   npm run pack && CHROME=/path/to/chrome node test/install-test.mjs cli/humble-analytics-0.6.0.tgz WORKDIR [PORT]
+//   npm run pack && CHROME=/path/to/chrome node test/install-test.mjs cli/humble-analytics-0.6.1.tgz WORKDIR [PORT]
 import { spawnSync } from "node:child_process";
 import { createServer } from "node:http";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";

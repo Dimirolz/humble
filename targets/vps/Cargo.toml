@@ -1,7 +1,7 @@
 # humble for a VPS: one static binary with the core, the dashboard, the tracker and the storage. See docs/VPS.md.
 [package]
 name = "humble"
-version = "0.6.0"
+version = "0.6.1"
 edition = "2021"
 license = "MIT"
 publish = false

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Packs the installer as an npm tarball with its runtime (Worker source, core wasm, built dashboard, agent docs):
-//   node cli/pack.mjs   ->  cli/humble-analytics-<version>.tgz   (then: npx --yes --package ./humble-analytics-0.6.0.tgz humble-analytics init)
+//   node cli/pack.mjs   ->  cli/humble-analytics-<version>.tgz   (then: npx --yes --package ./humble-analytics-0.6.1.tgz humble-analytics init)
 import { execFileSync } from "node:child_process";
 import { cpSync, mkdirSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
