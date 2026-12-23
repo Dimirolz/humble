@@ -126,10 +126,15 @@ fn name_of(ua: &str) -> Option<&'static Entry> {
         return None;
     }
     let l = lists();
+    // a quick test first: a pattern whose first two bytes are nowhere in the name cannot match
+    let mut pairs = [0u64; 1024];
+    let bit = |b: &[u8]| (b[0] as usize) << 8 | b[1] as usize;
+    ua.as_bytes().windows(2).for_each(|b| pairs[bit(b) >> 6] |= 1 << (bit(b) & 63));
+    let may = |t: &[u8]| t.len() < 2 || pairs[bit(t) >> 6] >> (bit(t) & 63) & 1 == 1;
     let mut hits: Vec<(&'static Entry, (usize, usize))> = Vec::new();
     for e in &l.entries {
         let mut best: Option<(usize, usize)> = None;
-        for (m, t) in &e.pats {
+        for (m, t) in e.pats.iter().filter(|(m, t)| *m == b'r' || may(t.as_bytes())) {
             if let Some(s) = find(*m, t, ua, l) {
                 if best.is_none_or(|b| s.1 - s.0 > b.1 - b.0) {
                     best = Some(s);
