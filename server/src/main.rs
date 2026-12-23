@@ -278,10 +278,12 @@ fn setup(a: &Args) -> Result<(), String> {
     c.save(&data).map_err(io)?;
     Config::load(&data)?;
     if systemd {
-        service(&data)?;
+        service(&data, &c.listen)?;
     }
     println!("{} {site}, time zone {}, data in {}\n", if old { "Updated:" } else { "Set up:" }, c.tz, data.display());
-    if !systemd {
+    if old && !systemd {
+        println!("A running server takes the change up within a second.\n");
+    } else if !systemd {
         println!("Start it:\n  humble serve{}\n", if data == Path::new(DATA) { String::new() } else { format!(" --data {}", data.display()) });
     }
     println!("Send {site}/_a/* to http://{} in the blog's web server (docs/VPS.md has the lines for Caddy and nginx).\n", c.listen);
@@ -299,7 +301,7 @@ fn service_user(data: &Path) -> Result<(), String> {
     files::make_dir(data).map_err(|e| format!("{}: {e}", data.display()))?;
     run("chown", &["-R", "humble:humble", &data.to_string_lossy()])
 }
-fn service(data: &Path) -> Result<(), String> {
+fn service(data: &Path, listen: &str) -> Result<(), String> {
     let me = std::env::current_exe().map_err(|e| e.to_string())?;
     if me != Path::new(BIN) {
         // a new file under a temporary name: the running program cannot be overwritten in place
@@ -312,6 +314,13 @@ fn service(data: &Path) -> Result<(), String> {
     run("systemctl", &["daemon-reload"])?;
     run("systemctl", &["enable", "humble"])?;
     run("systemctl", &["restart", "humble"])?;
+    let up = (0..100).any(|_| std::net::TcpStream::connect(listen).is_ok() || {
+        std::thread::sleep(Duration::from_millis(100));
+        false
+    });
+    if !up {
+        return Err(format!("the service does not answer on {listen}; see: journalctl -u humble"));
+    }
     println!("Service humble is on ({UNIT}); its log: journalctl -u humble");
     Ok(())
 }

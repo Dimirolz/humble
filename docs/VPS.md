@@ -47,8 +47,6 @@ handle /_a/* {
 }
 ```
 
-If the rest of the block has `file_server` or another `reverse_proxy` outside a `handle`, put those into `handle { … }`.
-
 **nginx**, inside the blog's `server { … }`:
 
 ```
@@ -106,6 +104,8 @@ rm -r /var/lib/humble && mkdir -m 700 /var/lib/humble
 tar -xf /root/humble-backup.tar -C /var/lib/humble && chown -R humble:humble /var/lib/humble
 systemctl start humble
 ```
+
+The salts are not in the copy, so readers who already came that day count once more.
 
 ## What it stores, and where
 
