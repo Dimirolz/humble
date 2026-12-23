@@ -43,14 +43,18 @@ humble listens on `127.0.0.1:8787` only. Your web server passes the path `/_a/` 
 
 ```
 handle /_a/* {
+	log_skip
 	reverse_proxy 127.0.0.1:8787
 }
 ```
+
+Caddy before 2.8, such as the one in Ubuntu 24.04, calls the second line `skip_log`.
 
 **nginx**, inside the blog's `server { … }`:
 
 ```
 location /_a/ {
+    access_log off;
     proxy_pass http://127.0.0.1:8787;
     proxy_set_header Host $host;
     proxy_set_header X-Forwarded-For $remote_addr;
@@ -59,6 +63,9 @@ location /_a/ {
 ```
 
 Reload it (`systemctl reload caddy` or `systemctl reload nginx`).
+
+`log_skip` and `access_log off` keep `/_a/` out of the access log, which would hold every reader's IP address and user
+agent (the browser's full name). [What your web server still logs](#what-your-web-server-logs) is below.
 
 ## 4. Add the script
 
@@ -117,6 +124,29 @@ day. Everything is plain files in `/var/lib/humble`.
 - If the disk is full, new views are not counted until there is space. What is stored stays readable.
 - If a stored file is damaged, humble says which one and does not start, instead of showing wrong numbers.
 - The salt of a day is a file of its own. It is deleted about three days later and is never in a backup.
+
+### What your web server logs
+
+humble uses a reader's IP address and user agent to count them, and writes neither of them to its files or its log. It
+keeps only what it works out from them: the day's hash, the country, "Chrome 142". The web server in front of it sees both, and may
+write them down:
+
+- **nginx** keeps an access log unless you turned it off: the address, the page and the user agent of every request.
+  The lines above take only `/_a/` out of it. Requests for your blog's own pages stay in it.
+- **Caddy** has no access log unless your configuration has a `log` line. With one, the same is true.
+- **Errors:** when humble does not answer, for example during a restart, both write the failed request with the address
+  into their error log, Caddy also the user agent. To stop it, and lose these messages: in nginx add
+  `error_log /dev/null;` to the same `location`; in Caddy put this at the top of the Caddyfile, for all sites:
+
+  ```
+  {
+  	log {
+  		exclude http.log.error
+  	}
+  }
+  ```
+
+A CDN or a hosting company in front of your server may keep logs too.
 
 **Countries** come from a list inside the program: IP to Country Lite by [DB-IP](https://db-ip.com), CC BY 4.0. No
 address is sent anywhere. The list is as old as the program: update humble once in a while. **Cities** stay empty unless

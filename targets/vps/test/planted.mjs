@@ -2,6 +2,7 @@
 // every one with the recorded answers of the Worker, or crashes it.
 //   node targets/vps/test/diff.mjs --events 6000 --requests 600 --record FILE && node targets/vps/test/planted.mjs FILE --events 6000 --requests 600
 //   node targets/vps/test/planted.mjs crash --from 330
+//   node targets/vps/test/planted.mjs private        the same for private.mjs
 //   node targets/vps/test/planted.mjs stateless      the same for core/app/tests/stateless.rs
 import { execFileSync, spawnSync } from "node:child_process";
 import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -35,17 +36,23 @@ const STATELESS = [
   ["two salts for one day", "core/app/src/site.rs", "if let Reply::Swapped(true) = self.io.one(Op::Swap { key: key.clone()", "if let Reply::Swapped(_) = self.io.one(Op::Swap { key: key.clone()"],
   ["a note lost when two are written at once", "core/app/src/notes.rs", "Reply::Swapped(true)", "Reply::Swapped(_)"],
 ];
+const PRIVATE = [
+  ["none", "core/app/src/api.rs", "", ""],
+  ["the browser's name in a log line", "core/app/src/api.rs", "        let (ua, ts) = (facts.s(\"ua\"), facts.i(\"ts\"));", "        let (ua, ts) = (facts.s(\"ua\"), facts.i(\"ts\"));\n        (self.env.log)(ua);"],
+  ["the address in the warning", "targets/vps/src/host.rs", "a page view came without", "a page view came through {peer} without"],
+  ["the address in the stored view", "targets/vps/src/log.rs", "    o.extend_from_slice(&r.data);", "    o.extend_from_slice(&r.data);\n    o.extend_from_slice(b\"203.0.113.77\");"],
+];
 const [file, ...rest] = process.argv.slice(2);
 const here = dirname(fileURLToPath(import.meta.url)), dir = mkdtempSync(join(tmpdir(), "humble-planted-"));
 for (const d of ["core", "targets/vps"]) cpSync(join(here, "../../..", d), join(dir, d), { recursive: true, filter: (p) => !/\/target(\/|$)/.test(p) });
 
 let ok = true;
-for (const [name, f, from, to] of { crash: CRASH, stateless: STATELESS }[file] ?? BUGS) {
+for (const [name, f, from, to] of { crash: CRASH, stateless: STATELESS, private: PRIVATE }[file] ?? BUGS) {
   const p = join(dir, f), src = readFileSync(p, "utf8");
   if (src.split(from).length < 2) throw new Error(`${name}: the text to change is not in ${f}`);
   writeFileSync(p, src.replace(from, () => to));
   if (file !== "stateless") execFileSync("cargo", ["build", "-q", ...(file === "crash" ? ["--features", "faults"] : [])], { cwd: join(dir, "targets/vps"), stdio: ["ignore", "ignore", "inherit"] });
-  const [cmd, args, cwd] = file === "stateless" ? ["cargo", ["test", "-q", "-p", "hbapp", "--test", "stateless"], join(dir, "core")] : [process.execPath, file === "crash" ? [join(here, "crash.mjs"), "power", "full", ...rest] : [join(here, "diff.mjs"), "--replay", file, "--quiet", ...rest]];
+  const [cmd, args, cwd] = file === "stateless" ? ["cargo", ["test", "-q", "-p", "hbapp", "--test", "stateless"], join(dir, "core")] : [process.execPath, file === "crash" ? [join(here, "crash.mjs"), "power", "full", ...rest] : file === "private" ? [join(here, "private.mjs"), ...rest] : [join(here, "diff.mjs"), "--replay", file, "--quiet", ...rest]];
   const r = spawnSync(cmd, args, { cwd, env: { ...process.env, HUMBLE_BIN: join(dir, "targets/vps/target/debug/humble") }, encoding: "utf8" });
   writeFileSync(p, src);
   const good = (r.status === 0) === (name === "none");

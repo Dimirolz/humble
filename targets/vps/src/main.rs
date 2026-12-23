@@ -137,9 +137,9 @@ fn serve_all(a: &Args) -> Result<(), String> {
     }
     let listen = a.get("listen").unwrap_or(&cfg.listen).parse().map_err(|_| "--listen: an address like 127.0.0.1:8787")?;
     // a background thread that dies would leave a server that takes events and never stores them
-    let usual = std::panic::take_hook();
-    std::panic::set_hook(Box::new(move |i| {
-        usual(i);
+    std::panic::set_hook(Box::new(|i| {
+        // only the place: the message of a panic may quote what was being read, such as a browser's name
+        eprintln!("error in the program at {}", i.location().map_or("?".into(), |l| format!("{}:{}", l.file(), l.line())));
         if std::thread::current().name().is_some() {
             std::process::exit(70);
         }

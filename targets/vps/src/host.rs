@@ -184,7 +184,7 @@ impl Host {
         }
         last.or_else(|| req.header("x-real-ip").and_then(parse)).unwrap_or_else(|| {
             if !self.test && !self.warned.swap(true, Ordering::Relaxed) {
-                eprintln!("warning: a page view came through {peer} without X-Forwarded-For: every visitor looks like one address. Set the header in the web server (see docs/VPS.md).");
+                eprintln!("warning: a page view came without X-Forwarded-For: every visitor looks like one address. Set the header in the web server (see docs/VPS.md).");
             }
             peer
         })
