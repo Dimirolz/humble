@@ -23,6 +23,9 @@ Wasm, a SolidJS dashboard, a small tracker and an installer.
   `tokens.ts`: key hashes, in the object named `~install` (a name starting with `~` is never a site).
 - `core/`: the Rust core, see `core/README.md`. The built `core/hbcore.wasm` is committed.
 - `dashboard/`: SolidJS, built by vite into one `index.html`. All requests go through `src/data/adapter.ts`.
+- `server/`: the same product as one Linux program for a VPS (`docs/VPS.md`): Rust, plain files, no JS. `src/` ports
+  `src/core/` and `src/adapters/`, links `core/hbcore` and embeds the built dashboard and tracker. A change in the
+  TypeScript behaviour needs the same change there; `server/test/diff.mjs` finds what was forgotten.
 - `cli/`: the installer (`humble.mjs`) and `pack.mjs`, which copies the runtime next to it and packs the npm package.
 - `agent/`: `llms.txt` and the skill for users' agents. The build serves them under `/_a/`.
 - `docs/`: `INSTALL.md` (installer, update, removal, config, keys, URLs), `DATA.md` (what is stored, the limits), `API.md` (the dashboard API).
@@ -34,6 +37,10 @@ run `node cli/humble.mjs init --local --dir /tmp/try`.
 
 `npm run build` first, then `npm run typecheck` and `npm test`. `node test/test.mjs <suite>` runs one suite;
 `CHROME=/path/to/chrome` adds `key-form`. After a change in `core/`: `npm run test:core`, `npm run build:core`, `npm test`.
+
+For `server/`: `npm run build && node server/gen.mjs`, then in `server/` `cargo test` and `cargo build`, then
+`node server/test/suites.mjs` (the HTTP suites above against it), `node server/test/diff.mjs` (its answers against the
+Worker's), `node server/test/kill9.mjs`. After a change in its storage also `crash.mjs` (see its first lines).
 
 ## Things that bite
 - Malformed requests must answer 400, never 500 (`BadRequest`, `clientError` in `src/core/http.ts`).

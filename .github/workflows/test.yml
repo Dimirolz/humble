@@ -34,3 +34,20 @@ jobs:
       - run: npm run test:core
       - name: the committed wasm is what the source builds
         run: npm run build:core && git diff --exit-code core/hbcore.wasm
+  server:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - run: npm ci
+      - run: npm run build && node server/gen.mjs
+      - run: cargo test && cargo build
+        working-directory: server
+      - run: node server/test/suites.mjs
+      - name: its answers against the Worker's
+        run: node server/test/diff.mjs --events 6000 --requests 600 --quiet
