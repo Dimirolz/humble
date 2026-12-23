@@ -19,7 +19,7 @@ use std::fs::{self, File};
 use std::io;
 use std::os::unix::fs::{FileExt, MetadataExt};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Condvar, Mutex, RwLock};
+use std::sync::{Arc, Condvar, Mutex, OnceLock, RwLock};
 use std::time::{Duration, Instant};
 
 /// records nobody waits for are written after this long, unless others take them along
@@ -32,11 +32,7 @@ fn ver(b: &[u8]) -> Ver {
 }
 
 /// answers "is it on the disk" for everybody whose records went into one write
-#[derive(Default)]
-struct Ticket {
-    done: Mutex<Option<Result<(), String>>>,
-    cv: Condvar,
-}
+type Ticket = OnceLock<Result<(), String>>;
 #[derive(Default)]
 struct Queue {
     recs: Vec<NewRec>,
@@ -139,8 +135,7 @@ impl Site {
         if let Err(e) = &r {
             eprintln!("{}: records not stored: {e}", self.host);
         }
-        *q.ticket.done.lock().unwrap() = Some(r);
-        q.ticket.cv.notify_all();
+        let _ = q.ticket.set(r); // wakes them all; none has to take a lock to read it
     }
     fn store(&self, w: &mut Writer, new: Vec<NewRec>) -> Result<(), String> {
         let (mut recs, mut counts, mut said): (Vec<Rec>, HashMap<(u8, Vec<u8>), (usize, u32)>, HashMap<String, [u8; 32]>) = Default::default();
@@ -183,19 +178,22 @@ impl Site {
         Ok(())
     }
     fn append(&self, recs: Vec<NewRec>, wait: bool) -> Result<(), String> {
-        let t = {
-            let m = &mut *self.mem.lock().unwrap();
-            m.q.recs.extend(recs);
-            m.q.since.get_or_insert_with(Instant::now);
-            m.q.wait |= wait;
-            m.q.ticket.clone()
+        let (t, news) = {
+            let q = &mut self.mem.lock().unwrap().q;
+            q.recs.extend(recs);
+            let news = q.since.is_none() || wait && !q.wait;
+            q.since.get_or_insert_with(Instant::now);
+            q.wait |= wait;
+            (q.ticket.clone(), news)
         };
-        self.wake.notify_one();
+        // the writer has to hear of the first record and of the first one somebody waits for; the rest it finds
+        if news {
+            self.wake.notify_one();
+        }
         if !wait {
             return Ok(());
         }
-        let mut d = t.cv.wait_while(t.done.lock().unwrap(), |d| d.is_none()).unwrap();
-        d.take().map(|r| { *d = Some(r.clone()); r }).unwrap()
+        t.wait().clone()
     }
     fn snapshot(&self) -> Snapshot {
         // what was accepted without waiting counts too
