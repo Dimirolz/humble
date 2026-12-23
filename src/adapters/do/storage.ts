@@ -65,7 +65,7 @@ export const SCHEMA = [
   // (UTC), agent id, kind (0 pageview: key = stored path; 1 custom event: key = event name) -> hits
   "CREATE TABLE IF NOT EXISTS agents (slot INTEGER NOT NULL, agent TEXT NOT NULL, kind INTEGER NOT NULL, key TEXT NOT NULL, n INTEGER NOT NULL, PRIMARY KEY (slot, agent, kind, key)) WITHOUT ROWID",
   // distinct agent visitors per UTC day (h = the same daily-salted hash as a human visitor id, cut to 64 bits;
-  // the salt is deleted after its day), with the slot of the first hit: visitors in a range = rows in its slots
+  // the salt is deleted 2 to 3 days after its day), with the slot of the first hit: visitors in a range = rows in its slots
   "CREATE TABLE IF NOT EXISTS agent_v (day INTEGER NOT NULL, agent TEXT NOT NULL, h TEXT NOT NULL, slot INTEGER NOT NULL, PRIMARY KEY (day, agent, h)) WITHOUT ROWID",
   "CREATE INDEX IF NOT EXISTS agent_v_slot ON agent_v (slot)",
 ];

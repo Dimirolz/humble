@@ -112,7 +112,7 @@ interface Pending {
 
 const coreNow = () => (typeof performance !== "undefined" ? performance.now() : Date.now());
 /** an agent visitor of one UTC day: SHA-256(daily salt | site | 0 | IP | 0 | UA), the first 8 bytes in hex (the
- *  idea of the core's visitor id; the salt is deleted after its day, so the hash cannot be linked or recomputed) */
+ *  idea of the core's visitor id; while the salt exists, a known IP can be checked against the hash) */
 export async function visitorHash(salt: string, site: string, ip: string, ua: string): Promise<string> {
   const d = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(salt + "|" + site + "\u0000" + ip + "\u0000" + ua)));
   return Array.from(d.subarray(0, 8), (x) => x.toString(16).padStart(2, "0")).join("");

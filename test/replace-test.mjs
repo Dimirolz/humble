@@ -38,6 +38,7 @@ if (a[0] === "deploy") {
   const cfg = JSON.parse(fs.readFileSync("wrangler.jsonc", "utf8").replace(/^\\/\\/.*\\n/, ""));
   if (a.includes("--dry-run")) quit(0, "--dry-run: exiting now.\\n");
   if (st.deploy === "before-upload") quit(1, "", ERR("fetch failed"));
+  st.observability = cfg.observability;
   st.workers[cfg.account_id + "/" + cfg.name] = JSON.parse(fs.readFileSync(a[a.indexOf("--secrets-file") + 1])).DASHBOARD_TOKEN; save();
   if (st.deploy === "after-upload") quit(1, "Uploaded " + cfg.name + " (1.00 sec)\\n", ERR("the triggers failed [code: 10013]"));
   if (st.deploy === "lost-answer") quit(1, "", ERR("fetch failed"));
@@ -137,6 +138,8 @@ const old = (d, log) => {
 for (const [what, log] of [["", "Uploaded humble (1.00 sec)\n"], [" whose last update failed", "fetch failed\n"]]) {
   reset({ [HUMBLE]: "hb_owner_old" }); const d = folder(); old(d, log); r = humble(d, ...INIT);
   ok(r.code === 0 && !r.looked && r.sent && cloud().workers[HUMBLE] === "hb_owner_old", `an older install${what} updates without a question and keeps its key`, r);
+  const o = cloud().observability; // such an install had the logs on, and wrangler changes only what the config says
+  ok(o?.enabled === false && o.logs?.enabled === false && o.logs.invocation_logs === false && o.traces?.enabled === false, "and the update turns the stored logs and traces off", o);
 }
 reset({ [HUMBLE]: "hb_owner_old" });
 const early = folder(); old(early, "x"); humble(early, ...INIT, "--name", "humble-two"); set({}); r = humble(early, ...INIT, "--name", "humble");

@@ -58,7 +58,7 @@ export function FirstRun(p: { api: Adapter; site: string; onLive: (r: Realtime) 
           {" "}<button type="button" class="linkbtn" onClick={countAgain}>Count it again</button> or open the site in another browser.</p>
       </Show>
       <h2>Add this line to every page of {p.site}</h2>
-      <p class="hint">Before <code>&lt;/head&gt;</code>, in your layout or theme. No cookies, no banner needed.
+      <p class="hint">Before <code>&lt;/head&gt;</code>, in your layout or theme. No cookies.
         Optional: add <code>data-outbound</code> to count clicks on links to other sites, <code>data-files</code> for file downloads.</p>
       <div class="snip">
         <code id="hb-snippet">{snippet()}</code>

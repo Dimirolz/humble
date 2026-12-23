@@ -25,5 +25,7 @@
   },
   // secret, not a var: DASHBOARD_TOKEN, the owner key (locally: .dev.vars)
   "rules": [{ "type": "CompiledWasm", "globs": ["**/*.wasm"], "fallthrough": true }],
-  "observability": { "enabled": true }
+  // off on purpose: Workers Logs keeps the headers of every request, and with them each reader's IP address.
+  // Leaving this out is not enough: a new Worker has the logs on by default.
+  "observability": { "enabled": false, "logs": { "enabled": false, "invocation_logs": false }, "traces": { "enabled": false } }
 }

@@ -1,4 +1,5 @@
-// humble tracker: cookieless, no storage, no fingerprinting beyond what the server hashes per day.
+// humble tracker: sets no cookies and writes nothing to the browser's storage. The server makes a hash of the IP and the
+// User-Agent with a salt that changes every day.
 //   <script defer src="/_a/script.js" data-site="blog.example.com"></script>
 // Options: data-api (endpoint; default: next to the script), data-dnt (respect Do Not Track and Global
 // Privacy Control), data-allow-local (count localhost), data-outbound (clicks on links to other sites:

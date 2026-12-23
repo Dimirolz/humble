@@ -7,15 +7,16 @@ address, country and city, browser and system with their versions, and whether t
 desktop. Your pages can also send events of their own, such as `humble("signup", { plan: "free" })`, which are stored
 with the properties you give them.
 
-- **No cookies.** Nothing is saved in your readers' browsers.
-- **No IP addresses.** The IP and the browser's full name are hashed with a random salt, and only the hash is stored.
-  The salt changes every day at midnight UTC and is deleted about three days later. The same reader has a new hash
-  every day, so nobody can be followed from one day to the next. It also means that someone who comes on three days
-  counts as three visitors in a weekly total.
+- **No cookies.** The script saves nothing in your readers' browsers.
+- **No IP addresses in the numbers.** The IP and the browser's full name are hashed with a random salt, and only the hash
+  is stored. The salt changes every day at midnight UTC and is deleted about three days later. The same reader has a new
+  hash every day, so someone who comes on three days counts as three visitors in a weekly total.
+- **Cloudflare** sees your readers' IP addresses, as any host does, because page views go through it. humble turns off
+  Cloudflare's request logs for its Worker.
 - **Bots** are left out of the numbers. The dashboard does not show them; an agent or the API can tell you how many were
   dropped.
 - **AI agents** (ChatGPT's browser, automated Chrome and so on) are counted in a list of their own, never as readers.
-- The data stays in your Cloudflare account. This project has no server and receives nothing.
+- The data is stored in your Cloudflare account. This project has no server and receives nothing.
 
 Your own visits: click "Don't count this browser" at the bottom of the dashboard. If the dashboard is on `workers.dev`,
 "Skip my own visits" there shows a line to run in the browser's console on your blog instead.

@@ -187,7 +187,7 @@ The installer prints the same three things and then waits for the first view its
   `from`/`to` are local times with the UTC offset; `complete` is false for today.
 - **One day, raw** (`GET <base>api/v1/export?day=YYYY-MM-DD[&site=]`, owner key only; `src/core/export.ts`): NDJSON,
   one event per line, in time order, decoded from the stored records. Fields: `t` (UTC ISO time), `ts` (µs since the
-  epoch), `type` (`pageview`|`event`), `visitor` (the day's visitor hash, hex, which rotates daily; not a person id),
+  epoch), `type` (`pageview`|`event`), `visitor` (the day's salted hash of the IP and the browser, hex; a new one every UTC day),
   then the non-empty ones of `path`, `host`, `ref_host`, `ref_path`, `country`, `city`, `os`, `os_version`, `browser`,
   `browser_version`, `device`, `utm_medium`, `utm_source`, `utm_campaign`, `utm_content`, `utm_term`, `event_name`,
   `props` (a JSON string). Page titles are not in it (they are a side table, see the API).

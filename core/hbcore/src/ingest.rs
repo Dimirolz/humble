@@ -332,9 +332,9 @@ pub fn clean_title(t: &[u8]) -> Vec<u8> {
 }
 
 /// Visitor id: SHA-256(daily salt | site | 0 | IP | 0 | UA) truncated to 16 bytes. The salt lives in
-/// the site's storage, rotates at UTC midnight and is deleted after its day (plus the late-arrival window), so ids
-/// cannot be linked across days and cannot be recomputed from a stored IP: neither the IP nor the
-/// full UA is ever stored.
+/// the site's storage, rotates at UTC midnight and is deleted 2 to 3 days after its day. While it exists, a
+/// known IP can be checked against the ids; later it cannot. The event has neither the IP nor the
+/// full UA.
 pub fn visitor_id(salt: &[u8; 16], ip: &[u8], ua: &[u8], site: &[u8]) -> [u8; 16] {
     let mut h = Sha256::new();
     h.update(salt);

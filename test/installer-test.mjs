@@ -58,6 +58,11 @@ try {
   ok(i1.j?.sites?.[0]?.patched?.result === "patched", "snippet patched", i1.j?.sites);
   if (i1.j?.mcp?.url) base = i1.j.mcp.url.replace(/\/api\/mcp$/, "");
 
+  // ---- Cloudflare's stored logs and traces stay off: they would keep every reader's IP address
+  const conf = (f) => JSON.parse(readFileSync(f, "utf8").replace(/^\s*\/\/.*$/gm, "").replace(/,\s*\/\/.*$/gm, ",").replace(/"\s*\/\/.*$/gm, '"')).observability;
+  const OFF = '{"enabled":false,"logs":{"enabled":false,"invocation_logs":false},"traces":{"enabled":false}}';
+  for (const f of [join(blog, ".humble/worker/wrangler.jsonc"), join(here, "../wrangler.jsonc")]) ok(JSON.stringify(conf(f)) === OFF, "logs and traces off in " + (f.startsWith(blog) ? "the generated config" : "the repo's config"), conf(f));
+
   // ---- what the token may do
   const au = await call("GET", "/api/auth", undefined, tok);
   ok(au.s === 200 && au.j?.role === "annotate", "auth role annotate", au.j);
