@@ -16,10 +16,10 @@ Simple visitor analytics for a small blog. No cookies, free, and it runs in your
 There is no npm package yet, so from a clone. You need Node 22.19+ and a Cloudflare account.
 
 ```sh
-git clone https://github.com/Dimirolz/humble-analytics ~/humble-analytics
-cd ~/humble-analytics && npm ci && npm run build
+git clone https://github.com/Dimirolz/humble ~/humble
+cd ~/humble && npm ci && npm run build
 cd ~/my-blog    # your blog's folder
-node ~/humble-analytics/cli/humble.mjs init
+node ~/humble/cli/humble.mjs init
 ```
 
 To look around first without Cloudflare, add `--local` to the last line.

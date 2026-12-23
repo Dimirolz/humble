@@ -165,7 +165,7 @@ export async function callNoteTool(name: string, a: Record<string, unknown>, sit
     const notes = await nb.list(site, r.from, r.to);
     return { site, tz, from: r.from, to: r.to, annotations: notes };
   }
-  if (!canWrite) throw new NoteError(403, "read_only", "This key can read but not annotate.", "Ask the owner for a token with scope annotate: `node ~/humble-analytics/cli/humble.mjs token create --scope annotate` (or POST /api/tokens {\"scope\": \"annotate\"}).");
+  if (!canWrite) throw new NoteError(403, "read_only", "This key can read but not annotate.", "Ask the owner for a token with scope annotate: `node ~/humble/cli/humble.mjs token create --scope annotate` (or POST /api/tokens {\"scope\": \"annotate\"}).");
   const action = a.action ?? "create";
   const { action: _a, site: _s, id, ...fields } = a;
   if (action === "create") {
