@@ -17,6 +17,8 @@ const SUITES = {
   traffic: node("scripts/traffic-test.ts"),
   agents: node("--experimental-transform-types", "scripts/agents-test.ts"),
   side: node("scripts/side-test.ts"),
+  titles: node("--experimental-transform-types", "scripts/titles-test.ts"),
+  wake: node("scripts/wake-test.mjs", join(work, "wake"), "8848"),
   channels: node("scripts/channels-check.ts"),
   notes: worker(8841, true, (u) => ["scripts/notes-test.mjs", u]),
   agent: worker(8842, false, (u) => ["scripts/agent-test.mjs", u, "test-token"]),

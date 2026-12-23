@@ -63,6 +63,8 @@ export const SCHEMA = [
   "CREATE TABLE IF NOT EXISTS drops (slot INTEGER NOT NULL, reason TEXT NOT NULL, n INTEGER NOT NULL, PRIMARY KEY (slot, reason)) WITHOUT ROWID",
   // the last title seen per stored path (N7); v orders the changes (the newest v is the titles version in etags)
   "CREATE TABLE IF NOT EXISTS titles (path TEXT PRIMARY KEY, title TEXT NOT NULL, v INTEGER NOT NULL) WITHOUT ROWID",
+  // the newest v in one row read (an install from before this index gets it on its next wake)
+  "CREATE INDEX IF NOT EXISTS titles_v ON titles (v)",
   // v0.6 AI agents (src/core/traffic.ts): agent hits never enter the event log. Per 15-minute slot
   // (UTC), agent id, kind (0 pageview: key = stored path; 1 custom event: key = event name) -> hits
   "CREATE TABLE IF NOT EXISTS agents (slot INTEGER NOT NULL, agent TEXT NOT NULL, kind INTEGER NOT NULL, key TEXT NOT NULL, n INTEGER NOT NULL, PRIMARY KEY (slot, agent, kind, key)) WITHOUT ROWID",
@@ -495,15 +497,13 @@ export class DoStorage implements Storage {
 
   // ------------------------------------------------------------ side tables (titles, bot drops)
 
-  /** every stored title and the newest version (one read per wake) */
-  loadTitles(): { map: Map<string, string>; ver: number } {
-    const map = new Map<string, string>();
-    let ver = 0;
-    for (const r of this.q("SELECT path, title, v FROM titles")) {
-      map.set(r.path, r.title);
-      if (r.v > ver) ver = r.v;
-    }
-    return { map, ver };
+  /** the newest titles version, 0 when no title is stored (one row read) */
+  titlesVer(): number {
+    return this.q("SELECT max(v) AS v FROM titles")[0]?.v ?? 0;
+  }
+  /** the stored title of one path, or null (at most one row read) */
+  titleOf(path: string): string | null {
+    return this.q("SELECT title FROM titles WHERE path = ?", path)[0]?.title ?? null;
   }
   /** drop counters of slots >= from (one read per wake) */
   /** the newest `slots` slots' counters (relative to the newest stored slot, not the clock: test clocks replay old days) */

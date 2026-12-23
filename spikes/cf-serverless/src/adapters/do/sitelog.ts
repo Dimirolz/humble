@@ -52,6 +52,9 @@ export interface AgentsBlock extends AgentsSum { prev: AgentsSum; top: AgentRow[
 /** dimensions whose keys are paths: their rows carry the page title when one is known */
 const PATH_DIMS = new Set(["path", "entry_page", "exit_page"]);
 
+/** page titles kept in memory per wake (more only while titles wait to be written) */
+const TITLE_MEM = 5000;
+
 export const HIBERNATE_IDLE_MS = 10_000; // lifecycle doc: hibernatable objects are hibernated after 10 s idle
 
 export interface SiteLogHost {
@@ -160,7 +163,7 @@ export class SiteLog {
     this.st.dropCache();
     this.salts.clear();
     this.state = null;
-    this.titles = null;
+    this.titles = { map: new Map(), ver: null };
     this.drops = null;
     this.agentSeenMem.clear();
     this.notesStore?.reset();
@@ -173,25 +176,35 @@ export class SiteLog {
   }
 
   // ---------------------------------------------------------------- side tables (titles, bot drops)
-  // Kept in memory (loaded once per wake) and written with the next group commit: a title only when it
-  // changes, drop counters as one upsert per (slot, reason) per flush.
-  private titles: { map: Map<string, string>; ver: number } | null = null;
+  // Written with the next group commit: a title only when it changes, drop counters as one upsert per (slot,
+  // reason) per flush. Drop counters are loaded once per wake; titles are looked up one path at a time, because
+  // the table holds every page the site ever had and an object wakes thousands of times a day (rows read are billed).
+  /** titles looked up or changed in this wake (null: the path has none), and the newest version (null: not read yet) */
+  private titles: { map: Map<string, string | null>; ver: number | null } = { map: new Map(), ver: null };
   private drops: Map<string, number> | null = null;
   private sideTitles: [string, string, number][] = [];
   private sideDrops = new Map<string, number>();
 
-  private titleMap() {
-    return (this.titles ??= this.st.loadTitles());
+  /** a path's newest title, stored or waiting to be written */
+  private titleFor(path: string): string | undefined {
+    const m = this.titles.map;
+    let t = m.get(path);
+    if (t === undefined) {
+      if (m.size >= TITLE_MEM && !this.sideTitles.length) m.clear(); // waiting titles are only here: never drop them
+      m.set(path, (t = this.st.titleOf(path)));
+    }
+    return t ?? undefined;
   }
   /** the titles version (0: none stored): part of the v1 etag, so a changed title is not answered `same` */
   titlesVer(): number {
-    return this.titleMap().ver;
+    return (this.titles.ver ??= this.st.titlesVer());
   }
   private noteTitle(path: string, title: string) {
-    const t = this.titleMap();
-    if (t.map.get(path) === title) return;
-    t.map.set(path, title);
-    this.sideTitles.push([path, title, ++t.ver]);
+    if (this.titleFor(path) === title) return;
+    const v = this.titlesVer() + 1;
+    this.titles.map.set(path, title);
+    this.titles.ver = v;
+    this.sideTitles.push([path, title, v]);
   }
   private dropFrom = 0;
   private dropMem() {
@@ -229,7 +242,7 @@ export class SiteLog {
       this.st.writeSide(t, d);
       if (ag.size || sn.length) this.st.writeAgents(ag, sn);
     } catch (e) {
-      this.titles = null; // memory may hold titles that were not written: reload on the next use
+      this.titles = { map: new Map(), ver: null }; // memory may hold titles that were not written: reload on the next use
       this.drops = null;
       this.agentSeenMem.clear();
       throw e;
@@ -337,7 +350,7 @@ export class SiteLog {
     const a = S(r.fromUs), b = S(Math.min(r.toUs, nowUs + DROP_SLOT_US));
     const cur = this.agentRows(a, b, path);
     const pv = this.agentRows(S(r.prevFromUs), S(r.prevClipUs), path);
-    const pages = this.agentPages(a, b, 0, null, path);
+    const pages = this.agentPages(a, b, 0, null, path, 5);
     const sum = (rows: AgentRow[]): AgentsSum => ({ hits: rows.reduce((x, y) => x + y.hits, 0), events: rows.reduce((x, y) => x + y.events, 0), visitors: path === null ? rows.reduce((x, y) => x + (y.visitors ?? 0), 0) : null });
     return { ...sum(cur), prev: sum(pv), top: cur.slice(0, 5), agents_total: cur.length, pages: pages.slice(0, 5), pages_total: pages.length, ...(path !== null ? { path } : {}) };
   }
@@ -353,12 +366,11 @@ export class SiteLog {
     if (path === null) for (const v of this.st.agentVisitors(a, b)) row(v.agent).visitors = v.v;
     return [...by.values()].sort((x, y) => y.hits - x.hits || y.events - x.events || (x.key < y.key ? -1 : 1));
   }
-  /** paths (kind 0) or event names (kind 1) in slots [a, b), by hits; paths carry their title */
-  private agentPages(a: number, b: number, kind: number, agent: string | null, path: string | null): AgentPage[] {
+  /** paths (kind 0) or event names (kind 1) in slots [a, b), by hits; the first `titled` paths carry their title */
+  private agentPages(a: number, b: number, kind: number, agent: string | null, path: string | null, titled: number): AgentPage[] {
     const rows = this.st.agentKeys(a, b, kind, agent, path).sort((x, y) => y.n - x.n || (x.key < y.key ? -1 : 1));
-    const m = kind === 0 ? this.titleMap().map : null;
-    return rows.map((x) => {
-      const t = m?.get(x.key);
+    return rows.map((x, i) => {
+      const t = kind === 0 && i < titled ? this.titleFor(x.key) : undefined;
       return { key: x.key, hits: x.n, agents: x.agents, ...(t !== undefined ? { title: t } : {}) };
     });
   }
@@ -367,7 +379,7 @@ export class SiteLog {
     this.writeSide();
     const S = (us: number) => Math.floor(us / DROP_SLOT_US);
     const a = S(r.fromUs), b = S(Math.min(r.toUs, nowUs + DROP_SLOT_US));
-    let rows: (AgentRow | AgentPage)[] = dim === "agent" ? this.agentRows(a, b, path) : this.agentPages(a, b, dim === "agent_event" ? 1 : 0, agent, dim === "agent_event" ? null : path);
+    let rows: (AgentRow | AgentPage)[] = dim === "agent" ? this.agentRows(a, b, path) : this.agentPages(a, b, dim === "agent_event" ? 1 : 0, agent, dim === "agent_event" ? null : path, search ? Infinity : limit);
     if (dim === "agent" && agent !== null) rows = rows.filter((x) => x.key === agent);
     if (search) {
       const q = search.toLowerCase();
@@ -382,10 +394,9 @@ export class SiteLog {
   /** path rows get their page title (when one is known) */
   private titled<T extends { key: string }>(dim: string, rows: T[]): (T & { title?: string })[] {
     if (!PATH_DIMS.has(dim)) return rows;
-    const m = this.titleMap().map;
-    if (!m.size) return rows;
+    if (!this.titlesVer()) return rows;
     return rows.map((r) => {
-      const t = m.get(r.key);
+      const t = this.titleFor(r.key);
       return t === undefined ? r : { ...r, title: t };
     });
   }
