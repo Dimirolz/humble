@@ -1,0 +1,71 @@
+# A version tag (v0.6.0) builds the Linux program for both kinds of processor from source, tries each on its own kind of
+# machine and puts the files on a GitHub release. A tag with a dash (v0.6.0-rc.1) becomes a pre-release.
+# Before a tag: a fresh country list (targets/vps/geo/pack.mjs says how), committed.
+name: release
+on:
+  push:
+    tags: ["v*"]
+permissions: {}
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          - { arch: x86_64, os: ubuntu-24.04 }
+          - { arch: aarch64, os: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      ARCH: ${{ matrix.arch }}
+      HUMBLE_BIN: ${{ github.workspace }}/out/humble-linux-${{ matrix.arch }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          package-manager-cache: false
+      - name: the tag is the version in Cargo.toml
+        run: |
+          v=${GITHUB_REF_NAME#v}
+          grep -qx "version = \"${v%%-*}\"" targets/vps/Cargo.toml
+      - run: npm ci
+      - run: npm run build && node targets/vps/gen.mjs
+      - run: cargo build --release --locked --target "$ARCH-unknown-linux-musl"
+        working-directory: targets/vps
+      - run: mkdir out && cp "targets/vps/target/$ARCH-unknown-linux-musl/release/humble" "$HUMBLE_BIN"
+      - run: node targets/vps/test/suites.mjs
+      - run: node targets/vps/test/private.mjs
+      - run: node targets/vps/test/format.mjs
+      - run: node targets/vps/test/kill9.mjs
+      - run: cp THIRD_PARTY_NOTICES.md out/
+        if: matrix.arch == 'x86_64'
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: humble-${{ matrix.arch }}
+          path: out/
+          if-no-files-found: error
+          retention-days: 7
+  release:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write # to make the release; this job runs none of the repository's code
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: out
+          merge-multiple: true
+      - working-directory: out
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          sha256sum humble-linux-x86_64 humble-linux-aarch64 THIRD_PARTY_NOTICES.md | tee SHA256SUMS
+          printf '%s\n' "humble for your own Linux server, one file: \`humble-linux-x86_64\` for Intel and AMD, \`humble-linux-aarch64\` for ARM." "How to install or update it: [docs/VPS.md](https://github.com/$GH_REPO/blob/$GITHUB_REF_NAME/docs/VPS.md)." "" "The country list inside is IP to Country Lite by [DB-IP](https://db-ip.com), CC BY 4.0. Parts by others: \`THIRD_PARTY_NOTICES.md\`." > ../notes.md
+          case $GITHUB_REF_NAME in *-*) pre=--prerelease ;; *) pre=--latest ;; esac
+          gh release create "$GITHUB_REF_NAME" --verify-tag $pre --title "humble ${GITHUB_REF_NAME#v}" --notes-file ../notes.md humble-linux-x86_64 humble-linux-aarch64 THIRD_PARTY_NOTICES.md SHA256SUMS

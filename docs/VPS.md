@@ -4,10 +4,20 @@ One Linux program with the tracker, the dashboard, the API and the storage. It n
 shows the same dashboard as the Cloudflare version. You need a Linux server with a web server that already serves
 your blog over HTTPS, and root on it.
 
-## 1. Build the program
+## 1. Get the program
 
-There are no ready files to download yet. On any computer with Node 22.19+ and [Rust](https://rustup.rs), not
-necessarily the server:
+On the server, as root:
+
+```sh
+url=https://github.com/Dimirolz/humble/releases/latest/download file=humble-linux-$(uname -m)
+curl -fLO $url/$file && curl -fLO $url/SHA256SUMS
+sha256sum -c --ignore-missing SHA256SUMS && mv $file humble && chmod +x humble
+```
+
+It must say `OK`. That is one static file of about 4 MB, for Intel and AMD (`x86_64`) or ARM (`aarch64`). GitHub builds
+it from the source of its version ([how](../.github/workflows/release.yml)).
+
+**Or build it yourself**, on any computer with Node 22.19+ and [Rust](https://rustup.rs):
 
 ```sh
 git clone https://github.com/Dimirolz/humble && cd humble
@@ -15,16 +25,14 @@ npm ci && npm run build && node targets/vps/gen.mjs
 cd targets/vps && cargo build --release --target x86_64-unknown-linux-musl
 ```
 
-For an ARM server write `aarch64` instead of `x86_64`. The result is one static file of about 4 MB:
-`target/x86_64-unknown-linux-musl/release/humble`. Copy it to the server, for example
+For an ARM server write `aarch64` instead of `x86_64`. Copy the result to the server:
 `scp target/x86_64-unknown-linux-musl/release/humble root@blog.example.com:`.
 
 ## 2. Set it up
 
-On the server, as root, in the folder with the file:
+In the same folder, still as root:
 
 ```sh
-chmod +x humble
 ./humble setup --site blog.example.com --tz Europe/Berlin --systemd
 ```
 
@@ -84,7 +92,7 @@ Open a page of your blog, then the link from step 2. Your visit is there.
 | Let everyone see the totals | `sudo humble setup --site blog.example.com --public`; private again: `"public": false` in `config.json` |
 | Lost the key | `sudo humble key` makes a new one, the old one stops working |
 | A key for an AI agent | `sudo humble token create --scope annotate --name claude` prints the command for Claude Code; `humble token list`, `humble token revoke <id>` |
-| Update | build the new file, copy it to the server, `sudo ./humble setup --site blog.example.com --systemd` |
+| Update | get the new file as in step 1, then `sudo ./humble setup --site blog.example.com --systemd` |
 | The log | `journalctl -u humble` |
 
 Settings are in `/var/lib/humble/config.json`. The running server reads a changed file within a second; only `listen`
