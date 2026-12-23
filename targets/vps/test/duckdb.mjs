@@ -61,7 +61,7 @@ const info = JSON.parse(readFileSync(P("info.json"), "utf8"));
 
 const duck = (sql, args = []) => execFileSync(DUCK, ["-no-init", "-noheader", "-list", ...args, P("duck.db")], { input: sql, maxBuffer: 1 << 28, env: { ...process.env, AI_AGENT: "" } }).toString();
 const TEXT = ["path", "entry_page", "exit_page", "ref_host", "utm_source", "country", "browser", "os", "device", "event_name", "host"];
-if (!existsSync(P("duck.db"))) {
+if (process.env.ONLY !== "humble" && !existsSync(P("duck.db"))) {
   mkdirSync(P("pq"), { recursive: true });
   const s = await serve();
   for (let d = -1; d <= DAYS; d++) {
@@ -102,9 +102,9 @@ const post = (s, body) => fetch(`${s.url}/api/v1/overview?now=${NOW}`, { method:
 
 // ---- equal answers, else no times
 const M = ["visitors", "pageviews", "sessions", "bounces", "duration_us", "events"], zero = [0, 0, 0, 0, 0, 0];
-let s = await serve(), bad = 0, numbers = 0;
+let s, bad = 0, numbers = 0;
 const ranges = [];
-for (const [name, body] of CASES) {
+if (process.env.ONLY !== "humble") for (const [name, body] of (s = await serve(), CASES)) {
   const o = JSON.parse(await post(s, body)), r = (ranges.push(o.range), o.range);
   for (const way in LISTS) {
     const f = (body.filters ?? []).length, out = duck([".mode json", sql(r, body, way)].join("\n")).trim();
@@ -120,9 +120,9 @@ for (const [name, body] of CASES) {
     for (const c of TEXT) { const l = rows.filter((x) => x[0] === c); eq(c, [o.lists[c].total, ...o.lists[c].rows.flatMap((x) => [x.key, x.visitors, x.pageviews, x.events])], [Number(l[0]?.[5] ?? 0), ...l.flatMap((x) => [x[1], ...x.slice(2, 5).map(Number)])]); }
   }
 }
-await s.kill("SIGTERM");
-console.log(`${info.events} events; humble ${mb(size(P("humble")))}, DuckDB ${mb(statSync(P("duck.db")).size)}, Parquet ${mb(size(P("pq")))}, the tracker's JSON ${mb(info.json)}; loaded in ${info.fill}`);
-console.log(bad ? `${bad} answers differ` : `equal answers: ${numbers} values compared`);
+await s?.kill("SIGTERM");
+console.log(`${info.events} events; humble ${mb(size(P("humble")))}${process.env.ONLY === "humble" ? "" : `, DuckDB ${mb(statSync(P("duck.db")).size)}, Parquet ${mb(size(P("pq")))}`}, the tracker's JSON ${mb(info.json)}; loaded in ${info.fill}`);
+if (process.env.ONLY !== "humble") console.log(bad ? `${bad} answers differ` : `equal answers: ${numbers} values compared`);
 if (bad) process.exit(1);
 
 // ---- the time: humble over HTTP with a new view before every question; DuckDB in one open process. One warm-up each

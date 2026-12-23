@@ -18,6 +18,9 @@ answers. The host runs them any way it likes, blocking or not. See `core/app/src
   address is a bot network's. The dashboard and the tracker as static files.
 - **An `Env` per call:** the time, 32 random bytes, the settings, a few words for error messages, and a cache. The cache may
   be empty every time: it only holds what is derived from stored bytes that never change.
+- **Threads, if it has any:** `Env.crew`. The core says which pieces of a question may be done at once and how many threads
+  they are worth; the target runs them. The default, `Alone`, does one after the other, and the answers are the same to the
+  byte (`core/app/tests/parallel.rs`). See `core/app/src/crew.rs`.
 - **Storage:** for each site a log (`Append`), a manifest replaced only if nobody else did (`Commit`, which also forgets the
   log before it), and both read as of one moment (`Snapshot`). Objects that never change (`Put`, `Read` with
   ranges, `Delete`, `List`). Small documents with compare-and-swap (`Doc`, `Swap`).
@@ -29,7 +32,8 @@ memories, one operation at a time in random order, errors and stopped instances.
 2 round trips for a page view and 3 for the dashboard (4 with an agent's token; one more for a day's first view).
 
 What only one process can do belongs to its target: the VPS keeps the log's tail in memory, writes all waiting views with one
-fsync, and counts equal bot hits as one record.
+fsync, and counts equal bot hits as one record. It also lends a question the cores nobody else is using, and never more:
+`Gate` in `targets/vps/src/host.rs` hands out as many passes as there are cores.
 
 ## A Postgres target for stateless functions
 Not built. It would need:

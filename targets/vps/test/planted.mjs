@@ -4,6 +4,7 @@
 //   node targets/vps/test/planted.mjs crash --from 330
 //   node targets/vps/test/planted.mjs private        the same for private.mjs
 //   node targets/vps/test/planted.mjs stateless      the same for core/app/tests/stateless.rs
+//   node targets/vps/test/planted.mjs parallel       the same for core/app/tests/parallel.rs
 import { execFileSync, spawnSync } from "node:child_process";
 import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -36,6 +37,14 @@ const STATELESS = [
   ["two salts for one day", "core/app/src/site.rs", "if let Reply::Swapped(true) = self.io.one(Op::Swap { key: key.clone()", "if let Reply::Swapped(_) = self.io.one(Op::Swap { key: key.clone()"],
   ["a note lost when two are written at once", "core/app/src/notes.rs", "Reply::Swapped(true)", "Reply::Swapped(_)"],
 ];
+const PARALLEL = [
+  ["none", "core/app/src/crew.rs", "", ""],
+  ["two threads may take the same piece", "core/app/src/crew.rs", "next.fetch_add(1, Ordering::Relaxed)", "{ let i = next.load(Ordering::Relaxed); std::hint::spin_loop(); next.store(i + 1, Ordering::Relaxed); i }"],
+  ["one thread's sum lost", "core/app/src/serve.rs", "sums.for_each(|s| sum.join(s));", "sums.skip(1).for_each(|s| sum.join(s));"],
+  ["the slices of an open day overlap", "core/hbcore/src/api.rs", "(i + 1) * FULL_HI / n))", "((i + 1) * FULL_HI / n + FULL_HI / 64).min(FULL_HI)))"],
+  ["every slice adds the day's filter blocks", "core/hbcore/src/api.rs", "if lo == 0 { fx_items(", "if lo < u32::MAX { fx_items("],
+  ["the parts of a filter block in the order they were ready", "core/app/src/serve.rs", "made.sort_unstable_by_key(|m| m.0);", ""],
+];
 const PRIVATE = [
   ["none", "core/app/src/api.rs", "", ""],
   ["the browser's name in a log line", "core/app/src/api.rs", "        let body = J::parse(facts.body).unwrap_or(J::Null);", "        let body = J::parse(facts.body).unwrap_or(J::Null);\n        (self.env.log)(ua);"],
@@ -48,12 +57,13 @@ const here = dirname(fileURLToPath(import.meta.url)), dir = mkdtempSync(join(tmp
 for (const d of ["core", "targets/vps"]) cpSync(join(here, "../../..", d), join(dir, d), { recursive: true, filter: (p) => !/\/target(\/|$)/.test(p) });
 
 let ok = true;
-for (const [name, f, from, to] of { crash: CRASH, stateless: STATELESS, private: PRIVATE }[file] ?? BUGS) {
+for (const [name, f, from, to] of { crash: CRASH, stateless: STATELESS, parallel: PARALLEL, private: PRIVATE }[file] ?? BUGS) {
   const p = join(dir, f), src = readFileSync(p, "utf8");
   if (src.split(from).length < 2) throw new Error(`${name}: the text to change is not in ${f}`);
   writeFileSync(p, src.replace(from, () => to));
-  if (file !== "stateless") execFileSync("cargo", ["build", "-q", ...(file === "crash" ? ["--features", "faults"] : [])], { cwd: join(dir, "targets/vps"), stdio: ["ignore", "ignore", "inherit"] });
-  const [cmd, args, cwd] = file === "stateless" ? ["cargo", ["test", "-q", "-p", "hbapp", "--test", "stateless"], join(dir, "core")] : [process.execPath, file === "crash" ? [join(here, "crash.mjs"), "power", "full", ...rest] : file === "private" ? [join(here, "private.mjs"), ...rest] : [join(here, "diff.mjs"), "--replay", file, "--quiet", ...rest]];
+  const core = file === "stateless" || file === "parallel";
+  if (!core) execFileSync("cargo", ["build", "-q", ...(file === "crash" ? ["--features", "faults"] : [])], { cwd: join(dir, "targets/vps"), stdio: ["ignore", "ignore", "inherit"] });
+  const [cmd, args, cwd] = core ? ["cargo", ["test", "-q", "-p", "hbapp", "--test", file], join(dir, "core")] : [process.execPath, file === "crash" ? [join(here, "crash.mjs"), "power", "full", ...rest] : file === "private" ? [join(here, "private.mjs"), ...rest] : [join(here, "diff.mjs"), "--replay", file, "--quiet", ...rest]];
   const r = spawnSync(cmd, args, { cwd, env: { ...process.env, HUMBLE_BIN: join(dir, "targets/vps/target/debug/humble") }, encoding: "utf8" });
   writeFileSync(p, src);
   const good = (r.status === 0) === (name === "none");
