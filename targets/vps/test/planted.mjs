@@ -40,6 +40,7 @@ const PRIVATE = [
   ["none", "core/app/src/api.rs", "", ""],
   ["the browser's name in a log line", "core/app/src/api.rs", "        let (ua, ts) = (facts.s(\"ua\"), facts.i(\"ts\"));", "        let (ua, ts) = (facts.s(\"ua\"), facts.i(\"ts\"));\n        (self.env.log)(ua);"],
   ["the address in the warning", "targets/vps/src/host.rs", "a page view came without", "a page view came through {peer} without"],
+  ["the key in a log line", "targets/vps/src/host.rs", "        let trusted = cfg.trusted(peer);", "        let trusted = cfg.trusted(peer);\n        eprintln!(\"{:?}\", req.header(\"authorization\"));"],
   ["the address in the stored view", "targets/vps/src/log.rs", "    o.extend_from_slice(&r.data);", "    o.extend_from_slice(&r.data);\n    o.extend_from_slice(b\"203.0.113.77\");"],
 ];
 const [file, ...rest] = process.argv.slice(2);

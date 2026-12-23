@@ -45,7 +45,7 @@ without a host), then the VPS checks. After a change in `src/core/agentlist.ts` 
 
 For `targets/vps/`: `npm run build && node targets/vps/gen.mjs`, then there `cargo test` and `cargo build`, then in `test/`:
 `suites.mjs` (the HTTP suites above against it), `diff.mjs` (its answers against the Worker's), `kill9.mjs`,
-`private.mjs` (no address or user agent in its log and files). After a change in its storage also `crash.mjs`.
+`private.mjs` (no address, user agent or key in its log and files). After a change in its storage also `crash.mjs`.
 `planted.mjs` shows that these tests notice mistakes. Their first lines say how to run them.
 
 ## Things that bite
