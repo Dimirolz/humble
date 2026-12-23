@@ -37,8 +37,8 @@ the program and a folder of files are all there is.
 
 | One CPU core, a million invented events | |
 | --- | --- |
-| Memory, idle / under full load | 5 MB / under 30 MB |
-| Page views taken in | about 3,000 a second, each safely on disk before the reply |
+| Memory, idle / under full load with the dashboard open | 5 MB / under 40 MB |
+| Page views taken in | about 7,500 a second, each safely on disk before the reply |
 | The 30-day dashboard | 0.2 s the first time, then 40 ms |
 | On disk | about 20 bytes a view on a busy site; the browser's message about it takes 140 |
 

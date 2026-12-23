@@ -9,6 +9,16 @@ Neither has a line of `unsafe`; the few libraries they use, and the thin border 
 write together, so 200 visitors at once share one `fsync`. The reply is sent only after it. On Cloudflare the log is a
 table of the site's Durable Object, and everything after it works the same way.
 
+**A view costs about 0.1 ms of processor time**, half of it in Linux, for the network and the disk. In version 0.6.0 it
+was nearly three times as much, and most of the difference was work done again for every view:
+
+- *The country.* The list of address blocks is packed inside the program, and a view unpacked the piece it needed. Now a
+  piece is unpacked once, when its first visitor comes, and stays.
+- *JSON between two Rust sides.* The core speaks JSON because on Cloudflare its caller is JavaScript. On a server both sides
+  are Rust, so now one simply calls the other, and once for each view instead of twice.
+- *The two-letter question.* Is this browser one of 760 known bots and agents? Going through the whole list took longer than
+  reading the view. Now each pair of letters in the browser's name asks which entries begin with it: mostly none.
+
 **Later the log is packed into columns.** All pages of a day together, all countries together. Every different value is
 written once, and each row holds only its number, in as few bits as fit: 40 pages need 6. The browser and the country are
 nearly always the same for all rows of a visitor, so they are stored once per visitor. The result is compressed with LZ4 and never changed again.
@@ -38,8 +48,8 @@ program itself, not by pulling a plug.
 
 ## The numbers
 
-Measured in December 2026 with version 0.6.0 on a virtual server: 4 shared cores of an AMD EPYC (Rome), 8 GB, Linux 6.12.
-All traffic is invented. The server was held to one core; the program that asks ran on the others. Medians, rounded. The machine
+Measured on 23 December 2026 with version 0.6.1 on a virtual server: 4 shared cores of an AMD EPYC (Rome), 8 GB, Linux 6.12.
+The year further down is from 0.6.0; how questions are answered has not changed since. All traffic is invented. The server was held to one core; the program that asks ran on the others. Medians, rounded. The machine
 was not idle, so expect the same order of magnitude, not the same digits.
 
 **A million events in 60 days**, 43 pages (`bench.mjs`):
@@ -48,10 +58,12 @@ was not idle, so expect the same order of magnitude, not the same digits.
 | --- | --- |
 | The program | 4.3 MB (x86_64), 3.8 MB (ARM) |
 | Start until the first answer | under 0.05 s |
-| Memory after the start / while answering / under full load | 3 to 5 MB / 16 MB / 21 to 29 MB |
+| Memory after the start / while answering | 3 to 5 MB / 14 MB |
+| Memory under full load / with the dashboard open too | 22 to 27 MB / 32 to 38 MB |
 | Dashboard, 30 days | 0.2 s the first time, then 40 ms |
 | The same for one page or one country | 0.3 to 0.4 s, then 80 ms |
-| Page views taken in, 200 connections | 3,000 to 3,300 a second. All day long that would be 250 million |
+| Page views taken in, 200 connections | about 7,500 a second (6,200 to 8,700). All day long that would be more than 600 million |
+| The same with the dashboard open, asked five times a second | about 5,500 a second |
 | One view alone | confirmed after 3 ms, nearly all of it the disk |
 | On disk | 18 bytes a view |
 
@@ -95,6 +107,7 @@ Build the server ([VPS.md](VPS.md)), then from the repository's folder:
 export HUMBLE_BIN=$PWD/targets/vps/target/x86_64-unknown-linux-musl/release/humble
 node targets/vps/test/demo.mjs /tmp/million 1000000 60      # a few minutes
 node targets/vps/test/bench.mjs /tmp/million
+node targets/vps/test/load.mjs --conns 200 --data /tmp/million      # views while the dashboard is open, and where the time goes
 
 DUCKDB=/path/to/duckdb node targets/vps/test/duckdb.mjs /tmp/year 100000      # a minute; 10000000 takes 40
 ```
