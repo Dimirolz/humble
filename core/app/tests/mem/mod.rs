@@ -37,6 +37,8 @@ pub struct Mem {
     rng: RefCell<Option<Rng>>,
     /// Commit and Swap that came second
     pub lost: Cell<usize>,
+    /// bytes read from objects
+    pub read: Cell<usize>,
 }
 #[allow(dead_code)] // the example uses less of it than the tests
 impl Mem {
@@ -108,7 +110,9 @@ impl Mem {
             }
             Op::Read { key, ranges } => {
                 let b = &db.docs.get(&key).ok_or("not there")?.1;
-                Reply::Bytes(if ranges.is_empty() { vec![b.to_vec()] } else { ranges.iter().map(|(at, n)| b[*at as usize..(at + n) as usize].to_vec()).collect() })
+                let got = if ranges.is_empty() { vec![b.to_vec()] } else { ranges.iter().map(|(at, n)| b[*at as usize..(at + n) as usize].to_vec()).collect() };
+                self.read.set(self.read.get() + got.iter().map(Vec::len).sum::<usize>());
+                Reply::Bytes(got)
             }
             Op::Put { key, data } => {
                 assert!(db.docs.insert(key.clone(), (ver, data.into(), now)).is_none(), "{key} was used before");

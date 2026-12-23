@@ -95,15 +95,17 @@ impl<'a> Buf<'a> {
 #[derive(Clone, Copy)]
 pub struct Opts {
     pub rollups: bool,
-    /// blocks at all, and blocks before rollups
+    /// blocks at all
     pub fx: bool,
+    /// blocks before rollups: for a host that keeps blocks for good, as the Worker does. The cache here is small and
+    /// empty after a start, so a finished day without filters is read from its rollup, not made from its columns again
     pub prefer: bool,
     /// drop segments outside the time range (exact for visitors and hits, not for sessions): realtime
     pub window: bool,
 }
 impl Default for Opts {
     fn default() -> Opts {
-        Opts { rollups: true, fx: true, prefer: true, window: false }
+        Opts { rollups: true, fx: true, prefer: false, window: false }
     }
 }
 
@@ -251,6 +253,8 @@ pub struct Ask<'a> {
     pub rt: Option<i64>,
     /// the first and last day with data and the newest event
     pub meta: bool,
+    /// keep the rows in the cache, under their etags: for days that no longer change
+    pub keep: bool,
 }
 pub struct Answer {
     pub etags: Vec<String>,
@@ -279,7 +283,9 @@ pub async fn serve(site: &Site<'_>, v: &View, qs: &[J], a: Ask<'_>) -> Res<Answe
     let etags: Vec<String> = qs.iter().map(|q| etag(q, a.opts, v, &rows)).collect();
     let all = a.combined.map(|(f, _)| f(&etags));
     let same = all.is_some() && all.as_deref() == a.combined.and_then(|c| c.1);
-    let todo: Vec<usize> = (0..qs.len()).filter(|i| !same && a.have.is_none_or(|h| h[*i].as_ref() != Some(&etags[*i]))).collect();
+    let name = |i: usize| format!("rows|{}|{}", site.host, etags[i]);
+    let mut out: Vec<Option<Vec<J>>> = (0..qs.len()).map(|i| site.env.cache.get::<Vec<J>>(&name(i)).filter(|_| a.keep).map(|r| r.to_vec())).collect();
+    let todo: Vec<usize> = (0..qs.len()).filter(|i| !same && out[*i].is_none() && a.have.is_none_or(|h| h[*i].as_ref() != Some(&etags[*i]))).collect();
     let mut runs = Vec::new();
     if !todo.is_empty() {
         runs.push(plan(site, v, &rows, &todo.iter().map(|i| &qs[*i]).collect::<Vec<_>>(), a.opts)?);
@@ -291,10 +297,13 @@ pub async fn serve(site: &Site<'_>, v: &View, qs: &[J], a: Ask<'_>) -> Res<Answe
     }
     fill(site, &mut runs).await?;
     let mut runs = runs.iter();
-    let mut out = vec![None; qs.len()];
     if !todo.is_empty() {
-        let r = execute(runs.next().unwrap())?;
-        todo.iter().zip(r).for_each(|(i, r)| out[*i] = Some(r));
+        for (i, r) in todo.iter().zip(execute(runs.next().unwrap())?) {
+            if a.keep {
+                site.env.cache.put(name(*i), Arc::new(r.clone()), r.len() * 600);
+            }
+            out[*i] = Some(r);
+        }
     }
     let rt = match (a.rt, runs.next()) {
         (Some(now), Some(r)) => {

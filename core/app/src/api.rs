@@ -8,7 +8,7 @@ use crate::serve::{days, serve, Ask, Opts};
 use crate::side::{Side, Titled, SLOT_US};
 use crate::site::{drop_rec, Data, Site, View, Want};
 use crate::store::{Io, Job, NewRec};
-use crate::time::{is_date, local_date, local_midnight, valid_tz};
+use crate::time::{is_date, local_date, local_midnight, valid_tz, DAY_US};
 use crate::notes::{self, Edit};
 use crate::{mcp, obj, raw, traffic, v1};
 use std::cell::OnceCell;
@@ -545,9 +545,20 @@ fn rows(r: &serve_rows::Rows) -> Vec<Vec<v1::Row>> {
 mod serve_rows {
     pub type Rows = Vec<Option<Vec<crate::js::J>>>;
 }
-async fn extra(site: &Site<'_>, v: &View, p: &v1::Plan, mediums: &[v1::Row]) -> Res<Option<Vec<v1::Row>>> {
+/// One list of a filter set nobody else asks for: from its few columns, not from a block of a dozen lists per day. The
+/// days before today do not change, so their part is kept; visitors of different UTC days differ, so the parts add up.
+async fn extra(site: &Site<'_>, v: &View, p: &v1::Plan, mediums: &[v1::Row], now: i64) -> Res<Option<Vec<v1::Row>>> {
     let Some(q) = p.second(mediums) else { return Ok(None) };
-    Ok(Some(rows(&serve(site, v, &[q], Ask::default()).await?.rows).remove(0)))
+    let (from, to) = (q.i("from"), q.i("to"));
+    let today = (now.div_euclid(DAY_US) * DAY_US).min(to).max(from);
+    let mut sum: BTreeMap<String, v1::M> = BTreeMap::new();
+    for (a, b, keep) in [(from, today, true), (today, to, false)].into_iter().filter(|x| x.0 < x.1) {
+        let ask = Ask { keep, opts: Opts { fx: false, ..Opts::default() }, ..Ask::default() };
+        for r in rows(&serve(site, v, &[q.clone().with("from", a).with("to", b)], ask).await?.rows).remove(0) {
+            sum.entry(r.key).or_default().add3(&r.m);
+        }
+    }
+    Ok(Some(sum.into_iter().map(|(key, m)| v1::Row { key, m, ..Default::default() }).collect()))
 }
 /// the site's first local date with data, only asked for by the period "all"
 fn first_day(v: &View, q: &v1::Q, tz: &str) -> Option<String> {
@@ -596,7 +607,7 @@ pub async fn overview(site: &Site<'_>, v: &View, x: &v1::OvReq, tz: &str, now: i
         return Ok(head.with("same", true));
     }
     let rs = rows(&r.rows);
-    let ex = extra(site, v, &p, &rs[v1::MEDIUM_AT]).await?;
+    let ex = extra(site, v, &p, &rs[v1::MEDIUM_AT], now).await?;
     let mut o = v1::overview(&p, &rs, ex);
     o.lists.iter_mut().for_each(|(dim, l)| titled(&d.titles, dim, &mut l.rows));
     Ok(o.json(head).with("annotations", v.notes.list(&p.r.from, &p.r.to, all_notes)))
@@ -612,7 +623,7 @@ pub async fn list(site: &Site<'_>, v: &View, x: &v1::ListReq, tz: &str, now: i64
     let p = v1::plan_list(&site.host, tz, now, x, first.as_deref());
     let d = site.data(v, Want { days: Some(days(&p.queries, None)), titles: true, ..Want::default() }).await?;
     let rs = rows(&serve(site, v, &p.queries, Ask::default()).await?.rows);
-    let ex = if x.dim == "channel" { extra(site, v, &p, &rs[2]).await? } else { None };
+    let ex = if x.dim == "channel" { extra(site, v, &p, &rs[2], now).await? } else { None };
     let mut page = v1::list(x, &rs, ex);
     titled(&d.titles, &x.dim, &mut page.rows);
     Ok(page.json().with("range", p.r.json()))

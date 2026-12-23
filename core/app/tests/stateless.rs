@@ -7,6 +7,7 @@ use hbapp::http::{Client, Req, Resp};
 use hbapp::js::{sha256_hex, J};
 use hbapp::site::{Manifest, Site};
 use hbapp::store::{Job, Op, Replies, Step};
+use hbapp::obj;
 use mem::{Mem, Rng};
 
 const T: i64 = 1_794_564_420_000_000; // 2026-11-13
@@ -283,6 +284,37 @@ fn few_round_trips() {
         println!("{name}: {n} round trips");
         assert!(n <= most, "{name}: {n} round trips, expected at most {most}");
     }
+}
+
+/// Finished days are answered from their totals, not worked out from their rows again: the answers would be the same,
+/// only slow, so no other test would notice.
+#[test]
+fn finished_days_are_read_from_their_totals() {
+    let m = Mem::default();
+    m.now.set(T);
+    let (mut r, mut events) = (Rng(1), Vec::new());
+    for n in 0..20_000 {
+        let ts = T - 2 * DAY - r.below(6) as i64 * DAY + n * 1_000_000; // six days, all finished
+        let tag = if r.below(10) == 0 { "?utm_medium=email" } else { "" };
+        let body = format!(r#"{{"d":"a.test","u":"https://a.test/{}{tag}","r":"https://{}.example/","s":"desktop"}}"#, r.below(40), r.below(20));
+        events.push(obj! {"ts": ts, "ip": format!("10.0.{}.{}", r.below(8), r.below(250)), "country": "DE", "city": "", "ua": UA, "body": body});
+    }
+    let mut e = Env::new(T, [7; 32], env(T, 1).cfg, Box::leak(Box::new(Cache::new(16 << 20))), &WORDS, &|_| {});
+    e.test = true;
+    let e: &'static Env<'static> = Box::leak(Box::new(e));
+    for part in events.chunks(5000) {
+        json(&hbapp::api::handle(e, req("POST", "/_a/api/test/bulk", J::Arr(part.to_vec()).to_string(), 0, 0)).drive(&m));
+    }
+    while Job::new(|io| async move { Site { host: "a.test".into(), env: e, io: &io }.tick(T + DAY / 2, true).await.unwrap() }).drive(&m).is_some() {}
+    let stored: usize = m.keys("/seg/").iter().map(|k| m.get(k).unwrap().len()).sum();
+    let read = |q: &'static Req| {
+        let before = m.read.get();
+        assert_eq!(views(&json(&hbapp::api::handle(e, q).drive(&m))), 20_000);
+        m.read.get() - before
+    };
+    let (first, second) = (read(overview()), read(overview()));
+    println!("{stored} bytes stored, {first} read for the first dashboard, {second} for the second");
+    assert!(first * 5 < stored && second * 20 < stored, "{first} and {second} bytes read of {stored}");
 }
 
 /// The crate reads no clock, file, socket or thread: a source check, since nothing in the language forbids it.
