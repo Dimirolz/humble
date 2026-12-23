@@ -19,8 +19,8 @@ pin(process.pid, cpus.slice(1));
 if (dir) {
   const starts = [];
   let s;
-  for (let i = 0; i < 5; i++) { await s?.kill(); const t = performance.now(); s = await start(8964, { dir, test: false }); starts.push(performance.now() - t); }
-  pin(s.child.pid, cpus.slice(0, 1)), line("start until the first answer (25 ms steps)", starts);
+  for (let i = 0; i < 5; i++) { await s?.kill(); const t = performance.now(); s = await start(8964, { dir, test: false, cpus: cpus.slice(0, 1) }); starts.push(performance.now() - t); }
+  line("start until the first answer (25 ms steps)", starts);
   await sleep(1500), console.log("idle after start".padEnd(46), JSON.stringify(mem(s.child.pid)));
   const post = async (path, body) => { const t = performance.now(), r = await fetch(s.url + path, { method: "POST", headers: H, body: JSON.stringify(body) }), x = await r.text(); if (!r.ok) throw new Error(x); return [performance.now() - t, x]; };
   // a new view before every question, so that no whole answer can come from a cache
@@ -37,8 +37,7 @@ if (dir) {
 
 // events: `conns` kept-alive connections, each sends its next view when the last one is confirmed
 const tmp = mkdtempSync(join(tmpdir(), "humble-bench-"));
-const s = await start(8965, { dir: tmp, test: false, token: "demo-key", config: { sites: ["bread.example"], tz: "Europe/Berlin" } });
-pin(s.child.pid, cpus.slice(0, 1));
+const s = await start(8965, { dir: tmp, test: false, cpus: cpus.slice(0, 1), token: "demo-key", config: { sites: ["bread.example"], tz: "Europe/Berlin" } });
 let total = 0;
 for (const conns of [1, 64, 200]) {
   const secs = 8, lat = [];

@@ -130,8 +130,8 @@ const pin = (pid, l) => execFileSync("taskset", ["-acp", l.join(","), String(pid
 if (process.env.ONLY !== "duckdb") {
   cpSync(P("humble"), P("timed"), { recursive: true }); // the new views go into a copy
   const t0 = performance.now();
-  s = await serve({ dir: P("timed") });
-  console.log(`humble: open and answering in ${(performance.now() - t0).toFixed(0)} ms`), pin(s.child.pid, cpus.slice(0, 1)), pin(process.pid, cpus.slice(1));
+  s = await serve({ dir: P("timed"), cpus: cpus.slice(0, 1) });
+  console.log(`humble: open and answering in ${(performance.now() - t0).toFixed(0)} ms`), pin(process.pid, cpus.slice(1));
   for (const [name, body] of CASES) {
     const all = [];
     for (let i = 0; i <= REPS; i++) {
