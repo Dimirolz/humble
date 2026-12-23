@@ -1,0 +1,568 @@
+{
+ "initialize": {
+  "protocolVersion": "2025-11-25",
+  "capabilities": {
+   "tools": {
+    "listChanged": false
+   }
+  },
+  "serverInfo": {
+   "name": "humble",
+   "title": "humble analytics",
+   "version": "0.5.0"
+  },
+  "instructions": "humble: cookieless web analytics for this install's sites. Start with `sites` if unsure of the hostname, then `overview` (it always includes the previous period). Rules: compare before concluding; with under ~50 visitors a percentage change is noise, say so; known bots are already excluded, visitors are counted per day (a person on two days counts twice in a 7-day total); all dates are local to the site's tz. For a slice the fixed tools lack, use `query` (any dimension, filters, time buckets); for questions about sequences or per-visit logic, `raw_export` (needs the raw scope). Traffic has three classes: bots (dropped, counted in bots_dropped), AI agents (counted apart: ai_agents in overview, the `agents` tool) and humans (every other number). Annotations: when you find the cause of a spike or drop (with evidence: the referrer, page or campaign that moved), write one short note with `annotate` (needs the annotate scope); check `annotations` first, never guess."
+ },
+ "list": {
+  "tools": [
+   {
+    "name": "sites",
+    "title": "Sites",
+    "description": "The sites this install counts, with their time zone, today's local date and dashboard URL. Call first if you do not know the hostname.",
+    "inputSchema": {
+     "type": "object",
+     "properties": {}
+    },
+    "annotations": {
+     "readOnlyHint": true
+    }
+   },
+   {
+    "name": "overview",
+    "title": "Overview with comparison",
+    "description": "Totals (visitors, pageviews, sessions, bounce rate, average visit, events) for a period AND the previous period of the same length, the change, a series (hour/day/week/month buckets by range length), the top 5 pages, channels, referrers and countries, and the bot hits dropped. Compare before concluding: the previous period is always included.",
+    "inputSchema": {
+     "type": "object",
+     "properties": {
+      "site": {
+       "type": "string",
+       "description": "Site hostname, e.g. \"blog.example.com\". Optional when the install has one site (see the sites tool)."
+      },
+      "period": {
+       "type": "string",
+       "enum": [
+        "today",
+        "yesterday",
+        "7d",
+        "30d",
+        "90d",
+        "12mo",
+        "all"
+       ],
+       "default": "7d",
+       "description": "today = local midnight to now (hourly); yesterday; 7d / 30d / 90d = the last N local days including today; 12mo = from the 1st of the month 11 months back; all = since the first day with data. Or leave it out and give from/to."
+      },
+      "from": {
+       "type": "string",
+       "description": "Custom range start, a local date YYYY-MM-DD (with to; at most 3660 days)."
+      },
+      "to": {
+       "type": "string",
+       "description": "Custom range end, a local date YYYY-MM-DD, inclusive."
+      },
+      "granularity": {
+       "type": "string",
+       "enum": [
+        "hour",
+        "day",
+        "week",
+        "month"
+       ],
+       "description": "Series buckets. Default: hour for 1 day, day up to 62 days, week up to 200, then month."
+      },
+      "filters": {
+       "type": "object",
+       "additionalProperties": {
+        "type": "string"
+       },
+       "description": "Exact-match filters, ANDed, one value per dimension, e.g. {\"path\": \"/posts/x/\", \"country\": \"DE\"}. \"\" means none/direct. Dimensions: path, entry_page, exit_page, ref_host, utm_source, country, browser, os, device, event_name, host, utm_medium, utm_campaign, utm_term, utm_content, city, browser_version, os_version."
+      }
+     }
+    },
+    "annotations": {
+     "readOnlyHint": true
+    }
+   },
+   {
+    "name": "list",
+    "title": "Top list",
+    "description": "One ranked list (by visitors; events, outbound and download by count) for a period, with each row's share. Use for 'top pages', 'where do visitors come from' (dim channel, or ref_host), 'which countries / cities', 'which campaigns', 'which links were clicked'. With dim channel plus channel, the referrers and mediums inside that channel.",
+    "inputSchema": {
+     "type": "object",
+     "required": [
+      "dim"
+     ],
+     "properties": {
+      "site": {
+       "type": "string",
+       "description": "Site hostname, e.g. \"blog.example.com\". Optional when the install has one site (see the sites tool)."
+      },
+      "dim": {
+       "type": "string",
+       "enum": [
+        "path",
+        "entry_page",
+        "exit_page",
+        "ref_host",
+        "utm_source",
+        "country",
+        "browser",
+        "os",
+        "device",
+        "event_name",
+        "channel",
+        "host",
+        "utm_medium",
+        "utm_campaign",
+        "utm_term",
+        "utm_content",
+        "city",
+        "browser_version",
+        "os_version",
+        "outbound",
+        "download"
+       ],
+       "description": "path, entry_page, exit_page, ref_host (referrer host), channel (Direct/Search/Social/Email/AI assistants/Referral/Paid), utm_source/utm_medium/utm_campaign/utm_term/utm_content, country (ISO code), city, browser, browser_version, os, os_version, device, host, event_name, outbound (clicked outbound URLs), download (downloaded file URLs)"
+      },
+      "period": {
+       "type": "string",
+       "enum": [
+        "today",
+        "yesterday",
+        "7d",
+        "30d",
+        "90d",
+        "12mo",
+        "all"
+       ],
+       "default": "7d",
+       "description": "today = local midnight to now (hourly); yesterday; 7d / 30d / 90d = the last N local days including today; 12mo = from the 1st of the month 11 months back; all = since the first day with data. Or leave it out and give from/to."
+      },
+      "from": {
+       "type": "string",
+       "description": "Custom range start, a local date YYYY-MM-DD (with to; at most 3660 days)."
+      },
+      "to": {
+       "type": "string",
+       "description": "Custom range end, a local date YYYY-MM-DD, inclusive."
+      },
+      "filters": {
+       "type": "object",
+       "additionalProperties": {
+        "type": "string"
+       },
+       "description": "Exact-match filters, ANDed, one value per dimension, e.g. {\"path\": \"/posts/x/\", \"country\": \"DE\"}. \"\" means none/direct. Dimensions: path, entry_page, exit_page, ref_host, utm_source, country, browser, os, device, event_name, host, utm_medium, utm_campaign, utm_term, utm_content, city, browser_version, os_version."
+      },
+      "channel": {
+       "type": "string",
+       "enum": [
+        "Direct",
+        "Search",
+        "Social",
+        "Email",
+        "AI assistants",
+        "Referral",
+        "Paid"
+       ],
+       "description": "With dim channel: list this channel's parts (referrer hosts and utm_mediums) instead of the channels."
+      },
+      "limit": {
+       "type": "integer",
+       "minimum": 1,
+       "maximum": 100,
+       "default": 10
+      },
+      "search": {
+       "type": "string",
+       "description": "case-insensitive substring of the key"
+      }
+     }
+    },
+    "annotations": {
+     "readOnlyHint": true
+    }
+   },
+   {
+    "name": "agents",
+    "title": "AI agents",
+    "description": "AI agents (agentic browsers, AI assistants and automated browsers that ran the tracker) for a period: who they were, how many page views and visitors, and the pages they read and the events they sent. They are counted apart from the human numbers (never in visitors or pageviews). Give `agent` (an id from this tool) for one agent's pages and events.",
+    "inputSchema": {
+     "type": "object",
+     "properties": {
+      "site": {
+       "type": "string",
+       "description": "Site hostname, e.g. \"blog.example.com\". Optional when the install has one site (see the sites tool)."
+      },
+      "period": {
+       "type": "string",
+       "enum": [
+        "today",
+        "yesterday",
+        "7d",
+        "30d",
+        "90d",
+        "12mo",
+        "all"
+       ],
+       "default": "7d",
+       "description": "today = local midnight to now (hourly); yesterday; 7d / 30d / 90d = the last N local days including today; 12mo = from the 1st of the month 11 months back; all = since the first day with data. Or leave it out and give from/to."
+      },
+      "from": {
+       "type": "string",
+       "description": "Custom range start, a local date YYYY-MM-DD (with to; at most 3660 days)."
+      },
+      "to": {
+       "type": "string",
+       "description": "Custom range end, a local date YYYY-MM-DD, inclusive."
+      },
+      "agent": {
+       "type": "string",
+       "description": "an agent id (the `agent` field of a row), e.g. \"chatgpt\" or \"webdriver\""
+      },
+      "path": {
+       "type": "string",
+       "description": "only this page (a stored path, e.g. \"/posts/x\")"
+      },
+      "limit": {
+       "type": "integer",
+       "minimum": 1,
+       "maximum": 100,
+       "default": 10
+      }
+     }
+    },
+    "annotations": {
+     "readOnlyHint": true
+    }
+   },
+   {
+    "name": "realtime",
+    "title": "Reading now",
+    "description": "Visitors in the last 5 minutes and the pages they read.",
+    "inputSchema": {
+     "type": "object",
+     "properties": {
+      "site": {
+       "type": "string",
+       "description": "Site hostname, e.g. \"blog.example.com\". Optional when the install has one site (see the sites tool)."
+      }
+     }
+    },
+    "annotations": {
+     "readOnlyHint": true
+    }
+   },
+   {
+    "name": "export_day",
+    "title": "Export one day",
+    "description": "Everything about one local day as format humble-day/1: totals, 24 hourly buckets, and every list (path, entry/exit page, referrer, UTM source/medium/campaign/term/content, country, city, browser and version, OS and version, device, host, event) up to `limit` rows each. For archiving or your own analysis. (Raw events: the raw_export tool.)",
+    "inputSchema": {
+     "type": "object",
+     "properties": {
+      "site": {
+       "type": "string",
+       "description": "Site hostname, e.g. \"blog.example.com\". Optional when the install has one site (see the sites tool)."
+      },
+      "date": {
+       "type": "string",
+       "description": "local date YYYY-MM-DD in the site's time zone; default: yesterday"
+      },
+      "limit": {
+       "type": "integer",
+       "minimum": 1,
+       "maximum": 1000,
+       "default": 100
+      }
+     }
+    },
+    "annotations": {
+     "readOnlyHint": true
+    }
+   },
+   {
+    "name": "query",
+    "title": "Query (any slice)",
+    "description": "Any slice the fixed tools do not have: group by ONE dimension or time bucket, any metrics, AND-ed filters with operators. Examples: {\"group_by\": \"hour_of_day\", \"filters\": [{\"dim\": \"channel\", \"value\": \"Social\"}], \"period\": \"30d\"}; {\"group_by\": \"path\", \"filters\": [{\"dim\": \"entry_page\", \"value\": \"/\"}]} (pages read in visits that started on the home page); {\"group_by\": \"channel\", \"metrics\": [\"sessions\", \"bounce_rate\"]}; {\"group_by\": \"ref_host\", \"from\": \"2026-10-01\", \"to\": \"2026-10-31\", \"limit\": 200}. Semantics: filters match single hits (pageviews/events); visitors = distinct visitors with a matching pageview; sessions, bounce_rate and avg_visit_s describe the whole visits that have a matching pageview. A referrer or channel filter matches hits that came from outside: usually the landing hit, but a return from another site within 30 min stays in the same visit, so \"visits that landed from X\" is approximate (exact: raw_export, the first pageview's ref_host). entry_page/exit_page are visit-level. Visitors are per day: summed time buckets (week, month, hour_of_day, weekday) count a reader once per day. Not expressible here (use raw_export): sequences inside a visit, per-visit counts of a subset of pages, cross-day retention.",
+    "inputSchema": {
+     "type": "object",
+     "properties": {
+      "site": {
+       "type": "string",
+       "description": "Site hostname; optional with one site."
+      },
+      "period": {
+       "type": "string",
+       "enum": [
+        "today",
+        "yesterday",
+        "7d",
+        "30d",
+        "90d",
+        "12mo",
+        "all"
+       ],
+       "default": "7d",
+       "description": "Or from/to."
+      },
+      "from": {
+       "type": "string",
+       "description": "Custom range start, local date YYYY-MM-DD (with to)."
+      },
+      "to": {
+       "type": "string",
+       "description": "Custom range end, local date YYYY-MM-DD, inclusive."
+      },
+      "group_by": {
+       "type": "string",
+       "enum": [
+        "path",
+        "entry_page",
+        "exit_page",
+        "ref_host",
+        "utm_source",
+        "country",
+        "browser",
+        "os",
+        "device",
+        "event_name",
+        "host",
+        "utm_medium",
+        "utm_campaign",
+        "utm_term",
+        "utm_content",
+        "city",
+        "browser_version",
+        "os_version",
+        "ref_path",
+        "props",
+        "channel",
+        "hour",
+        "day",
+        "week",
+        "month",
+        "hour_of_day",
+        "weekday"
+       ],
+       "description": "One of: dimensions path, entry_page, exit_page, ref_host, utm_source, country, browser, os, device, event_name, host, utm_medium, utm_campaign, utm_term, utm_content, city, browser_version, os_version, ref_path, props; channel; time buckets hour (ranges up to 31 days), day, week (Mon-Sun), month, hour_of_day (0-23 local, summed over the range), weekday (Mon-Sun, summed). Leave out for totals only."
+      },
+      "metrics": {
+       "type": "array",
+       "items": {
+        "type": "string",
+        "enum": [
+         "visitors",
+         "pageviews",
+         "sessions",
+         "bounce_rate",
+         "avg_visit_s",
+         "events"
+        ]
+       },
+       "description": "Default [visitors, pageviews]. bounce_rate = % of visits with one pageview; avg_visit_s = mean visit length in seconds."
+      },
+      "filters": {
+       "type": "array",
+       "description": "AND-ed. Each {dim, op?, value | values}: op eq (default), neq, in (values: [...]), contains, prefix (both case-sensitive). \"\" = none (no referrer, no campaign). dim channel takes eq/in with channel names, except Direct. Shorthand: {\"country\": \"DE\", \"device\": \"mobile\"} = eq filters.",
+       "items": {
+        "type": "object",
+        "properties": {
+         "dim": {
+          "type": "string",
+          "enum": [
+           "path",
+           "entry_page",
+           "exit_page",
+           "ref_host",
+           "utm_source",
+           "country",
+           "browser",
+           "os",
+           "device",
+           "event_name",
+           "host",
+           "utm_medium",
+           "utm_campaign",
+           "utm_term",
+           "utm_content",
+           "city",
+           "browser_version",
+           "os_version",
+           "ref_path",
+           "props",
+           "channel"
+          ]
+         },
+         "op": {
+          "type": "string",
+          "enum": [
+           "eq",
+           "neq",
+           "in",
+           "contains",
+           "prefix"
+          ]
+         },
+         "value": {
+          "type": "string"
+         },
+         "values": {
+          "type": "array",
+          "items": {
+           "type": "string"
+          }
+         }
+        },
+        "required": [
+         "dim"
+        ]
+       }
+      },
+      "order_by": {
+       "type": "string",
+       "enum": [
+        "visitors",
+        "pageviews",
+        "sessions",
+        "bounce_rate",
+        "avg_visit_s",
+        "events"
+       ],
+       "description": "Rows sorted by this metric, descending (default: the first metric). Time buckets stay in time order."
+      },
+      "limit": {
+       "type": "integer",
+       "minimum": 1,
+       "maximum": 1000,
+       "default": 25
+      }
+     }
+    },
+    "annotations": {
+     "readOnlyHint": true
+    }
+   },
+   {
+    "name": "raw_export",
+    "title": "Raw events (escape hatch)",
+    "description": "Download links for every stored event (one Parquet file per local day; columns time, local_time, type, visitor, session, channel, path, ref_host, utm_*, country, city, device, browser, os, event_name, props, ...) and a ready DuckDB script that loads a date range into a table `events`. Use when query cannot express the question (sequences, per-visit logic, cohorts). Needs a token with the raw scope (the owner grants it: `{token} create --scope raw`); a token without it gets forbidden_scope. Each file is one GET with Authorization: Bearer <token>; DuckDB, pandas (pd.read_parquet with storage_options) or curl read them directly.",
+    "inputSchema": {
+     "type": "object",
+     "properties": {
+      "site": {
+       "type": "string",
+       "description": "Site hostname; optional with one site."
+      },
+      "period": {
+       "type": "string",
+       "enum": [
+        "today",
+        "yesterday",
+        "7d",
+        "30d",
+        "90d",
+        "12mo",
+        "all"
+       ],
+       "default": "30d",
+       "description": "Or from/to."
+      },
+      "from": {
+       "type": "string",
+       "description": "Local date YYYY-MM-DD (with to)."
+      },
+      "to": {
+       "type": "string",
+       "description": "Local date YYYY-MM-DD, inclusive."
+      },
+      "format": {
+       "type": "string",
+       "enum": [
+        "parquet",
+        "ndjson.gz",
+        "ndjson"
+       ],
+       "default": "parquet",
+       "description": "parquet (typed, smallest) or ndjson.gz / ndjson (one JSON object per line)."
+      }
+     }
+    },
+    "annotations": {
+     "readOnlyHint": true
+    }
+   },
+   {
+    "name": "annotations",
+    "title": "Annotations (list)",
+    "description": "The notes on the site's timeline (who wrote each: owner or agent). Check them before you annotate, so one event gets one note.",
+    "inputSchema": {
+     "type": "object",
+     "properties": {
+      "site": {
+       "type": "string",
+       "description": "Site hostname. Optional when the install has one site."
+      },
+      "from": {
+       "type": "string",
+       "description": "local date YYYY-MM-DD; default: 90 days ago"
+      },
+      "to": {
+       "type": "string",
+       "description": "local date YYYY-MM-DD; default: today"
+      }
+     }
+    },
+    "annotations": {
+     "readOnlyHint": true
+    }
+   },
+   {
+    "name": "annotate",
+    "title": "Annotate the timeline",
+    "description": "Create, update or delete a note on the dashboard chart. Only with evidence: when traffic spikes or drops, first find the cause (list by ref_host, path, utm_campaign for that day vs the days before), then write ONE short note naming the cause, e.g. \"Hacker News front page: /posts/x/ (2.1k visitors)\". Never guess, never one note per hour, no duplicates (call annotations first). Notes are private unless the owner publishes them.",
+    "inputSchema": {
+     "type": "object",
+     "properties": {
+      "site": {
+       "type": "string",
+       "description": "Site hostname. Optional when the install has one site."
+      },
+      "action": {
+       "type": "string",
+       "enum": [
+        "create",
+        "update",
+        "delete"
+       ],
+       "default": "create"
+      },
+      "id": {
+       "type": "integer",
+       "description": "update / delete: the note's id (from annotations)"
+      },
+      "date": {
+       "type": "string",
+       "description": "local date YYYY-MM-DD of the event (create: required)"
+      },
+      "time": {
+       "type": "string",
+       "description": "optional local time HH:MM"
+      },
+      "text": {
+       "type": "string",
+       "description": "the note, at most 280 characters (create: required)"
+      },
+      "url": {
+       "type": "string",
+       "description": "optional http(s) link: the post, the HN thread, the campaign"
+      }
+     }
+    },
+    "annotations": {
+     "readOnlyHint": false,
+     "destructiveHint": false,
+     "idempotentHint": true
+    }
+   }
+  ]
+ }
+}

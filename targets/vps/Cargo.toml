@@ -1,0 +1,33 @@
+# humble for a VPS: one static binary with the core, the dashboard, the tracker and the storage. See docs/VPS.md.
+[package]
+name = "humble"
+version = "0.6.0"
+edition = "2021"
+license = "MIT"
+publish = false
+
+[workspace]
+
+[dependencies]
+hbapp = { path = "../../core/app" }
+httparse = "1.10"
+# the machine's own time zone rules first, those of the core if it has none
+jiff = { version = "1.1", default-features = false, features = ["std", "tzdb-zoneinfo", "tzdb-bundle-always"] }
+miniz_oxide = { version = "0.8", default-features = false, features = ["with-alloc"] }
+
+[features]
+# tests only: stop (or fail) at the n-th file operation, see src/files.rs
+faults = []
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "unwind"
+strip = true
+
+[profile.dev]
+opt-level = 1
+
+[profile.test]
+opt-level = 1

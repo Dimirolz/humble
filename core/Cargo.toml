@@ -1,7 +1,7 @@
 # The core in Rust: `hbcore` (no_std + alloc library, all the logic, no unsafe) and `wasm` (the hb_* Wasm
 # ABI shim with a bump allocator). Build: ./build.sh
 [workspace]
-members = ["hbcore", "wasm"]
+members = ["hbcore", "app", "wasm"]
 resolver = "2"
 
 [workspace.package]

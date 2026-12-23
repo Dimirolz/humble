@@ -1,0 +1,17 @@
+# The product without a host: requests, access rules, queries, MCP, ingest and compaction. It touches no file, socket,
+# clock, thread or random source; see src/store.rs for what it asks of its host, and docs/TARGETS.md.
+[package]
+name = "hbapp"
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+hbcore = { path = "../hbcore" }
+# time zones; the rules are compiled in
+jiff = { version = "1.1", default-features = false, features = ["std", "tzdb-bundle-always"] }
+miniz_oxide = { version = "0.8", default-features = false, features = ["with-alloc"] }
+
+# the size check: this crate as one Wasm module over the tests' storage
+[[example]]
+name = "wasm"
+crate-type = ["cdylib"]

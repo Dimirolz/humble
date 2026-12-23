@@ -1,0 +1,56 @@
+// Shows that diff.mjs and crash.mjs notice mistakes: builds copies of the server with one small bug each and compares
+// every one with the recorded answers of the Worker, or crashes it.
+//   node targets/vps/test/diff.mjs --events 6000 --requests 600 --record FILE && node targets/vps/test/planted.mjs FILE --events 6000 --requests 600
+//   node targets/vps/test/planted.mjs crash --from 330
+//   node targets/vps/test/planted.mjs stateless      the same for core/app/tests/stateless.rs
+import { execFileSync, spawnSync } from "node:child_process";
+import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const BUGS = [
+  ["none", "core/app/src/v1.rs", "", ""],
+  ["the previous period one day late", "core/app/src/v1.rs", "prev_from_us = local_midnight(&prev_from, tz)", "prev_from_us = local_midnight(&add_days(&prev_from, 1), tz)"],
+  ["a clock change ignored", "core/app/src/time.rs", "if us >= to {", "if us > 0 {"],
+  ["one referrer in the wrong channel", "core/app/src/channels.rs", '"news.ycombinator.com", ', ""],
+  ["the last event of the log not read", "core/app/src/site.rs", "self.evs.get_or_init(|| events(&self.recs))", "self.evs.get_or_init(|| { let mut v = events(&self.recs); v.pop(); v })"],
+  ["ties in lists sorted the other way", "core/app/src/agentq.rs", "cmp16(&x.key, &y.key)", "cmp16(&y.key, &x.key)"],
+  ["a read token may annotate", "core/app/src/keys.rs", 'role == "owner" ||', 'role == "owner" || (role == "read" && grant == "annotate") ||'],
+  ["private notes shown without a key", "core/app/src/api.rs", "list(&p.r.from, &p.r.to, all_notes)", "list(&p.r.from, &p.r.to, true)"],
+];
+const CRASH = [
+  ["none", "targets/vps/src/log.rs", "", ""],
+  ["the log not fsynced", "targets/vps/src/log.rs", ".and_then(|_| files::sync(&self.file, &self.path)) {", " {"],
+  ["the manifest before the directory of its segments is safe", "targets/vps/src/store.rs", "dirs.iter().try_for_each(|d| files::sync_dir(d)) {", "dirs.iter().take(0).try_for_each(|d| files::sync_dir(d)) {"],
+  ["the log position too low", "core/app/src/site.rs", "(man.log_pos, man.next_seq) = (f.pos,", "(man.log_pos, man.next_seq) = (f.pos - 2,"],
+  ["the log trimmed before the manifest", "targets/vps/src/store.rs", "        files::write_new(&p, &manifest)", "        let _ = Log::trim(&self.dir.join(\"log\"), pos);\n        files::write_new(&p, &manifest)"],
+  ["a refused batch left in the log", "targets/vps/src/log.rs", "if files::truncate(&self.file, &self.path, self.len).and_then(|_| self.file.sync_all()).is_err()", "if false"],
+];
+const STATELESS = [
+  ["none", "core/app/src/site.rs", "", ""],
+  ["a commit over somebody else's", "core/app/tests/mem/mod.rs", "let ok = db.manifests.get(&site).map(|m| &m.0) == expect.as_ref();", "let ok = expect.is_some() || true;"],
+  ["two writers may choose one object name", "core/app/src/site.rs", "hex(&self.env.random()[..4])", "0"],
+  ["objects deleted though the commit may have happened", "core/app/src/site.rs", "manifest: man.text() }).await? {", "manifest: man.text() }).await.unwrap_or(Reply::Swapped(false)) {"],
+  ["two salts for one day", "core/app/src/site.rs", "if let Reply::Swapped(true) = self.io.one(Op::Swap { key: key.clone()", "if let Reply::Swapped(_) = self.io.one(Op::Swap { key: key.clone()"],
+  ["a note lost when two are written at once", "core/app/src/notes.rs", "Reply::Swapped(true)", "Reply::Swapped(_)"],
+];
+const [file, ...rest] = process.argv.slice(2);
+const here = dirname(fileURLToPath(import.meta.url)), dir = mkdtempSync(join(tmpdir(), "humble-planted-"));
+for (const d of ["core", "targets/vps"]) cpSync(join(here, "../../..", d), join(dir, d), { recursive: true, filter: (p) => !/\/target(\/|$)/.test(p) });
+
+let ok = true;
+for (const [name, f, from, to] of { crash: CRASH, stateless: STATELESS }[file] ?? BUGS) {
+  const p = join(dir, f), src = readFileSync(p, "utf8");
+  if (src.split(from).length < 2) throw new Error(`${name}: the text to change is not in ${f}`);
+  writeFileSync(p, src.replace(from, () => to));
+  if (file !== "stateless") execFileSync("cargo", ["build", "-q", ...(file === "crash" ? ["--features", "faults"] : [])], { cwd: join(dir, "targets/vps"), stdio: ["ignore", "ignore", "inherit"] });
+  const [cmd, args, cwd] = file === "stateless" ? ["cargo", ["test", "-q", "-p", "hbapp", "--test", "stateless"], join(dir, "core")] : [process.execPath, file === "crash" ? [join(here, "crash.mjs"), "power", "full", ...rest] : [join(here, "diff.mjs"), "--replay", file, "--quiet", ...rest]];
+  const r = spawnSync(cmd, args, { cwd, env: { ...process.env, HUMBLE_BIN: join(dir, "targets/vps/target/debug/humble") }, encoding: "utf8" });
+  writeFileSync(p, src);
+  const good = (r.status === 0) === (name === "none");
+  ok &&= good;
+  console.log(`${good ? "ok  " : "FAIL"} ${name}: ${r.stdout.trim().split("\n").at(-1)}`);
+}
+rmSync(dir, { recursive: true, force: true });
+process.exit(ok ? 0 : 1);
