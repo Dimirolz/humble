@@ -1,9 +1,10 @@
 // How many page views a second, and which part of the program works on them. Several senders, so that they are not the limit.
 //   node targets/vps/test/load.mjs [--bin A,B] [--conns 1,64,200] [--secs 6] [--rounds 3] [--cores 1] [--dir /dev/shm] [--env K=V] [--same]
 // Several programs take turns in every round. --dir /dev/shm: a disk that costs nothing. --same: every sender one browser.
+// --data DIR (from demo.mjs): on a copy of it, and the 30-day dashboard is asked for five times a second meanwhile and after.
 // Each connection sends its next view when the last one is confirmed.
 import { execFileSync, fork } from "node:child_process";
-import { mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { cpSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -68,7 +69,7 @@ function threads(pid) {
 }
 async function main() {
   const cpus = readFileSync("/sys/fs/cgroup/cpuset.cpus.effective", "utf8").trim().split(",").flatMap((r) => { const [a, b = a] = r.split("-").map(Number); return Array.from({ length: b - a + 1 }, (_, i) => a + i); });
-  const cores = +arg("cores", 1), secs = +arg("secs", 6), bins = arg("bin", BIN).split(","), same = process.argv.includes("--same");
+  const cores = +arg("cores", 1), secs = +arg("secs", 6), bins = arg("bin", BIN).split(","), same = process.argv.includes("--same"), data = arg("data");
   const mine = cores >= cpus.length ? cpus : cpus.slice(cores), pin = (pid, l) => execFileSync("taskset", ["-acp", l.join(","), String(pid)]);
   const env = Object.fromEntries(process.argv.flatMap((a, i) => a === "--env" ? [process.argv[i + 1].split("=")] : []));
   pin(process.pid, mine);
@@ -77,21 +78,28 @@ async function main() {
     for (let round = 0; round < +arg("rounds", 3); round++) {
       for (const bin of round % 2 ? [...bins].reverse() : bins) {
         const dir = mkdtempSync(join(arg("dir", tmpdir()), "humble-load-")), port = 8966;
+        if (data) cpSync(data, dir, { recursive: true });
         const s = await start(port, { bin, dir, env, test: false, token: "demo-key", config: { sites: ["bread.example"], tz: "Europe/Berlin" } }), pid = s.child.pid;
         pin(pid, cpus.slice(0, cores));
         const n = Math.min(conns, 3), kids = Array.from({ length: n }, () => fork(fileURLToPath(import.meta.url), { env: { ...process.env, LOAD_SENDER: "1" } }));
         kids.forEach((k, i) => k.send({ port, conns: Math.floor(conns / n) + (i < conns % n ? 1 : 0), secs, same, seed: i + 1 + round * 10 }));
         await Promise.all(kids.map((k) => new Promise((r) => k.once("message", r))));
         const c0 = threads(pid), t0 = performance.now(), end = kids.map((k) => new Promise((r) => k.once("message", r)));
+        const ask = async (period = "30d") => { const t = performance.now(), r = await fetch(s.url + "/api/v1/overview", { method: "POST", headers: { authorization: "Bearer demo-key" }, body: JSON.stringify({ period }) }), o = await r.json(); return [performance.now() - t, o]; };
+        const wait = (ms) => new Promise((r) => setTimeout(r, ms)), during = [], after = [];
+        if (data) await ask();
+        let busy = true;
         kids.forEach((k) => k.send("go"));
-        await new Promise((r) => setTimeout(r, secs * 1000 - 50));
+        const asking = data && (async () => { for (; busy; await wait(200)) during.push((await ask())[0]); })();
+        await wait(secs * 1000 - 50);
         const c1 = threads(pid), dt = (performance.now() - t0) / 1000, r = await Promise.all(end);
+        if (data) { busy = false, await asking; for (let i = 0; i < 10; i++) after.push((await ask())[0]), await wait(100); }
         const sent = r.reduce((a, x) => a + x.sent, 0), views = sent / secs, lat = r.flatMap((x) => x.lat).sort((a, b) => a - b);
         const us = Object.fromEntries(Object.entries(c1).map(([k, v]) => [k, v.map((x, i) => (x - (c0[k]?.[i] ?? 0)) / dt / views * 1e6)]));
         const peak = +/VmHWM:\s+(\d+)/.exec(readFileSync(`/proc/${pid}/status`, "utf8"))[1] / 1024;
-        all.get(bin).push({ views, us, peak, p50: lat[lat.length >> 1], p99: lat[Math.floor(lat.length * 0.99)], bad: r.reduce((a, x) => a + x.bad, 0), senders: Math.max(...r.map((x) => x.busy)) / secs });
-        if (arg("check", "1") === "1") {
-          const o = await (await fetch(s.url + "/api/v1/overview", { method: "POST", headers: { authorization: "Bearer demo-key" }, body: JSON.stringify({ period: "7d" }) })).json(), got = o.totals.pageviews + o.dropped.period.total, want = r.reduce((a, x) => a + x.all, 0);
+        all.get(bin).push({ views, us, peak, during: med(during), after: med(after), p50: lat[lat.length >> 1], p99: lat[Math.floor(lat.length * 0.99)], bad: r.reduce((a, x) => a + x.bad, 0), senders: Math.max(...r.map((x) => x.busy)) / secs });
+        if (arg("check", "1") === "1" && !data) {
+          const o = (await ask("7d"))[1], got = o.totals.pageviews + o.dropped.period.total, want = r.reduce((a, x) => a + x.all, 0);
           if (got !== want) console.log(`  WRONG: sent ${want}, shown and dropped ${got}`);
         }
         await s.kill("SIGTERM"), rmSync(dir, { recursive: true, force: true });
@@ -99,7 +107,7 @@ async function main() {
     }
     for (const [bin, a] of all) {
       const v = a.map((x) => x.views), m = (f) => med(a.map(f)), cpu = (k) => [0, 1].map((i) => m((x) => x.us[k]?.[i] ?? 0).toFixed(0)).join("+");
-      console.log(`${String(conns).padStart(5)} conn  ${bin.split("/").pop().padEnd(18)} ${Math.round(med(v)).toString().padStart(6)} views/s (${v.map(Math.round).sort((x, y) => x - y).join(" ")})  µs/view program+kernel: requests ${cpu("requests")}, writer ${cpu("writer")}, maintenance ${cpu("maintenance")}, all ${cpu("all")} = ${(m((x) => (x.us.all[0] + x.us.all[1]) * x.views) / 1e4).toFixed(0)}% of a core  p50 ${m((x) => x.p50).toFixed(1)} p99 ${m((x) => x.p99).toFixed(1)} ms  ${m((x) => x.peak).toFixed(0)} MB  bad ${m((x) => x.bad)}  busiest sender ${(m((x) => x.senders) * 100).toFixed(0)}%`);
+      console.log(`${String(conns).padStart(5)} conn  ${bin.split("/").pop().padEnd(18)} ${Math.round(med(v)).toString().padStart(6)} views/s (${v.map(Math.round).sort((x, y) => x - y).join(" ")})  µs/view program+kernel: requests ${cpu("requests")}, writer ${cpu("writer")}, maintenance ${cpu("maintenance")}, all ${cpu("all")} = ${(m((x) => (x.us.all[0] + x.us.all[1]) * x.views) / 1e4).toFixed(0)}% of a core  p50 ${m((x) => x.p50).toFixed(1)} p99 ${m((x) => x.p99).toFixed(1)} ms  ${m((x) => x.peak).toFixed(0)} MB  bad ${m((x) => x.bad)}  busiest sender ${(m((x) => x.senders) * 100).toFixed(0)}%${data ? `  dashboard during ${m((x) => x.during).toFixed(0)} after ${m((x) => x.after).toFixed(0)} ms` : ""}`);
     }
   }
 }

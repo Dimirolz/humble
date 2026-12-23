@@ -47,6 +47,7 @@ For `targets/vps/`: `npm run build && node targets/vps/gen.mjs`, then there `car
 `suites.mjs` (the HTTP suites above against it), `diff.mjs` (its answers against the Worker's), `kill9.mjs`,
 `private.mjs` (no address, user agent or key in its log and files), `format.mjs` (it reads
 what the first version wrote). After a change in its storage also `crash.mjs`.
+`load.mjs` compares builds by page views a second and shows where the time goes.
 The numbers in `docs/ENGINE.md` come from `bench.mjs` and `duckdb.mjs`; after a change in how queries read, run them again.
 `planted.mjs` shows that these tests notice mistakes. Their first lines say how to run them.
 
