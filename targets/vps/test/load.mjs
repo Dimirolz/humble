@@ -68,19 +68,18 @@ function threads(pid) {
   return o;
 }
 async function main() {
-  const cpus = readFileSync("/sys/fs/cgroup/cpuset.cpus.effective", "utf8").trim().split(",").flatMap((r) => { const [a, b = a] = r.split("-").map(Number); return Array.from({ length: b - a + 1 }, (_, i) => a + i); });
+  const cpuList = () => readFileSync("/sys/fs/cgroup/cpuset.cpus.effective", "utf8").trim().split(",").flatMap((r) => { const [a, b = a] = r.split("-").map(Number); return Array.from({ length: b - a + 1 }, (_, i) => a + i); });
   const cores = +arg("cores", 1), secs = +arg("secs", 6), bins = arg("bin", BIN).split(","), same = process.argv.includes("--same"), data = arg("data");
-  const mine = cores >= cpus.length ? cpus : cpus.slice(cores), pin = (pid, l) => execFileSync("taskset", ["-acp", l.join(","), String(pid)]);
   const env = Object.fromEntries(process.argv.flatMap((a, i) => a === "--env" ? [process.argv[i + 1].split("=")] : []));
-  pin(process.pid, mine);
   for (const conns of arg("conns", "1,64,200").split(",").map(Number)) {
     const all = new Map(bins.map((b) => [b, []]));
     for (let round = 0; round < +arg("rounds", 3); round++) {
       for (const bin of round % 2 ? [...bins].reverse() : bins) {
         const dir = mkdtempSync(join(arg("dir", tmpdir()), "humble-load-")), port = 8966;
         if (data) cpSync(data, dir, { recursive: true });
-        const s = await start(port, { bin, dir, env, test: false, token: "demo-key", config: { sites: ["bread.example"], tz: "Europe/Berlin" } }), pid = s.child.pid;
-        pin(pid, cpus.slice(0, cores));
+        const cpus = cpuList(), mine = cpus.length > cores ? cpus.slice(cores) : cpus; // they change while a container runs
+        execFileSync("taskset", ["-acp", mine.join(","), String(process.pid)]);
+        const s = await start(port, { bin, dir, env, test: false, token: "demo-key", cpus: cpus.slice(0, cores), config: { sites: ["bread.example"], tz: "Europe/Berlin" } }), pid = s.child.pid;
         const n = Math.min(conns, 3), kids = Array.from({ length: n }, () => fork(fileURLToPath(import.meta.url), { env: { ...process.env, LOAD_SENDER: "1" } }));
         kids.forEach((k, i) => k.send({ port, conns: Math.floor(conns / n) + (i < conns % n ? 1 : 0), secs, same, seed: i + 1 + round * 10 }));
         await Promise.all(kids.map((k) => new Promise((r) => k.once("message", r))));
@@ -107,7 +106,7 @@ async function main() {
     }
     for (const [bin, a] of all) {
       const v = a.map((x) => x.views), m = (f) => med(a.map(f)), cpu = (k) => [0, 1].map((i) => m((x) => x.us[k]?.[i] ?? 0).toFixed(0)).join("+");
-      console.log(`${String(conns).padStart(5)} conn  ${bin.split("/").pop().padEnd(18)} ${Math.round(med(v)).toString().padStart(6)} views/s (${v.map(Math.round).sort((x, y) => x - y).join(" ")})  µs/view program+kernel: requests ${cpu("requests")}, writer ${cpu("writer")}, maintenance ${cpu("maintenance")}, all ${cpu("all")} = ${(m((x) => (x.us.all[0] + x.us.all[1]) * x.views) / 1e4).toFixed(0)}% of a core  p50 ${m((x) => x.p50).toFixed(1)} p99 ${m((x) => x.p99).toFixed(1)} ms  ${m((x) => x.peak).toFixed(0)} MB  bad ${m((x) => x.bad)}  busiest sender ${(m((x) => x.senders) * 100).toFixed(0)}%${data ? `  dashboard during ${m((x) => x.during).toFixed(0)} after ${m((x) => x.after).toFixed(0)} ms` : ""}`);
+      console.log(`${String(conns).padStart(5)} conn  ${bin.split("/").pop().padEnd(18)} ${Math.round(med(v)).toString().padStart(6)} views/s (${v.map(Math.round).sort((x, y) => x - y).join(" ")})  µs/view program+kernel: requests ${cpu("requests")}, writer ${cpu("writer")}, maintenance ${cpu("maintenance")}, all ${cpu("all")} = ${(m((x) => (x.us.all[0] + x.us.all[1]) * x.views) / 1e4).toFixed(0)}% of a core  p50 ${m((x) => x.p50).toFixed(1)} p99 ${m((x) => x.p99).toFixed(1)} ms  ${m((x) => x.peak).toFixed(0)} MB  bad ${m((x) => x.bad)}  busiest sender ${(m((x) => x.senders) * 100).toFixed(0)}%${data ? `  dashboard during ${m((x) => x.during).toFixed(0)} (${a.map((x) => Math.round(x.during)).sort((x, y) => x - y).join(" ")}) after ${m((x) => x.after).toFixed(0)} ms` : ""}`);
     }
   }
 }

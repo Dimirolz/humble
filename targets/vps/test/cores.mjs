@@ -11,9 +11,10 @@ import { join } from "node:path";
 import { BIN, start } from "./server.mjs";
 
 const arg = (k, d) => { const i = process.argv.indexOf("--" + k); return i < 0 ? d : process.argv[i + 1]; };
-const cpus = readFileSync("/sys/fs/cgroup/cpuset.cpus.effective", "utf8").trim().split(",").flatMap((r) => { const [a, b = a] = r.split("-").map(Number); return Array.from({ length: b - a + 1 }, (_, i) => a + i); });
+// they change while a container runs
+const cpuList = () => readFileSync("/sys/fs/cgroup/cpuset.cpus.effective", "utf8").trim().split(",").flatMap((r) => { const [a, b = a] = r.split("-").map(Number); return Array.from({ length: b - a + 1 }, (_, i) => a + i); });
 const med = (a) => [...a].sort((x, y) => x - y)[a.length >> 1], sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const bins = arg("bin", BIN).split(","), cores = arg("cores", "1,2,3,4").split(",").map(Number).filter((n) => n <= cpus.length), now = +arg("now", Date.now() * 1000);
+const bins = arg("bin", BIN).split(","), cores = arg("cores", "1,2,3,4").split(",").map(Number).filter((n) => n <= cpuList().length), now = +arg("now", Date.now() * 1000);
 const country = [{ dim: "country", value: arg("country", "DE") }], page = [{ dim: "path", value: arg("page", "/posts/rye-starter") }];
 const ASK = { "30d": { period: "30d", rt: true }, country: { period: "30d", filters: country }, page: { period: "30d", filters: page }, "12mo": { period: "12mo" }, today: { period: "today" } };
 const asks = arg("ask", "30d,country,12mo,today").split(","), H = { authorization: "Bearer demo-key", "accept-encoding": "gzip" };
@@ -22,6 +23,7 @@ let differ = 0;
 
 for (let round = 0; round < +arg("rounds", 3); round++) for (const n of cores) for (const bin of round % 2 ? [...bins].reverse() : bins) {
   rmSync(dir, { recursive: true, force: true }), cpSync(process.argv[2], dir, { recursive: true });
+  const cpus = cpuList();
   if (n < cpus.length) execFileSync("taskset", ["-acp", cpus.slice(n).join(","), String(process.pid)]);
   const s = await start(8967, { bin, dir, cpus: cpus.slice(0, n) }), r = res.get(`${n} ${bin}`) ?? { mem: [] };
   res.set(`${n} ${bin}`, r);
