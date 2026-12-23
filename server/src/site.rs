@@ -102,6 +102,8 @@ impl Names {
 pub struct Side {
     names: Names,
     titles: HashMap<String, String>,
+    /// titles in the queue, not on the disk yet
+    coming: HashMap<String, String>,
     pub titles_ver: i64,
     titles_dirty: bool,
     /// (slot, reason) -> hits
@@ -124,6 +126,9 @@ impl Side {
         let n = |i: usize| a.get(i).and_then(J::num).unwrap_or(0.0) as i64;
         match kind_ {
             kind::TITLE => {
+                if self.coming.get(s(0)).map(|t| &t[..]) == Some(s(1)) {
+                    self.coming.remove(s(0));
+                }
                 if self.titles.get(s(0)).map(|t| &t[..]) != Some(s(1)) {
                     self.titles.insert(s(0).into(), s(1).into());
                     self.titles_ver += 1;
@@ -237,9 +242,10 @@ struct Queue {
     wait: bool,
 }
 impl Queue {
-    /// a page's title, if it is not the stored one
-    fn title(&mut self, side: &Side, t: Option<(&str, &str)>) {
-        if let Some((path, title)) = t.filter(|(p, t)| side.titles.get(*p).map(|x| &x[..]) != Some(*t)) {
+    /// a page's title, if it is not the stored one or the one on its way
+    fn title(&mut self, side: &mut Side, t: Option<(&str, &str)>) {
+        if let Some((path, title)) = t.filter(|(p, t)| side.coming.get(*p).or(side.titles.get(*p)).map(|x| &x[..]) != Some(*t)) {
+            side.coming.insert(path.into(), title.into());
             self.recs.push((kind::TITLE, J::from(vec![path, title]).to_string().into_bytes()));
         }
     }
@@ -530,19 +536,22 @@ impl Site {
         let ok = r.is_ok();
         match r {
             Ok(()) => self.inner.lock().unwrap().apply(recs.into_iter().enumerate().map(|(n, (kind, data))| Rec { id: first + n as i64, kind, data }).collect()),
-            Err(e) => eprintln!("{}: {} records not stored: {e}", self.host, recs.len()),
+            Err(e) => {
+                self.inner.lock().unwrap().side.coming.clear();
+                eprintln!("{}: {} records not stored: {e}", self.host, recs.len());
+            }
         }
         *q.ticket.done.lock().unwrap() = Some(ok);
         q.ticket.cv.notify_all();
     }
     /// queues records; wait: returns once they are on the disk (false: they are not)
-    fn submit(&self, wait: bool, f: impl FnOnce(&mut Queue, &Side)) -> bool {
+    fn submit(&self, wait: bool, f: impl FnOnce(&mut Queue, &mut Side)) -> bool {
         let t = {
             let i = &mut *self.inner.lock().unwrap();
             if i.q.is_empty() {
                 i.q_since = Instant::now();
             }
-            f(&mut i.q, &i.side);
+            f(&mut i.q, &mut i.side);
             i.q.wait |= wait;
             i.q.ticket.clone()
         };
@@ -561,6 +570,7 @@ impl Site {
         if !self.inner.lock().unwrap().q.is_empty() {
             self.submit(true, |_, _| {});
         }
+        drop(self.log.lock().unwrap()); // a write that has just taken the queue
     }
     pub fn poisoned(&self) -> bool {
         self.log.is_poisoned() || self.inner.is_poisoned() || self.step.is_poisoned() || self.work.is_poisoned() || self.trash.is_poisoned() || self.salts.is_poisoned() || self.notes.is_poisoned() || self.blocks.is_poisoned()
@@ -611,7 +621,7 @@ impl Site {
         let title = j.get("title").and_then(J::str).map(|t| (j.s("path"), t));
         Ok(self.submit(wait, |q, side| {
             q.recs.push((kind::EVENT, bufs.remove(0)));
-            q.title(side, title.map(|t| (t.0, t.1)));
+            q.title(side, title);
         }))
     }
     /// Counts one hit of an AI agent; it never becomes an event.

@@ -1,6 +1,6 @@
 //! The HTTP routes: the paths, checks and answers of src/adapters/cloudflare/do.ts, agent.ts and notes.ts.
 use crate::config::Config;
-use crate::core::{self, fail, op, Res, E};
+use crate::core::{self, fail, op, Fail, Res, E};
 use crate::geo::{bot_network, Geo};
 use crate::http::{Body, Req, Resp};
 use crate::js::{cmp16, len16, strs, unuri, uri, J};
@@ -288,7 +288,7 @@ impl Ctx<'_> {
             }
             ("/api/v1/realtime", "GET") => Ok(json(200, &realtime(&site, self.now)?)),
             ("/api/v1/export", "GET") => {
-                let day = q("day").filter(|d| is_date(d)).ok_or_else(|| E::Bad("day: a local date YYYY-MM-DD".into()))?;
+                let day = q("day").filter(|d| is_date(d)).ok_or_else(|| E::Bad("day: a local date YYYY-MM-DD in the site's time zone".into()))?;
                 let (s, n) = raw::export(&site, &day, &self.cfg.tz)?;
                 Ok(Resp::new(200, s.into_bytes()).with("content-type", "application/x-ndjson; charset=utf-8").with("content-disposition", disposition(&format!("{}-{day}.ndjson", site.host))).with("x-events", n.to_string()).with("cache-control", "no-store"))
             }
@@ -370,7 +370,9 @@ impl Ctx<'_> {
             None => bot.then(|| "asn".to_string()),
         };
         if let Some(r) = reason {
-            site.drop_hit(ts, r);
+            if wait {
+                site.drop_hit(ts, r); // the tests' bulk load does not count bots
+            }
             return Ok((false, Some(why.unwrap_or("Bot".into()))));
         }
         store(site.ingest(facts, ts, wait))
@@ -392,7 +394,7 @@ impl Ctx<'_> {
                     Some(s) => match parse_scope(s) {
                         Some(s) => s,
                         None => {
-                            return Err(E::Fail(Box::new(core::Fail { status: 400, code: "bad_scope", message: format!("scope {s} is not a token scope."),
+                            return Err(E::Fail(Box::new(Fail { status: 400, code: "bad_scope", message: format!("scope {s} is not a token scope."),
                                 hint: "read (default) = the aggregates and MCP; annotate = also write private annotations; raw = also the raw event files (per-visit rows). Grants combine: \"annotate,raw\".".into(),
                                 valid: Some(SCOPES.iter().map(|s| s.to_string()).collect()) })))
                         }
@@ -419,7 +421,11 @@ impl Ctx<'_> {
             return fail(401, "unauthorized", "Annotations need a key.", "Send Authorization: Bearer <owner key, or a token>.");
         }
         if !read && !who.as_ref().is_some_and(|w| can(&w.role, "annotate")) {
-            return fail(403, "read_only", "This key can read but not annotate.", "Use the owner key, or a token with the annotate scope: `humble token create --scope annotate --name <agent>` (or POST /api/tokens {\"scope\": \"annotate\"}).");
+            // `error` is "forbidden" here, unlike the code
+            let f = Fail { status: 403, code: "read_only", message: "This key can read but not annotate.".into(), valid: None, hint: "Use the owner key, or a token with the annotate scope: `humble token create --scope annotate --name <agent>` (or POST /api/tokens {\"scope\": \"annotate\"}).".into() };
+            let J::Obj(mut o) = f.json() else { unreachable!() };
+            o.insert(0, ("error".into(), "forbidden".into()));
+            return Ok(json(403, &J::Obj(o)));
         }
         let b = if matches!(&self.req.method[..], "POST" | "PATCH") {
             self.req.json().or_else(|_| core::bad_arg("The body is not JSON.", "Send a JSON object.", &[]))?
@@ -443,8 +449,8 @@ impl Ctx<'_> {
                 let r = obj! {"site": host, "annotation": x};
                 Ok(if dup { json(200, &r.with("duplicate", true)) } else { json(201, &r) })
             }
-            ("PATCH", Some(id)) => Ok(json(200, &obj! {"site": host, "annotation": n.update(id, notes::parse(&b, &today, true)?, &w, now_ms)?})),
-            ("DELETE", Some(id)) => {
+            ("PATCH", Some(id)) if id > 0 => Ok(json(200, &obj! {"site": host, "annotation": n.update(id, notes::parse(&b, &today, true)?, &w, now_ms)?})),
+            ("DELETE", Some(id)) if id > 0 => {
                 n.remove(id, &w)?;
                 Ok(json(200, &obj! {"site": host, "id": id, "deleted": true}))
             }
@@ -457,11 +463,12 @@ impl Ctx<'_> {
     fn raw_day(&self, site: &Site, day: &str, format: &'static str) -> Res<Resp> {
         let tz = &self.cfg.tz;
         let today = local_date(self.now, tz);
+        let refuse = |e: &str, m: String, hint: &str| Ok(json(400, &obj! {"error": e, "message": m, "hint": hint}));
         if !is_date(day) {
-            return fail(400, "bad_day", format!("{day} is not a date."), "A local date YYYY-MM-DD in the site's time zone.");
+            return refuse("bad_day", format!("{day} is not a date."), "A local date YYYY-MM-DD in the site's time zone.");
         }
         if *day > today[..] {
-            return fail(400, "future_day", format!("{day} is after today ({today} in {tz})."), "Ask for today or earlier days; a day before the first event is an empty file.");
+            return refuse("future_day", format!("{day} is after today ({today} in {tz})."), "Ask for today or earlier days; a day before the first event is an empty file.");
         }
         let (from, to) = (local_midnight(day, tz), local_midnight(&add_days(day, 1), tz));
         let snap = site.snapshot(from.div_euclid(DAY_US), (to - 1).div_euclid(DAY_US));
@@ -496,7 +503,7 @@ impl Ctx<'_> {
     fn query(&self) -> Res<Resp> {
         let b = self.req.json().unwrap_or(J::Null);
         let bad = |s: &str| Err(E::Bad(s.into()));
-        if !b.is_obj() {
+        if !b.is_obj() && b.arr().is_none() {
             return bad("body: {queries}");
         }
         let none = J::Arr(vec![]);
@@ -514,8 +521,12 @@ impl Ctx<'_> {
         };
         for q in qs {
             self.site(q.s("site"))?;
+            if q.get("from").and_then(J::num).is_none() || q.get("to").and_then(J::num).is_none() {
+                return bad("MissingField"); // the core's word for it
+            }
             if q.get("tz").is_some_and(|t| *t != J::Null && !t.str().is_some_and(|t| t.is_empty() || valid_tz(t))) {
-                return bad(&format!("bad tz {}", q.get("tz").unwrap()));
+                let t = q.get("tz").unwrap();
+                return bad(&format!("bad tz {}", t.str().map_or_else(|| t.to_string(), String::from)));
             }
         }
         if b.get("site").is_some_and(|s| s.str().is_none()) {

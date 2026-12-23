@@ -308,15 +308,16 @@ pub fn bucket_offsets(from: &str, days: i64, g: &str) -> Vec<(i64, i64)> {
     out
 }
 
-/// the series of a range: (bucket start, numbers), zeros included
-fn series(from: &str, days: i64, g: &str, rows: &[Row]) -> Vec<(String, M)> {
+/// the series of a range: (bucket start, numbers), zeros included. The previous period takes the buckets of the current
+/// one, so that both have the same number of them
+fn series(from: &str, offs: &[(i64, i64)], g: &str, rows: &[Row]) -> Vec<(String, M)> {
     let n = if g == "hour" { 13 } else { 10 }; // a :30 zone still lands in its hour
     let mut by: HashMap<&str, M> = HashMap::new();
     for r in rows {
         by.entry(r.key.get(..n).unwrap_or(&r.key)).or_default().add(&r.m);
     }
     let mut out = Vec::new();
-    for (a, b) in bucket_offsets(from, days, g) {
+    for &(a, b) in offs {
         let d = add_days(from, a);
         if g == "hour" {
             for h in 0..24 {
@@ -443,11 +444,12 @@ pub fn overview(p: &Plan, rows: &[Vec<Row>], extra: Option<Vec<Row>>) -> Overvie
     lists.push(("host", page("host", &rows[HOST_AT], TOP, "")));
     let ch = channels::rows(&first(&rows[0]), extra.as_ref().unwrap_or(&rows[REF_AT]), &rows[MEDIUM_AT]).0;
     lists.push(("channel", page("channel", &ch, TOP, "")));
+    let offs = bucket_offsets(&p.r.from, p.r.days, p.r.gran);
     Overview {
         totals: first(&rows[0]),
         prev: first(&rows[2]),
-        series: series(&p.r.from, p.r.days, p.r.gran, &rows[1]),
-        prev_series: series(&p.r.prev_from, p.r.days, p.r.gran, &rows[3]),
+        series: series(&p.r.from, &offs, p.r.gran, &rows[1]),
+        prev_series: series(&p.r.prev_from, &offs, p.r.gran, &rows[3]),
         lists,
         r: p.r.clone(),
     }
