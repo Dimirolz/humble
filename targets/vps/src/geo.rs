@@ -6,47 +6,83 @@ use std::fs::File;
 use std::net::IpAddr;
 use std::os::unix::fs::FileExt;
 use std::path::Path;
+use std::sync::OnceLock;
 
-static COUNTRY: &[u8] = include_bytes!("../geo/country.bin");
-static NET: &[u8] = include_bytes!("../geo/net.bin");
+static COUNTRY: List = List::new(include_bytes!("../geo/country.bin"));
+static NET: List = List::new(include_bytes!("../geo/net.bin"));
 
+/// A packed list. Each block of 1,024 networks is unpacked when an address first falls into it, and stays: unpacking it
+/// for every page view was the most expensive part of a view. All of COUNTRY takes about 6 MB, its IPv4 part 2.
+struct List {
+    b: &'static [u8],
+    blocks: OnceLock<Vec<OnceLock<Option<Block>>>>,
+}
+/// sorted first addresses, as steps from the block's first one, and their values
+struct Block {
+    at: Steps,
+    values: Vec<u8>,
+}
+enum Steps {
+    V4(Vec<u32>),
+    V6(Vec<u64>),
+}
 fn u32_at(b: &[u8], p: usize) -> usize {
     u32::from_le_bytes(b[p..p + 4].try_into().unwrap()) as usize
 }
-/// the value of the block entry that covers the address
-fn lookup(b: &[u8], ip: IpAddr) -> Option<Vec<u8>> {
-    let (width, n4, n6) = (b[5] as usize, u32_at(b, 8), u32_at(b, 12));
-    let (key, base, step, n) = match ip.to_canonical() {
-        IpAddr::V4(a) => (u32::from(a) as u64, 16, 8, n4),
-        IpAddr::V6(a) => ((u128::from(a) >> 64) as u64, 16 + n4 * 8, 12, n6),
-    };
-    let first = |i: usize| {
-        let p = base + i * step;
-        if step == 8 { u32_at(b, p) as u64 } else { u64::from_le_bytes(b[p..p + 8].try_into().unwrap()) }
-    };
-    let (mut lo, mut hi) = (0, n);
-    while hi - lo > 1 {
-        let mid = (lo + hi) / 2;
-        if first(mid) <= key { lo = mid } else { hi = mid }
+impl List {
+    const fn new(b: &'static [u8]) -> List {
+        List { b, blocks: OnceLock::new() }
     }
-    // the offset after this block's: the next entry's, the first IPv6 one's, or the end
-    let off = |i: usize| u32_at(b, base + i * step + step - 4);
-    let end = if lo + 1 < n { off(lo + 1) } else if step == 8 && n6 > 0 { u32_at(b, base + n4 * 8 + 8) } else { u32_at(b, 16 + n4 * 8 + n6 * 12) };
-    let raw = miniz_oxide::inflate::decompress_to_vec(&b[off(lo)..end]).ok()?;
-    let count = u16::from_le_bytes([raw[0], raw[1]]) as usize;
-    let (mut p, mut at, mut hit) = (2, first(lo), 0);
-    for i in 0..count {
-        let mut shift = 0;
-        loop {
-            let c = raw[p];
-            p += 1;
-            at += ((c & 127) as u64) << shift;
-            shift += 7;
-            if c < 128 { break }
+    /// the value of the network that covers the address
+    fn lookup(&self, ip: IpAddr) -> Option<&[u8]> {
+        let b = self.b;
+        let (width, n4, n6) = (b[5] as usize, u32_at(b, 8), u32_at(b, 12));
+        let (key, base, step, n) = match ip.to_canonical() {
+            IpAddr::V4(a) => (u32::from(a) as u64, 16, 8, n4),
+            IpAddr::V6(a) => ((u128::from(a) >> 64) as u64, 16 + n4 * 8, 12, n6),
+        };
+        let first = |i: usize| {
+            let p = base + i * step;
+            if step == 8 { u32_at(b, p) as u64 } else { u64::from_le_bytes(b[p..p + 8].try_into().unwrap()) }
+        };
+        let (mut lo, mut hi) = (0, n);
+        while hi - lo > 1 {
+            let mid = (lo + hi) / 2;
+            if first(mid) <= key { lo = mid } else { hi = mid }
         }
-        if at <= key { hit = i }
+        let blocks = self.blocks.get_or_init(|| (0..n4 + n6).map(|_| OnceLock::new()).collect());
+        let block = blocks[if step == 8 { lo } else { n4 + lo }].get_or_init(|| {
+            // the offset after this block's: the next entry's, the first IPv6 one's, or the end
+            let off = |i: usize| u32_at(b, base + i * step + step - 4);
+            let end = if lo + 1 < n { off(lo + 1) } else if step == 8 && n6 > 0 { u32_at(b, base + n4 * 8 + 8) } else { u32_at(b, 16 + n4 * 8 + n6 * 12) };
+            Block::unpack(&b[off(lo)..end], step == 8)
+        });
+        let (block, d) = (block.as_ref()?, key - first(lo));
+        let after = match &block.at {
+            Steps::V4(v) => v.partition_point(|x| *x as u64 <= d),
+            Steps::V6(v) => v.partition_point(|x| *x <= d),
+        };
+        let hit = after.saturating_sub(1);
+        block.values.get(hit * width..(hit + 1) * width)
     }
-    raw.get(p + hit * width..p + (hit + 1) * width).map(<[u8]>::to_vec)
+}
+impl Block {
+    fn unpack(b: &[u8], v4: bool) -> Option<Block> {
+        let raw = miniz_oxide::inflate::decompress_to_vec(b).ok()?;
+        let (mut p, mut at) = (2, 0);
+        let steps = (0..u16::from_le_bytes([raw[0], raw[1]])).map(|_| {
+            let mut shift = 0;
+            loop {
+                let c = raw[p];
+                p += 1;
+                at += ((c & 127) as u64) << shift;
+                shift += 7;
+                if c < 128 { break at }
+            }
+        });
+        let at = if v4 { Steps::V4(steps.map(|x| x as u32).collect()) } else { Steps::V6(steps.collect()) };
+        Some(Block { at, values: raw[p..].to_vec() })
+    }
 }
 
 pub struct Geo {
@@ -68,13 +104,13 @@ impl Geo {
             let city = if city.is_empty() { j.s("city") } else { city };
             return (c.into(), city.into());
         }
-        let c = lookup(COUNTRY, ip).filter(|v| v[0] != 0).and_then(|v| String::from_utf8(v).ok());
-        (c.unwrap_or_default(), String::new())
+        let c = COUNTRY.lookup(ip).filter(|v| v[0] != 0).and_then(|v| std::str::from_utf8(v).ok());
+        (c.unwrap_or("").into(), String::new())
     }
 }
 /// is a hit from this address a bot by its network alone? mode: cloud, strict or off
 pub fn bot_network(mode: &str, ip: IpAddr) -> bool {
-    mode != "off" && lookup(NET, ip).is_some_and(|v| v[0] == 1 || (v[0] == 2 && mode == "strict"))
+    mode != "off" && NET.lookup(ip).is_some_and(|v| v[0] == 1 || (v[0] == 2 && mode == "strict"))
 }
 
 /// A reader of the MaxMind DB format 2.0, as much of it as a lookup needs. Reads from the file as it goes, so a
