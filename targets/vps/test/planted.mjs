@@ -42,7 +42,7 @@ const PARALLEL = [
   ["two threads may take the same piece", "core/app/src/crew.rs", "next.fetch_add(1, Ordering::Relaxed)", "{ let i = next.load(Ordering::Relaxed); std::hint::spin_loop(); next.store(i + 1, Ordering::Relaxed); i }"],
   ["one thread's sum lost", "core/app/src/serve.rs", "sums.for_each(|s| sum.join(s));", "sums.skip(1).for_each(|s| sum.join(s));"],
   ["the slices of an open day overlap", "core/hbcore/src/api.rs", "(i + 1) * FULL_HI / n))", "((i + 1) * FULL_HI / n + FULL_HI / 64).min(FULL_HI)))"],
-  ["every slice adds the day's filter blocks", "core/hbcore/src/api.rs", "if lo == 0 { fx_items(", "if lo < u32::MAX { fx_items("],
+  ["every slice adds the day's filter blocks", "core/hbcore/src/api.rs", "filter(|_| lo == 0)", "filter(|_| lo < u32::MAX)"],
   ["the parts of a filter block in the order they were ready", "core/app/src/serve.rs", "made.sort_unstable_by_key(|m| m.0);", ""],
 ];
 const PRIVATE = [

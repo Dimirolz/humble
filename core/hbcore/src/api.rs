@@ -666,13 +666,12 @@ fn op_plan(m: &Msg) -> Result<Vec<u8>> {
         let mut need = [false; NCH];
         let mut need_r = [false; NCH];
         let mut any = false;
-        for c in &cs {
-            if !in_range(c, sh.day) {
-                continue;
-            }
+        let modes = modes(&cs, sh, use_rollups, fx_on);
+        for (c, mode) in cs.iter().zip(&modes) {
+            let Some(mode) = mode else { continue };
             any = true;
             let mut cols = [false; NCOLS];
-            match query::mode_for(c, sh, use_rollups, fx_on) {
+            match mode {
                 Mode::Rollup => {
                     let into = if pd.has_r { &mut need_r } else { &mut need };
                     query::rollup_sections(c, sh.day).iter().for_each(|&s| into[seg::sec(s as usize)] = true)
@@ -711,7 +710,7 @@ fn op_plan(m: &Msg) -> Result<Vec<u8>> {
             j.extend_from_slice(b"]}");
         }
         j.extend_from_slice(b"],\"fx\":[");
-        let (items, _) = fx_items(&cs, sh, use_rollups, fx_on);
+        let (items, _) = fx_items(&cs, sh.day, &modes);
         for (i, (fj, k)) in items.iter().enumerate() {
             if i > 0 {
                 j.push(b',');
@@ -740,19 +739,26 @@ fn fx_mode(doc: &Doc, fxf: Option<usize>, fof: Option<usize>, fpf: Option<usize>
     })
 }
 
+/// How each query reads a day; None: it does not ask for that day. Finding out costs more than a small day's sums, so
+/// it is done once.
+fn modes(cs: &[Compiled], sh: DayShape, use_rollups: bool, fx_on: query::FxMode) -> Vec<Option<Mode>> {
+    cs.iter().map(|c| in_range(c, sh.day).then(|| query::mode_for(c, sh, use_rollups, fx_on))).collect()
+}
+
+type FxItems = (Vec<(Vec<u8>, u32)>, Vec<Option<usize>>);
 /// The filter-set blocks a day needs (canonical filters JSON, split slot), and per query which one
 /// answers it (Fx-mode queries only). Plan and execute both derive it, so the host only passes blocks.
-fn fx_items(cs: &[Compiled], sh: DayShape, use_rollups: bool, fx_on: query::FxMode) -> (Vec<(Vec<u8>, u32)>, Vec<Option<usize>>) {
+fn fx_items(cs: &[Compiled], day: i64, modes: &[Option<Mode>]) -> FxItems {
     let mut items: Vec<(Vec<u8>, u32)> = Vec::new();
     let mut per: Vec<Option<usize>> = alloc::vec![None; cs.len()];
     let mut any: Vec<(usize, Vec<u8>)> = Vec::new();
     for (qi, c) in cs.iter().enumerate() {
-        if !in_range(c, sh.day) || query::mode_for(c, sh, use_rollups, fx_on) != Mode::Fx {
+        if modes[qi] != Some(Mode::Fx) {
             continue;
         }
         let mut fj = Vec::new();
         query::filters_json(c, &mut fj);
-        match query::fx_req(c, sh.day) {
+        match query::fx_req(c, day) {
             Some(query::KReq::At(k)) => {
                 per[qi] = Some(items.iter().position(|x| x.0 == fj && x.1 == k).unwrap_or_else(|| {
                     items.push((fj, k));
@@ -801,10 +807,14 @@ struct Piece {
 /// whoever did what. This crate starts no thread: it only says what may be done at once.
 pub struct Execute<'a> {
     cs: Vec<Compiled<'a>>,
-    days: Vec<(PlanDay, &'a [&'a [u8]])>,
-    use_rollups: bool,
-    fx_on: query::FxMode,
+    days: Vec<Work<'a>>,
     pieces: Vec<Piece>,
+}
+struct Work<'a> {
+    pd: PlanDay,
+    bufs: &'a [&'a [u8]],
+    modes: Vec<Option<Mode>>,
+    fx: FxItems,
 }
 pub struct Sum {
     accs: Vec<Acc>,
@@ -827,22 +837,23 @@ impl<'a> Execute<'a> {
         let cs = compile_all(doc, qs)?;
         let use_rollups = doc.bool_or(ur, true)?;
         let fx_on = fx_mode(doc, fxf, fof, fpf)?;
-        let mut x = Execute { cs, days: Vec::new(), use_rollups, fx_on, pieces: Vec::new() };
+        let mut x = Execute { cs, days: Vec::new(), pieces: Vec::new() };
         let mut left = bufs;
         for pd in parse_days(doc, days)? {
-            let n = pd.segs.iter().map(|s| s.2.len()).sum::<usize>() + pd.shape.tail as usize + fx_items(&x.cs, pd.shape, use_rollups, fx_on).0.len();
+            let modes = modes(&x.cs, pd.shape, use_rollups, fx_on);
+            let fx = fx_items(&x.cs, pd.shape.day, &modes);
+            let n = pd.segs.iter().map(|s| s.2.len()).sum::<usize>() + pd.shape.tail as usize + fx.0.len();
             let (own, rest) = left.split_at_checked(n).ok_or(Error::BadMessage)?;
             left = rest;
-            let live = x.live(pd.shape);
-            if live.is_empty() {
+            if modes.iter().all(|m| m.is_none()) {
                 continue;
             }
-            let merges = live.iter().any(|&q| x.mode(q, pd.shape) == Mode::Merge);
+            let merges = modes.contains(&Some(Mode::Merge));
             let size: usize = own.iter().map(|b| b.len()).sum();
             for (lo, hi) in slices(if merges { width.min(size / grain.max(1)) } else { 1 }) {
                 x.pieces.push(Piece { day: x.days.len(), lo, hi });
             }
-            x.days.push((pd, own));
+            x.days.push(Work { pd, bufs: own, modes, fx });
         }
         if !left.is_empty() {
             return Err(Error::BadMessage);
@@ -856,20 +867,14 @@ impl<'a> Execute<'a> {
     pub fn start(&self) -> Sum {
         Sum { accs: self.cs.iter().map(|_| Acc::default()).collect(), sb: ScanBuf::default(), bench: Bench::default() }
     }
-    fn live(&self, sh: DayShape) -> Vec<usize> {
-        (0..self.cs.len()).filter(|&i| in_range(&self.cs[i], sh.day)).collect()
-    }
-    fn mode(&self, q: usize, sh: DayShape) -> Mode {
-        query::mode_for(&self.cs[q], sh, self.use_rollups, self.fx_on)
-    }
 
     /// Does piece i.
     pub fn add(&self, i: usize, sum: &mut Sum) -> Result<()> {
         let Piece { day, lo, hi } = self.pieces[i];
-        let (pd, bufs) = &self.days[day];
+        let Work { pd, bufs, modes, fx: (items, per) } = &self.days[day];
         let (sh, cs, Sum { accs, sb, bench: Bench { raw, days } }) = (pd.shape, &self.cs, sum);
         let site = cs.first().map_or(&b""[..], |c| c.site);
-        let live = self.live(sh);
+        let live = || modes.iter().enumerate().filter_map(|(qi, m)| m.map(|m| (qi, m)));
         let mut bufs = bufs.iter().copied();
         let mut next = || bufs.next().ok_or(Error::BadMessage);
         // stored chunks of every segment, by logical id
@@ -883,10 +888,9 @@ impl<'a> Execute<'a> {
         }
         let tail = if sh.tail { Some(next()?) } else { None };
         // filter-set blocks: one buf per item (empty: no matching rows). They are of the whole day: its first slice adds them
-        let (items, per) = if lo == 0 { fx_items(cs, sh, self.use_rollups, self.fx_on) } else { Default::default() };
-        for (it, (_, k)) in items.iter().enumerate() {
+        for (it, (_, k)) in items.iter().enumerate().filter(|_| lo == 0) {
             let b = next()?;
-            let mine = live.iter().copied().filter(|&qi| per[qi] == Some(it));
+            let mine = (0..cs.len()).filter(|&qi| per[qi] == Some(it));
             if b.is_empty() {
                 mine.for_each(|qi| accs[qi].fx_days += 1);
                 continue;
@@ -903,8 +907,8 @@ impl<'a> Execute<'a> {
         }
         let raws = seg::inflate_in(&stored, raw)?;
         if sh.additive() {
-            for &qi in &live {
-                match self.mode(qi, sh) {
+            for (qi, mode) in live() {
+                match mode {
                     Mode::Rollup => accs[qi].rollup_days += 1,
                     Mode::Fx => {}
                     _ => accs[qi].scan_days += 1,
@@ -915,7 +919,7 @@ impl<'a> Execute<'a> {
                 if is_r {
                     // the day rollup answers every rollup-mode query once for the whole day
                     let mut ru = Rollup::default();
-                    let rollup_qs: Vec<usize> = live.iter().copied().filter(|&qi| self.mode(qi, sh) == Mode::Rollup).collect();
+                    let rollup_qs: Vec<usize> = live().filter(|x| x.1 == Mode::Rollup).map(|x| x.0).collect();
                     if rollup_qs.is_empty() {
                         continue;
                     }
@@ -946,9 +950,9 @@ impl<'a> Execute<'a> {
                         return Err(Error::BadMessage);
                     }
                 }
-                for &qi in &live {
+                for (qi, mode) in live() {
                     let c = &cs[qi];
-                    match self.mode(qi, sh) {
+                    match mode {
                         Mode::Fx => {}
                         Mode::Rollup if pd.has_r => {}
                         Mode::Rollup => {
@@ -965,7 +969,7 @@ impl<'a> Execute<'a> {
             return Ok(());
         }
         // open day: merged here only for the queries no filter-set block answers
-        let mq: Vec<usize> = live.iter().copied().filter(|&qi| self.mode(qi, sh) == Mode::Merge).collect();
+        let mq: Vec<usize> = live().filter(|x| x.1 == Mode::Merge).map(|x| x.0).collect();
         if mq.is_empty() {
             return Ok(());
         }
