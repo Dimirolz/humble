@@ -1,6 +1,7 @@
 # humble
 
-Simple visitor analytics for a small blog. No cookies, free, and it runs in your own Cloudflare account.
+Simple visitor analytics for a small blog. No cookies, free, and it runs in your own Cloudflare account or on your own
+server.
 
 <picture>
   <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="docs/dashboard-dark.png">
@@ -26,6 +27,39 @@ To look around first without Cloudflare, add `--local` to the last line.
 
 **If your web server publishes the blog's folder as it is, run the last line in the folder above it.** Otherwise the keys
 in `.humble/` would be public.
+
+Have a server? humble also runs there as one 4 MB program, without Cloudflare: see [docs/VPS.md](docs/VPS.md).
+
+## Under the hood
+
+The engine is written from scratch in Rust, without a line of `unsafe`. On a server there is no database underneath:
+the program and a folder of files are all there is.
+
+| One CPU core, a million invented events | |
+| --- | --- |
+| Memory, idle / under full load | 5 MB / under 30 MB |
+| Page views taken in | about 3,000 a second, each safely on disk before the reply |
+| The 30-day dashboard | 0.2 s the first time, then 40 ms |
+| On disk | about 20 bytes a view on a busy site; the browser's message about it takes 140 |
+
+- A view first goes to the end of a log. Later the log is packed into columns: all pages together, all countries
+  together, each value a number of a few bits.
+- Rows are sorted by visitor, and visits are worked out while packing.
+- Every finished day keeps its totals. A month is 30 small tables added up, not a million rows read again. The sums
+  are exact, because a visitor gets a new id every day: the visitors of two days never overlap.
+- The tests stop it at every single step on the disk, with a kill, a power cut and a full disk (all simulated): about
+  1,700 crashes, no confirmed view lost or counted twice.
+
+**Against DuckDB 2.0**, a year of 11.7 million invented events, the same answers:
+
+| | humble, 1 core | DuckDB, 1 core | DuckDB, 4 cores |
+| --- | --- | --- | --- |
+| Dashboard, 30 days | 0.2 s | 1.4 s | 0.6 s |
+| Dashboard, 12 months | 0.8 s | 24 s | 5 s |
+| Memory | 0.1 GB | 0.7 GB | 0.7 GB |
+
+Not a fair fight: DuckDB can answer any question, humble only knows website visits and does half the work in advance. With
+100,000 events a year they are about even. [How it works, and how to run this yourself](docs/ENGINE.md).
 
 ## More
 
