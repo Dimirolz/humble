@@ -33,7 +33,7 @@ fsync, and counts equal bot hits as one record.
 
 ## A Postgres target for stateless functions
 Not built. It would need:
-- Three tables: `log(site, id, kind, n, data)`, `manifest(site, version, body)` and `blob(key, version, data, stored_at)`.
+- Three tables: `log(site, id, kind, data)`, `manifest(site, version, body)` and `blob(key, version, data, stored_at)`.
   Large objects could go to a blob store instead.
 - `Commit`: one transaction with `UPDATE manifest … WHERE version = $1`, then `DELETE FROM log WHERE id <= $2`.
 - A cron job that calls `tick`, and a function that hosts the Wasm module and steps its jobs.

@@ -83,7 +83,7 @@ impl Mem {
             Op::Append { site, recs, .. } => {
                 let l = db.logs.entry(site).or_insert((vec![], 1));
                 for NewRec { kind, data, .. } in recs {
-                    l.0.push((Arc::new(Rec { id: l.1, kind, n: 1, data }), now));
+                    l.0.push((Arc::new(Rec { id: l.1, kind, data }), now));
                     l.1 += 3; // sequences have gaps
                 }
                 Reply::Done

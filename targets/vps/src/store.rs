@@ -13,7 +13,7 @@ use crate::js::{hex, sha256};
 use crate::log::{self, Log};
 use crate::time::now_us;
 use hbapp::site::Manifest;
-use hbapp::store::{Entry, NewRec, Op, Rec, Replies, Reply, Rule, Snapshot, Store, Ver};
+use hbapp::store::{summed, Entry, NewRec, Op, Rec, Replies, Reply, Rule, Snapshot, Store, Ver};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs::{self, File};
 use std::io;
@@ -143,16 +143,16 @@ impl Site {
         q.ticket.cv.notify_all();
     }
     fn store(&self, w: &mut Writer, new: Vec<NewRec>) -> Result<(), String> {
-        let (mut recs, mut counts, mut said): (Vec<Rec>, HashMap<(u8, Vec<u8>), usize>, HashMap<String, [u8; 32]>) = Default::default();
+        let (mut recs, mut counts, mut said): (Vec<Rec>, HashMap<(u8, Vec<u8>), (usize, u32)>, HashMap<String, [u8; 32]>) = Default::default();
         for r in new {
             match r.rule {
                 Rule::Keep => {}
                 Rule::Count => match counts.entry((r.kind, r.data.clone())) {
                     std::collections::hash_map::Entry::Occupied(e) => {
-                        recs[*e.get()].n += 1;
+                        e.into_mut().1 += 1;
                         continue;
                     }
-                    std::collections::hash_map::Entry::Vacant(e) => drop(e.insert(recs.len())),
+                    std::collections::hash_map::Entry::Vacant(e) => drop(e.insert((recs.len(), 1))),
                 },
                 Rule::Last(k) => {
                     let h = sha256(&r.data);
@@ -162,7 +162,10 @@ impl Site {
                     said.insert(k, h);
                 }
             }
-            recs.push(Rec { id: 0, kind: r.kind, n: 1, data: r.data });
+            recs.push(Rec { id: 0, kind: r.kind, data: r.data });
+        }
+        for ((_, data), (i, n)) in counts.into_iter().filter(|c| c.1 .1 > 1) {
+            recs[i].data = summed(&data, n);
         }
         if recs.is_empty() {
             return Ok(());
@@ -516,12 +519,12 @@ mod tests {
         let rec = |kind, data: &str, rule| NewRec { kind, data: data.into(), rule };
         let add = |r: Vec<NewRec>| assert!(k.run(vec![Op::Append { site: "a.test".into(), recs: r, durable: true }])[0].is_ok());
         let title = |t: &str| rec(2, t, Rule::Last("t/x".into()));
-        add(vec![rec(3, "a", Rule::Count), title("A"), rec(3, "a", Rule::Count), title("A"), rec(3, "b", Rule::Count), title("B")]);
-        add(vec![title("B"), rec(3, "a", Rule::Count)]);
+        add(vec![rec(3, r#"["a",1]"#, Rule::Count), title("A"), rec(3, r#"["a",1]"#, Rule::Count), title("A"), rec(3, r#"["b",1]"#, Rule::Count), title("B")]);
+        add(vec![title("B"), rec(3, r#"["a",1]"#, Rule::Count)]);
         add(vec![title("A")]);
-        let tail = |k: &Disk| match k.run(vec![Op::Snapshot { site: "a.test".into() }]).pop() { Some(Ok(Reply::Snapshot(s))) => s.tail.iter().map(|r| format!("{}{}{}", r.kind, String::from_utf8_lossy(&r.data), r.n)).collect::<Vec<_>>().join(" "), _ => panic!() };
-        assert_eq!(tail(&k), "3a2 2A1 3b1 2B1 3a1 2A1");
+        let tail = |k: &Disk| match k.run(vec![Op::Snapshot { site: "a.test".into() }]).pop() { Some(Ok(Reply::Snapshot(s))) => s.tail.iter().map(|r| format!("{}{}", r.kind, String::from_utf8_lossy(&r.data))).collect::<Vec<_>>().join(" "), _ => panic!() };
+        assert_eq!(tail(&k), r#"3["a",2] 2A 3["b",1] 2B 3["a",1] 2A"#);
         drop(k);
-        assert_eq!(tail(&open(&d).unwrap()), "3a2 2A1 3b1 2B1 3a1 2A1");
+        assert_eq!(tail(&open(&d).unwrap()), r#"3["a",2] 2A 3["b",1] 2B 3["a",1] 2A"#);
     }
 }

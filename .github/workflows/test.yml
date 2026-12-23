@@ -67,5 +67,6 @@ jobs:
         working-directory: targets/vps
       - run: node targets/vps/test/suites.mjs
       - run: node targets/vps/test/private.mjs
+      - run: node targets/vps/test/format.mjs
       - name: its answers against the Worker's
         run: node targets/vps/test/diff.mjs --events 6000 --requests 600 --quiet

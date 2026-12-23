@@ -292,17 +292,29 @@ impl Site<'_> {
         };
         Ok(View { ver, man, notes, recs: s.tail, since: s.since, evs: OnceCell::new() })
     }
+    /// The first manifests had no `first_us` and no `work`: both follow from the tables. The next commit writes them.
+    async fn complete(&self, mut v: View) -> Res<View> {
+        if v.man.events > 0 && v.man.first_us.is_none() {
+            let t = self.tables(v.man.days.values()).await?;
+            let rows = || t.values().filter_map(|t| if let Table::Days(d) = &**t { Some(d) } else { None }).flatten();
+            let mut m = (*v.man).clone();
+            m.first_us = rows().flat_map(|r| &r.segs).map(|g| g.tmin).min();
+            m.work = rows().map(|r| r.day).collect();
+            v.man = Arc::new(m);
+        }
+        Ok(v)
+    }
     /// the data without the notes
     async fn plain_view(&self) -> Res<View> {
         match self.io.one(self.snapshot()).await? {
-            Reply::Snapshot(s) => self.view_of(s, Arc::default()),
+            Reply::Snapshot(s) => self.complete(self.view_of(s, Arc::default())?).await,
             _ => Err(wrong("Snapshot")),
         }
     }
     pub async fn view(&self) -> Res<View> {
         let mut r = self.io.batch(vec![self.snapshot(), Op::Doc { key: self.key(NOTES) }]).await.into_iter();
         match (r.next().ok_or(wrong("Snapshot"))??, r.next().ok_or(wrong("Doc"))??) {
-            (Reply::Snapshot(s), Reply::Doc(d)) => self.view_of(s, self.notes_of(d)?),
+            (Reply::Snapshot(s), Reply::Doc(d)) => self.complete(self.view_of(s, self.notes_of(d)?)?).await,
             _ => Err(wrong("Snapshot")),
         }
     }
@@ -440,7 +452,7 @@ impl Site<'_> {
         // the visitor: the idea of hbcore's visitor id, cut to 64 bits
         let h = hex(&sha256(format!("{salt}|{}\0{}\0{}", j.s("site"), facts.s("ip"), facts.s("ua")).as_bytes())[..8]);
         let mut v = vec![
-            NewRec { kind: kind::AGENT, data: row(vec![slot.into(), agent.into(), (event.is_some() as i64).into(), key.into()]), rule: Rule::Count },
+            NewRec { kind: kind::AGENT, data: row(vec![slot.into(), agent.into(), (event.is_some() as i64).into(), key.into(), 1.into()]), rule: Rule::Count },
             NewRec { kind: kind::AGENT_VISITOR, data: row(vec![slot.into(), day.into(), agent.into(), (&h).into()]), rule: Rule::Last(format!("v/{day}/{agent}/{h}")) },
         ];
         v.extend(given.filter(|_| event.is_none()).map(|_| title(j.s("path"), j.s("title"))));
@@ -524,7 +536,7 @@ impl Site<'_> {
         let (mut sides, mut newest) = (Vec::new(), None);
         for month in side_months {
             let mut n = m.side.get(month).and_then(|n| if let Table::Counts(c) = &*t[n] { Some((**c).clone()) } else { None }).unwrap_or_default();
-            counted.iter().filter(|x| x.0 == *month).for_each(|(_, r)| n.apply(r.kind, &r.data, r.n));
+            counted.iter().filter(|x| x.0 == *month).for_each(|(_, r)| n.apply(r.kind, &r.data));
             newest = newest.max(n.newest());
             sides.push((month.clone(), n.text()));
         }
@@ -726,5 +738,5 @@ fn title(path: &str, t: &str) -> NewRec {
 }
 /// a dropped bot
 pub fn drop_rec(ts: i64, reason: &str) -> NewRec {
-    NewRec { kind: kind::DROP, data: row(vec![ts.div_euclid(SLOT_US).into(), reason.into()]), rule: Rule::Count }
+    NewRec { kind: kind::DROP, data: row(vec![ts.div_euclid(SLOT_US).into(), reason.into(), 1.into()]), rule: Rule::Count }
 }

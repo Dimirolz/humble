@@ -45,18 +45,19 @@ pub fn month_of_rec(r: &Rec) -> Option<String> {
     [kind::DROP, kind::AGENT, kind::AGENT_VISITOR].contains(&r.kind).then(|| month_of(slot.div_euclid(SLOTS_PER_DAY)))
 }
 impl Counts {
-    pub fn apply(&mut self, kind_: u8, data: &[u8], times: u32) {
+    pub fn apply(&mut self, kind_: u8, data: &[u8]) {
         if let Ok(j) = J::parse(data) {
-            self.row(kind_, &j, times as i64);
+            self.row(kind_, &j);
         }
     }
-    fn row(&mut self, kind_: u8, j: &J, times: i64) {
+    /// a row of the log or of a table: they are the same
+    fn row(&mut self, kind_: u8, j: &J) {
         let a = j.arr().unwrap_or(&[]);
         let s = |i: usize| a.get(i).and_then(J::str).unwrap_or("");
         let n = |i: usize| a.get(i).and_then(J::num).unwrap_or(0.0) as i64;
         match kind_ {
-            kind::DROP => *self.drops.entry((n(0), self.names.id(s(1)))).or_default() += times,
-            kind::AGENT => *self.hits.entry((n(0), self.names.id(s(1)), n(2) as u8, self.names.id(s(3)))).or_default() += times,
+            kind::DROP => *self.drops.entry((n(0), self.names.id(s(1)))).or_default() += n(2),
+            kind::AGENT => *self.hits.entry((n(0), self.names.id(s(1)), n(2) as u8, self.names.id(s(3)))).or_default() += n(4),
             kind::AGENT_VISITOR => drop(self.seen.entry((n(1), self.names.id(s(2)), u64::from_str_radix(s(3), 16).unwrap_or(0))).or_insert(n(0))),
             _ => {}
         }
@@ -72,9 +73,9 @@ impl Counts {
     }
     pub fn read(t: &J) -> Counts {
         let mut c = Counts::default();
-        for (k, f, count) in [(kind::DROP, "drops", 2), (kind::AGENT, "agents", 4), (kind::AGENT_VISITOR, "visitors", 9)] {
+        for (k, f) in [(kind::DROP, "drops"), (kind::AGENT, "agents"), (kind::AGENT_VISITOR, "visitors")] {
             for r in t.list(f) {
-                c.row(k, r, r.arr().and_then(|a| a.get(count)?.num()).unwrap_or(1.0) as i64);
+                c.row(k, r);
             }
         }
         c
@@ -100,7 +101,7 @@ pub struct Side {
 impl Side {
     pub fn new(mut tables: Vec<Arc<Counts>>, tail: &[Arc<Rec>]) -> Side {
         let mut t = Counts::default();
-        tail.iter().for_each(|r| t.apply(r.kind, &r.data, r.n));
+        tail.iter().for_each(|r| t.apply(r.kind, &r.data));
         let Counts { names, seen, .. } = &mut t;
         // a visitor counts in the slot of the first hit: the tables are older
         seen.retain(|(d, a, h), _| !tables.iter().any(|m| m.has_seen(*d, &names.v[*a as usize], *h)));

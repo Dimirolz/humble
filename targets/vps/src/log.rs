@@ -1,7 +1,7 @@
 //! The append-only log of one site: what came in and is not in the manifest's files yet.
 //!
 //! log/<first id>.log = a header line, then frames: u32 length, u32 CRC-32, then (the length covers this part)
-//! u64 id, u64 id of the first record of the same write, u8 kind, u32 count, data. Ids grow by one across files. One write and
+//! u64 id, u64 id of the first record of the same write, u8 kind, data. Ids grow by one across files. One write and
 //! one fsync per batch, so a crash can only damage the records of the last batch, and nobody was told those are safe.
 //! On start the log is cut at the first bad record of the last file. Damage before that point is an error: a record
 //! of a later batch behind the bad one proves that the bad one had been safely on the disk.
@@ -12,7 +12,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 const HEAD: &[u8] = b"humble-log 1\n";
-const FIXED: usize = 21;
+const FIXED: usize = 17;
 
 pub struct Log {
     dir: PathBuf,
@@ -32,7 +32,6 @@ fn frame(o: &mut Vec<u8>, batch: i64, r: &Rec) {
     o.extend_from_slice(&r.id.to_le_bytes());
     o.extend_from_slice(&batch.to_le_bytes());
     o.push(r.kind);
-    o.extend_from_slice(&r.n.to_le_bytes());
     o.extend_from_slice(&r.data);
     let c = hbapp::crc32(&o[at + 8..]);
     o[at + 4..at + 8].copy_from_slice(&c.to_le_bytes());
@@ -45,7 +44,7 @@ fn read_frame(b: &[u8]) -> Option<(Rec, i64, usize)> {
         return None;
     }
     let num = |i: usize| i64::from_le_bytes(body[i..i + 8].try_into().unwrap());
-    Some((Rec { id: num(0), kind: body[16], n: u32::from_le_bytes(body[17..21].try_into().unwrap()), data: body[FIXED..].to_vec() }, num(8), 8 + n))
+    Some((Rec { id: num(0), kind: body[16], data: body[FIXED..].to_vec() }, num(8), 8 + n))
 }
 /// (records, bytes that are good) of one file's content; ids must go on from `next`
 pub fn read(b: &[u8], mut next: i64) -> (Vec<Rec>, usize) {
@@ -208,7 +207,7 @@ mod tests {
     use crate::testdir;
 
     fn add(l: &mut Log, r: &[(u8, &[u8])]) -> io::Result<()> {
-        l.append(&mut r.iter().map(|(kind, d)| Rec { id: 0, kind: *kind, n: 1, data: d.to_vec() }).collect::<Vec<_>>())
+        l.append(&mut r.iter().map(|(kind, d)| Rec { id: 0, kind: *kind, data: d.to_vec() }).collect::<Vec<_>>())
     }
     fn fill(d: &Path) -> Vec<u8> {
         let mut l = Log::create(d, 1).unwrap();

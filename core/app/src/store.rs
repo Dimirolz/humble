@@ -27,7 +27,7 @@ pub struct NewRec {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Rule {
     Keep,
-    /// a counter: equal records may be stored as one with their sum in `n`
+    /// a counter: a JSON list that ends in 1. Equal ones may be stored as one that ends in their number (`summed`)
     Count,
     /// says nothing new, and may be left out, if the last record with this key had the same data
     Last(String),
@@ -37,8 +37,13 @@ pub enum Rule {
 pub struct Rec {
     pub id: i64,
     pub kind: u8,
-    pub n: u32,
     pub data: Vec<u8>,
+}
+/// `n` equal counters as one
+pub fn summed(data: &[u8], n: u32) -> Vec<u8> {
+    let mut v = data.strip_suffix(b"1]").expect("a counter ends in 1").to_vec();
+    v.extend_from_slice(format!("{n}]").as_bytes());
+    v
 }
 
 /// One storage operation. Those of one batch do not depend on each other and may run in any order or at once.
