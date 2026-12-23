@@ -22,6 +22,10 @@ struct Lists {
     before: &'static str,
     after: &'static str,
     entries: Vec<Entry>,
+    /// the patterns that start with two given bytes: (entry, pattern in it)
+    pairs: HashMap<[u8; 2], Vec<(usize, usize)>>,
+    /// the patterns to try on every name: regular expressions, and any of a single byte
+    always: Vec<(usize, usize)>,
     signers: HashMap<&'static str, &'static str>,
     labels: HashMap<&'static str, &'static str>,
 }
@@ -29,7 +33,7 @@ struct Lists {
 fn lists() -> &'static Lists {
     static L: OnceLock<Lists> = OnceLock::new();
     L.get_or_init(|| {
-        let mut l = Lists { before: " \t;(,+", after: "/ \t;),", entries: vec![], signers: HashMap::new(), labels: HashMap::new() };
+        let mut l = Lists { before: " \t;(,+", after: "/ \t;),", entries: vec![], pairs: HashMap::new(), always: vec![], signers: HashMap::new(), labels: HashMap::new() };
         for line in LISTS.lines() {
             let f: Vec<&'static str> = line.split('\u{2}').collect();
             match (f[0], &f[1..]) {
@@ -44,6 +48,14 @@ fn lists() -> &'static Lists {
                     pats: pats.split('\u{1}').map(|p| (p.as_bytes()[0], &p[1..])).collect(),
                 }),
                 _ => {}
+            }
+        }
+        for (i, e) in l.entries.iter().enumerate() {
+            for (k, (m, t)) in e.pats.iter().enumerate() {
+                match t.as_bytes() {
+                    [a, b, ..] if *m != b'r' => l.pairs.entry([*a, *b]).or_default().push((i, k)),
+                    _ => l.always.push((i, k)),
+                }
             }
         }
         l
@@ -126,15 +138,21 @@ fn name_of(ua: &str) -> Option<&'static Entry> {
         return None;
     }
     let l = lists();
-    // a quick test first: a pattern whose first two bytes are nowhere in the name cannot match
-    let mut pairs = [0u64; 1024];
-    let bit = |b: &[u8]| (b[0] as usize) << 8 | b[1] as usize;
-    ua.as_bytes().windows(2).for_each(|b| pairs[bit(b) >> 6] |= 1 << (bit(b) & 63));
-    let may = |t: &[u8]| t.len() < 2 || pairs[bit(t) >> 6] >> (bit(t) & 63) & 1 == 1;
+    // Which patterns are in the name at all? Asked from the name's side: at each place only those that start with its two
+    // bytes. Going through all 760 patterns for every page view took longer than parsing it.
+    let mut may = l.always.clone();
+    for (at, b) in ua.as_bytes().windows(2).enumerate() {
+        if let Some(v) = l.pairs.get(b) {
+            may.extend(v.iter().filter(|(e, p)| ua.as_bytes()[at..].starts_with(l.entries[*e].pats[*p].1.as_bytes())));
+        }
+    }
+    may.sort_unstable();
+    may.dedup();
     let mut hits: Vec<(&'static Entry, (usize, usize))> = Vec::new();
-    for e in &l.entries {
+    for one in may.chunk_by(|a, b| a.0 == b.0) {
+        let e = &l.entries[one[0].0];
         let mut best: Option<(usize, usize)> = None;
-        for (m, t) in e.pats.iter().filter(|(m, t)| *m == b'r' || may(t.as_bytes())) {
+        for (m, t) in one.iter().map(|x| &e.pats[x.1]) {
             if let Some(s) = find(*m, t, ua, l) {
                 if best.is_none_or(|b| s.1 - s.0 > b.1 - b.0) {
                     best = Some(s);
