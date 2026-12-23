@@ -30,10 +30,9 @@ pub struct Url<'a> {
 }
 
 fn find(h: &[u8], n: &[u8]) -> Option<usize> {
-    if n.is_empty() {
-        return Some(0);
-    }
-    h.windows(n.len()).position(|w| w == n)
+    let Some(&first) = n.first() else { return Some(0) };
+    // the first byte alone rules out nearly every place, without a call to compare
+    h.windows(n.len()).position(|w| w[0] == first && w == n)
 }
 
 fn find_any(h: &[u8], set: &[u8]) -> Option<usize> {
@@ -201,6 +200,16 @@ const BOT_NEEDLES: [&[u8]; 30] = [
     b"axios", b"node", b"undici", b"externalhit", b"chatgpt", b"claude", b"perplexity", b"anthropic", b"pagespeed",
 ];
 
+/// first byte -> the needles that start with it, one bit each
+const BOT_FIRST: [u32; 256] = {
+    let (mut t, mut i) = ([0; 256], 0);
+    while i < BOT_NEEDLES.len() {
+        t[BOT_NEEDLES[i][0] as usize] |= 1 << i;
+        i += 1;
+    }
+    t
+};
+
 /// A bot by its UA: empty, without a browser's "Mozilla/" (or old Opera's "Opera/") prefix, or with a
 /// needle. Needles are matched in the first 512 bytes, case-insensitively.
 pub fn is_bot(ua: &[u8]) -> bool {
@@ -212,7 +221,18 @@ pub fn is_bot(ua: &[u8]) -> bool {
     for (b, c) in buf.iter_mut().zip(&ua[..n]) {
         *b = c.to_ascii_lowercase();
     }
-    BOT_NEEDLES.iter().any(|nd| find(&buf[..n], nd).is_some())
+    let low = &buf[..n];
+    // one pass over the UA instead of one per needle: at each place only the needles with its first byte
+    low.iter().enumerate().any(|(i, &c)| {
+        let mut m = BOT_FIRST[c as usize];
+        while m != 0 {
+            if low[i..].starts_with(BOT_NEEDLES[m.trailing_zeros() as usize]) {
+                return true;
+            }
+            m &= m - 1;
+        }
+        false
+    })
 }
 
 /// URL hygiene for the stored path: percent-decoded, trailing slashes merged ("/post/" = "/post";
