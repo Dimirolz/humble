@@ -19,10 +19,13 @@ export async function start(port, o = {}) {
     mkdirSync(join(dir, "sites"), { recursive: true });
     writeFileSync(join(dir, "config.json"), JSON.stringify(config(o)));
   }
+  if (await fetch(`http://127.0.0.1:${port}/`).then(() => true, () => false)) throw new Error(`port ${port} is taken: is a server of an earlier run still there?`);
   const child = spawn(o.bin ?? BIN, ["serve", "--data", dir, "--listen", `127.0.0.1:${port}`, ...(o.args ?? [])], { env: { ...process.env, HUMBLE_TEST_MODE: o.test === false ? "0" : "1", ...o.env }, stdio: ["ignore", "pipe", "pipe"] });
   let out = "";
   child.stdout.on("data", (d) => (out += d)), child.stderr.on("data", (d) => (out += d));
   const exit = new Promise((r) => child.on("exit", (code, sig) => r(sig ?? code)));
+  const stop = () => child.kill("SIGKILL"); // a test that fails leaves no server behind
+  process.once("exit", stop), exit.then(() => process.off("exit", stop));
   let done = false;
   exit.then(() => (done = true));
   const url = `http://127.0.0.1:${port}/_a`;
