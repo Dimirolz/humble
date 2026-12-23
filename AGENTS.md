@@ -28,6 +28,10 @@ Wasm, a SolidJS dashboard, a small tracker and an npm installer.
 - `docs/`: `INSTALL.md` (installer, config, keys, URLs), `API.md` (the dashboard API).
 
 ## Checks
+Use Node 22.19 or newer. From a fresh clone run `npm ci`. The built core is included, so Rust is needed only to
+change it. `npm run pack` produces `cli/humble-analytics-<version>.tgz`. To try the installer from a checkout
+run `node cli/humble.mjs init --local --dir /tmp/try`.
+
 `npm run build` first, then `npm run typecheck` and `npm test`. `node test/test.mjs <suite>` runs one suite;
 `CHROME=/path/to/chrome` adds `key-form`. After a change in `core/`: `npm run test:core`, `npm run build:core`, `npm test`.
 

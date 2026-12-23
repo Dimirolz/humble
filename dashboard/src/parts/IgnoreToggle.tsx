@@ -23,7 +23,12 @@ export function IgnoreToggle(p: { site?: string }) {
     setOn(read());
   };
   return (
-    <Show when={here()} fallback={<p class="ignore">To skip your own visits, run <code>localStorage.humble_ignore = 1</code> in the console on {p.site}.</p>}>
+    <Show when={here()} fallback={
+      <details class="ignore">
+        <summary>Skip my own visits</summary>
+        On {p.site}, run <code>localStorage.humble_ignore = 1</code> in the browser console.
+      </details>
+    }>
       <div class="words ignore" role="group" aria-label="Your visits">
         <button type="button" aria-pressed={on()} onClick={flip}
           title={on() ? "Visits from this browser are not counted. Click to count them again" : "Stop counting visits from this browser"}>

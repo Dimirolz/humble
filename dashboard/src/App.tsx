@@ -63,6 +63,19 @@ const pad = (n: number) => String(n).padStart(2, "0");
 interface Card { tab: number; sub: number; shown: Dim }
 interface Sheet { dim: Dim; channel?: string; title: string; total: number; opener: HTMLElement }
 
+function footerDates(r: Overview["range"], all: boolean) {
+  const years = (all ? r.from : r.prevFrom).slice(0, 4) !== r.to.slice(0, 4)
+    || r.to.slice(0, 4) !== String(new Date().getFullYear());
+  function span(from: string, to: string) {
+    const end = dateLabel(to, years);
+    if (from === to) return end;
+    if (from.slice(0, 7) === to.slice(0, 7)) return `${Number(from.slice(-2))}–${end}`;
+    return `${dateLabel(from, from.slice(0, 4) !== to.slice(0, 4))} – ${end}`;
+  }
+  const current = span(r.from, r.to);
+  return all ? current : `${current}, compared with ${span(r.prevFrom, r.prevTo)}${r.partial ? " (same time of day)" : ""}`;
+}
+
 export function App() {
   const init = fromUrl();
   const [q, setQ] = createSignal<Query>(init.q);
@@ -378,13 +391,19 @@ export function App() {
       </Show>
       <footer class="foot">
         <Show when={ov.v && !locked()}>
-          <p>{shown().cur}: {ov.v!.range.from} to {ov.v!.range.to}{ov.p === "all" ? "" : `, compared with ${ov.v!.range.prevFrom} to ${ov.v!.range.prevTo}${ov.v!.range.partial ? " (same time of day)" : ""}`}. Times in {ov.v!.range.tz}.</p>
-          <p class="dl">Download this view: <button type="button" data-export="view-csv" onClick={() => saveView("csv")}>CSV</button> <button type="button" data-export="view-json" onClick={() => saveView("json")}>JSON</button></p>
+          <div class="foot-row">
+            <p>{footerDates(ov.v!.range, ov.p === "all")} · <span>{ov.v!.range.tz}</span></p>
+            <div class="dl" role="group" aria-label="Download this view">
+              <button type="button" data-export="view-csv" onClick={() => saveView("csv")}>CSV</button>
+              <button type="button" data-export="view-json" onClick={() => saveView("json")}>JSON</button>
+            </div>
+          </div>
         </Show>
-        <p>humble counts visits without cookies. Channels count a reader once per channel a day, so they can add up to more than the visitors.</p>
-        <IgnoreToggle site={cfg()?.site} />
-        <div class="words theme" role="group" aria-label="Theme">
-          <For each={THEMES}>{(t) => <button type="button" data-theme={t} aria-pressed={theme() === t} onClick={() => pickTheme(t)}>{t[0].toUpperCase() + t.slice(1)}</button>}</For>
+        <div class="foot-row">
+          <IgnoreToggle site={cfg()?.site} />
+          <div class="words theme" role="group" aria-label="Theme">
+            <For each={THEMES}>{(t) => <button type="button" data-theme={t} aria-pressed={theme() === t} onClick={() => pickTheme(t)}>{t[0].toUpperCase() + t.slice(1)}</button>}</For>
+          </div>
         </div>
       </footer>
     </div>

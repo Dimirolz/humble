@@ -4,6 +4,19 @@ The reference behind the README: what the installer does, the config file, the k
 rely on. The code: `cli/humble.mjs` (installer), `src/core/mcp.ts` (MCP), `src/adapters/cloudflare/agent.ts` (keys),
 `dashboard/src/parts/FirstRun.tsx` (the first-run screen).
 
+## Quick start
+
+- **Try it locally.** In your blog repo, outside the published files, run `npx humble-analytics init --local`.
+  No Cloudflare account needed. Don't publish the local script. Stop with `npx humble-analytics stop`.
+  Going live with `npx humble-analytics init --deploy` starts with **no visits**. Local data stays on your computer.
+  The installer updates scripts it added. Replace any you added by hand before publishing.
+- **Add a site.** Run `npx humble-analytics add-site other-blog.com` in the same folder.
+- **Share the dashboard.** `npx humble-analytics init --public` opens totals, lists and public notes for
+  **every site** in this install to everyone. Individual visits stay private. Use
+  `npx humble-analytics init --public=false` to make it private again. Never share the owner link.
+- **Manage agent keys.** Run `npx humble-analytics token list`, then `npx humble-analytics token revoke <id>`
+  to disable one. Keep the output of `connect --print` and `init --json` private. Both include secrets.
+
 ## Shape
 - humble runs in the **owner's own account**. There are no user accounts and no humble-hosted service.
 - **One install counts many sites.** The sites share one Worker, one owner key and one MCP endpoint.
@@ -79,7 +92,7 @@ scope differs). The keys.json field and the init JSON field keep the name `read`
 | URL | what | auth |
 |---|---|---|
 | `<base>` | the dashboard (`?site=` picks a site; default: the site whose domain it is on, else the first) | owner key or read token (none if `public`) |
-| `<base>script.js` | the tracker (0.7 KB gz) | none |
+| `<base>script.js` | the tracker (825 bytes gzipped) | none |
 | `<base>links.js` | outbound/download clicks, loaded by the tracker only with `data-outbound` / `data-files` (0.5 KB gz) | none |
 | `<base>api/event` | ingest (POST from the tracker) | none |
 | `<base>api/v1/config\|sites\|overview\|list\|realtime` | the dashboard API, aggregates only (docs/API.md) | owner or any token (none if `public`) |
