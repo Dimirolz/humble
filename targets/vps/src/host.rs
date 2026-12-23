@@ -2,22 +2,23 @@
 //! a request, and the background work.
 use crate::config::{self, Config};
 use crate::geo::{bot_network, Geo};
-use crate::http::{Body, Resp};
-use crate::store::Disk;
+use crate::http::{App, Body, Resp};
+use crate::store::{Disk, Failed, Later};
 use crate::time::now_us;
 use crate::{files, js};
 use hbapp::crew::Crew;
 use hbapp::env::{Cache, Env, Tuning, Words};
 use hbapp::http::{Client, Req};
 use hbapp::site::Site;
-use hbapp::store::Job;
+use hbapp::store::{Job, Store};
 use hbapp::Res;
 use std::collections::BTreeSet;
 use std::net::IpAddr;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Condvar, Mutex, RwLock};
+use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore, SemaphorePermit};
 
 /// parsed tables, filtered days, the last raw files
 const CACHE: usize = 16 << 20;
@@ -51,39 +52,25 @@ pub struct Host {
 
 /// At most one thread per core works on questions, however many are asked: more would only cost memory. A question that
 /// is worth several takes the cores nobody uses at that moment, and none if there are none. Page views come first: each
-/// one being taken counts as a core in use.
+/// one being worked on counts as a core in use. One that waits for the disk uses none.
 struct Gate {
-    free: Mutex<usize>,
+    free: Arc<Semaphore>,
     views: AtomicUsize,
-    news: Condvar,
 }
-struct Pass<'a>(&'a Gate);
 struct View<'a>(&'a Gate);
 impl Gate {
     fn new(cores: usize) -> Gate {
-        Gate { free: Mutex::new(cores), views: AtomicUsize::new(0), news: Condvar::new() }
+        Gate { free: Arc::new(Semaphore::new(cores)), views: AtomicUsize::new(0) }
     }
-    fn pass(&self) -> Pass<'_> {
-        *self.news.wait_while(self.free.lock().unwrap(), |n| *n == 0).unwrap() -= 1;
-        Pass(self)
+    fn unused(&self) -> usize {
+        self.free.available_permits().saturating_sub(self.views.load(Ordering::Relaxed))
     }
-    fn free_pass(&self) -> Option<Pass<'_>> {
-        let mut n = self.free.lock().unwrap();
-        if *n <= self.views.load(Ordering::Relaxed) {
-            return None;
-        }
-        *n -= 1;
-        Some(Pass(self))
+    fn helper(&self) -> Option<SemaphorePermit<'_>> {
+        if self.unused() > 0 { self.free.try_acquire().ok() } else { None }
     }
     fn view(&self) -> View<'_> {
         self.views.fetch_add(1, Ordering::Relaxed);
         View(self)
-    }
-}
-impl Drop for Pass<'_> {
-    fn drop(&mut self) {
-        *self.0.free.lock().unwrap() += 1;
-        self.0.news.notify_one();
     }
 }
 impl Drop for View<'_> {
@@ -93,11 +80,11 @@ impl Drop for View<'_> {
 }
 impl Crew for Gate {
     fn size(&self) -> usize {
-        1 + self.free.lock().unwrap().saturating_sub(self.views.load(Ordering::Relaxed))
+        1 + self.unused()
     }
     fn all(&self, most: usize, work: &(dyn Fn() + Sync)) {
         std::thread::scope(|s| {
-            for pass in (1..most).map_while(|_| self.free_pass()) {
+            for pass in (1..most).map_while(|_| self.helper()) {
                 // no thread to be had: the others do its part
                 let _ = std::thread::Builder::new().name("helper".into()).stack_size(1 << 20).spawn_scoped(s, move || {
                     let _pass = pass;
@@ -106,6 +93,34 @@ impl Crew for Gate {
             }
             work()
         })
+    }
+}
+
+impl App for Host {
+    fn is_view(&self, req: &Req) -> bool {
+        req.method == "POST" && req.route() == "/api/event"
+    }
+    async fn view(&self, req: &mut Req, peer: IpAddr) -> Resp {
+        let (r, ticket) = {
+            let _busy = self.gate.view();
+            let d = Later(&self.disk, None.into());
+            (self.handle(req, peer, &d), d.1.into_inner())
+        };
+        match ticket {
+            Some(t) => match t.wait().await {
+                Ok(()) => r,
+                Err(e) => self.handle(req, peer, &Failed(&self.disk, e.clone())),
+            },
+            None => r,
+        }
+    }
+    async fn permit(&self, req: &Req) -> Option<OwnedSemaphorePermit> {
+        let path = req.route();
+        let heavy = path.starts_with("/api/v1/") || matches!(path, "/api/mcp" | "/api/query" | "/api/realtime");
+        if heavy { self.gate.free.clone().acquire_owned().await.ok() } else { None }
+    }
+    fn answer(&self, req: &mut Req, peer: IpAddr) -> Resp {
+        self.handle(req, peer, &self.disk)
     }
 }
 
@@ -155,8 +170,8 @@ impl Host {
 
     // ------------------------------------------------------------------------------------------ requests
 
-    pub fn handle(&self, req: &mut Req, peer: IpAddr) -> Resp {
-        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.route(req, peer)));
+    fn handle(&self, req: &mut Req, peer: IpAddr, disk: &dyn Store) -> Resp {
+        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.route(req, peer, disk)));
         r.unwrap_or_else(|_| {
             if self.disk.poisoned() || self.steps.is_poisoned() || self.cfg.is_poisoned() {
                 eprintln!("stopping after the error above; the next start reads everything from the disk");
@@ -165,7 +180,7 @@ impl Host {
             Resp::new(500, b"{\"error\":\"internal error\"}".to_vec()).with("content-type", "application/json")
         })
     }
-    fn route(&self, req: &mut Req, peer: IpAddr) -> Resp {
+    fn route(&self, req: &mut Req, peer: IpAddr, disk: &dyn Store) -> Resp {
         let cfg = self.cfg.read().unwrap().clone();
         if matches!(&req.path[..], "/" | "/_a") {
             let q = if req.query.is_empty() { String::new() } else { format!("?{}", req.query) };
@@ -178,16 +193,13 @@ impl Host {
         let trusted = cfg.trusted(peer);
         let proto = req.header("x-forwarded-proto").filter(|p| trusted && matches!(*p, "http" | "https")).unwrap_or("http");
         req.origin = format!("{proto}://{}", req.header("host").unwrap_or(&cfg.core.sites[0]));
-        let mut _view = None;
         if path == "/api/event" && req.method == "POST" {
-            _view = Some(self.gate.view());
             req.client = self.client(&cfg, req, peer, trusted);
         }
         let _one = (path == "/api/compact").then(|| self.steps.lock().unwrap());
-        let _pass = (path.starts_with("/api/v1/") || matches!(&path[..], "/api/mcp" | "/api/query" | "/api/realtime")).then(|| self.gate.pass());
         let mut e = env(&cfg.core, &self.cache);
         (e.test, e.tuning, e.crew) = (self.test, self.tuning, &self.gate);
-        let r = hbapp::api::handle(&e, req).drive(&self.disk);
+        let r = hbapp::api::handle(&e, req).drive(disk);
         if self.test && path == "/api/test/pause" && r.status == 200 {
             let host = req.param("site").unwrap_or_else(|| cfg.core.sites[0].clone());
             let mut p = self.paused.lock().unwrap();
@@ -319,15 +331,15 @@ mod tests {
             });
             n.into_inner()
         };
-        let one = g.pass();
+        let one = g.helper().unwrap();
         assert_eq!((threads(1), threads(3), threads(9), g.size()), (1, 3, 4, 4));
-        let two = g.pass();
+        let two = g.helper().unwrap();
         assert_eq!(threads(9), 3);
         let views: Vec<_> = (0..2).map(|_| g.view()).collect();
         assert_eq!((threads(9), g.size()), (1, 1));
         drop((two, views));
         assert_eq!(threads(9), 4);
         drop(one);
-        assert_eq!(*g.free.lock().unwrap(), 4);
+        assert_eq!(g.free.available_permits(), 4);
     }
 }

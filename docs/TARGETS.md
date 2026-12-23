@@ -33,7 +33,8 @@ memories, one operation at a time in random order, errors and stopped instances.
 
 What only one process can do belongs to its target: the VPS keeps the log's tail in memory, writes all waiting views with one
 fsync, and counts equal bot hits as one record. It also lends a question the cores nobody else is using, and never more:
-`Gate` in `targets/vps/src/host.rs` hands out as many passes as there are cores.
+`Gate` in `targets/vps/src/host.rs` hands out as many passes as there are cores, and a page view being worked on counts as
+one in use. A view that waits for the disk holds neither a core nor a thread.
 
 ## A Postgres target for stateless functions
 Not built. It would need:

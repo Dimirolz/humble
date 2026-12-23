@@ -1,10 +1,16 @@
-//! A small HTTP/1.1 server: one thread per connection. The blog's web server stands in front of it (TLS, HTTP/2).
+//! A small HTTP/1.1 server on tokio: one task per connection. The blog's web server stands in front of it (TLS, HTTP/2).
 use hbapp::http::Req;
-use std::io::{self, Read, Write};
-use std::net::{IpAddr, SocketAddr, TcpListener, TcpStream};
+use std::future::Future;
+use std::io;
+use std::net::{IpAddr, SocketAddr};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use tokio::io::AsyncWriteExt;
+use tokio::net::{TcpListener, TcpStream};
+use tokio::runtime::Builder;
+use tokio::sync::OwnedSemaphorePermit;
+use tokio::time::{sleep, timeout, timeout_at, Instant};
 
 const MAX_CONNS: usize = 512;
 const MAX_HEAD: usize = 32 << 10;
@@ -49,34 +55,45 @@ fn reason(s: u16) -> &'static str {
     }
 }
 
-/// Serves until the process ends.
-pub fn serve(addr: SocketAddr, h: impl Fn(&mut Req, IpAddr) -> Resp + Send + Sync + 'static) -> Result<(), String> {
-    let l = TcpListener::bind(addr).map_err(|e| format!("cannot listen on {addr}: {e}"))?;
-    println!("listening on http://{addr}");
-    let (h, open) = (Arc::new(h), Arc::new(AtomicUsize::new(0)));
-    for s in l.incoming() {
-        let Ok(mut s) = s else {
-            std::thread::sleep(Duration::from_millis(20)); // out of file descriptors: do not spin
+/// What a request needs from the program behind this server.
+pub trait App: Send + Sync + 'static {
+    /// a page view: a few µs of work, then a wait for the disk that holds no thread
+    fn view(&self, req: &mut Req, peer: IpAddr) -> impl Future<Output = Resp> + Send;
+    fn is_view(&self, req: &Req) -> bool;
+    /// anything else may read files or compute for long: it runs on a thread for blocking work, once it has its permit
+    fn permit(&self, req: &Req) -> impl Future<Output = Option<OwnedSemaphorePermit>> + Send;
+    fn answer(&self, req: &mut Req, peer: IpAddr) -> Resp;
+}
+
+/// Serves until the process ends, with one worker thread per core.
+pub fn serve(addr: SocketAddr, h: Arc<impl App>) -> Result<(), String> {
+    // the core parses and merges on these stacks
+    let run = Builder::new_multi_thread().enable_all().thread_stack_size(1 << 20).build().map_err(|e| e.to_string())?;
+    run.block_on(async {
+        let l = TcpListener::bind(addr).await.map_err(|e| format!("cannot listen on {addr}: {e}"))?;
+        println!("listening on http://{addr}");
+        // the future of block_on is not on a worker, a spawned one is
+        tokio::spawn(accept(l, h)).await.map_err(|e| e.to_string())
+    })
+}
+async fn accept(l: TcpListener, h: Arc<impl App>) {
+    let open = Arc::new(AtomicUsize::new(0));
+    loop {
+        let Ok((mut s, _)) = l.accept().await else {
+            sleep(Duration::from_millis(20)).await; // out of file descriptors: do not spin
             continue;
         };
         if open.load(Ordering::Relaxed) >= MAX_CONNS {
-            let _ = s.set_write_timeout(Some(Duration::from_millis(100)));
-            let _ = s.write_all(b"HTTP/1.1 503 Service Unavailable\r\nconnection: close\r\ncontent-length: 0\r\n\r\n");
+            tokio::spawn(async move { timeout(Duration::from_millis(100), s.write_all(b"HTTP/1.1 503 Service Unavailable\r\nconnection: close\r\ncontent-length: 0\r\n\r\n")).await });
             continue;
         }
         open.fetch_add(1, Ordering::Relaxed);
-        let guard = Guard(open.clone());
-        let h = h.clone();
-        // the core parses and merges on this stack
-        let r = std::thread::Builder::new().stack_size(1 << 20).spawn(move || {
-            let _ = conn(s, &*h, &guard.0);
+        let (h, guard) = (h.clone(), Guard(open.clone()));
+        tokio::spawn(async move {
+            let _ = conn(s, &h, &guard.0).await;
             drop(guard);
         });
-        if let Err(e) = r {
-            eprintln!("cannot start a thread: {e}");
-        }
     }
-    Ok(())
 }
 struct Guard(Arc<AtomicUsize>);
 impl Drop for Guard {
@@ -86,36 +103,52 @@ impl Drop for Guard {
 }
 
 /// reads more bytes, at most until `end`
-fn more(s: &mut TcpStream, buf: &mut Vec<u8>, end: Instant) -> io::Result<usize> {
-    let left = end.saturating_duration_since(Instant::now());
-    if left.is_zero() {
-        return Err(io::ErrorKind::TimedOut.into());
+async fn more(s: &TcpStream, buf: &mut Vec<u8>, end: Instant) -> io::Result<usize> {
+    loop {
+        timeout_at(end, s.readable()).await.map_err(|_| io::ErrorKind::TimedOut)??;
+        // no await while it lives, so a waiting connection does not keep these 8 KB
+        let mut b = [0; 8192];
+        match s.try_read(&mut b) {
+            Ok(n) => {
+                buf.extend_from_slice(&b[..n]);
+                return Ok(n);
+            }
+            Err(e) if e.kind() == io::ErrorKind::WouldBlock => {}
+            Err(e) => return Err(e),
+        }
     }
-    s.set_read_timeout(Some(left))?;
-    let mut b = [0; 8192];
-    let n = s.read(&mut b)?;
-    buf.extend_from_slice(&b[..n]);
-    Ok(n)
+}
+async fn send(s: &mut TcpStream, b: &[u8]) -> io::Result<()> {
+    timeout(Duration::from_secs(30), s.write_all(b)).await?
 }
 
-fn conn(mut s: TcpStream, h: &(dyn Fn(&mut Req, IpAddr) -> Resp + Sync), open: &AtomicUsize) -> io::Result<()> {
+async fn conn<A: App>(mut s: TcpStream, h: &Arc<A>, open: &AtomicUsize) -> io::Result<()> {
     s.set_nodelay(true)?;
-    s.set_write_timeout(Some(Duration::from_secs(30)))?;
     let peer = s.peer_addr()?.ip().to_canonical();
     let mut buf: Vec<u8> = Vec::new();
     loop {
-        let (mut req, keep) = match read(&mut s, &mut buf) {
+        let (mut req, keep) = match read(&mut s, &mut buf).await {
             Ok(Some(r)) => r,
             Ok(None) => return Ok(()),
             Err(Ok(status)) => {
-                let _ = write(&mut s, None, Resp::new(status, reason(status).as_bytes().to_vec()), false);
+                let _ = send(&mut s, &render(None, Resp::new(status, reason(status).as_bytes().to_vec()), false)).await;
                 return Ok(());
             }
             Err(Err(e)) => return Err(e),
         };
         let keep = keep && open.load(Ordering::Relaxed) < MAX_CONNS / 2;
-        let r = h(&mut req, peer);
-        write(&mut s, Some(&req), r, keep)?;
+        let out = if h.is_view(&req) {
+            let r = h.view(&mut req, peer).await;
+            render(Some(&req), r, keep)
+        } else {
+            let (h, permit) = (h.clone(), h.permit(&req).await);
+            tokio::task::spawn_blocking(move || {
+                let r = h.answer(&mut req, peer);
+                drop(permit);
+                render(Some(&req), r, keep)
+            }).await?
+        };
+        send(&mut s, &out).await?;
         if !keep {
             return Ok(());
         }
@@ -124,7 +157,7 @@ fn conn(mut s: TcpStream, h: &(dyn Fn(&mut Req, IpAddr) -> Resp + Sync), open: &
 
 type ReadErr = Result<u16, io::Error>;
 /// The next request and whether the connection may stay open; None: the client left. Err(Ok(status)): refuse and close.
-fn read(s: &mut TcpStream, buf: &mut Vec<u8>) -> Result<Option<(Req, bool)>, ReadErr> {
+async fn read(s: &mut TcpStream, buf: &mut Vec<u8>) -> Result<Option<(Req, bool)>, ReadErr> {
     let start = Instant::now();
     let mut end = if buf.is_empty() { start + IDLE } else { start + HEAD_TIME };
     let (mut req, len, chunked, keep, wait100, used) = loop {
@@ -161,7 +194,7 @@ fn read(s: &mut TcpStream, buf: &mut Vec<u8>) -> Result<Option<(Req, bool)>, Rea
             }
         }
         let fresh = buf.is_empty();
-        match more(s, buf, end) {
+        match more(s, buf, end).await {
             Ok(0) => return Ok(None),
             Ok(_) if fresh => end = Instant::now() + HEAD_TIME,
             Ok(_) => {}
@@ -174,10 +207,11 @@ fn read(s: &mut TcpStream, buf: &mut Vec<u8>) -> Result<Option<(Req, bool)>, Rea
         return Err(Ok(413));
     }
     if wait100 && (len > 0 || chunked) && buf.is_empty() {
-        s.write_all(b"HTTP/1.1 100 Continue\r\n\r\n").map_err(Err)?;
+        send(s, b"HTTP/1.1 100 Continue\r\n\r\n").await.map_err(Err)?;
     }
     let end = Instant::now() + BODY_TIME;
-    let mut fill = |buf: &mut Vec<u8>| match more(s, buf, end) {
+    let s = &*s;
+    let fill = async |buf: &mut Vec<u8>| match more(s, buf, end).await {
         Ok(0) => Err(Ok(400)),
         Ok(_) => Ok(()),
         Err(e) if matches!(e.kind(), io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock) => Err(Ok(408)),
@@ -185,7 +219,7 @@ fn read(s: &mut TcpStream, buf: &mut Vec<u8>) -> Result<Option<(Req, bool)>, Rea
     };
     if !chunked {
         while buf.len() < len {
-            fill(buf)?;
+            fill(buf).await?;
         }
         req.body = buf.drain(..len).collect();
         return Ok(Some((req, keep)));
@@ -194,7 +228,7 @@ fn read(s: &mut TcpStream, buf: &mut Vec<u8>) -> Result<Option<(Req, bool)>, Rea
         let (n, size) = loop {
             match httparse::parse_chunk_size(buf) {
                 Ok(httparse::Status::Complete(x)) => break x,
-                Ok(httparse::Status::Partial) if buf.len() < 1024 => fill(buf)?,
+                Ok(httparse::Status::Partial) if buf.len() < 1024 => fill(buf).await?,
                 _ => return Err(Ok(400)),
             }
         };
@@ -203,7 +237,7 @@ fn read(s: &mut TcpStream, buf: &mut Vec<u8>) -> Result<Option<(Req, bool)>, Rea
         }
         let size = size as usize;
         while buf.len() < n + size + 2 {
-            fill(buf)?;
+            fill(buf).await?;
         }
         if &buf[n + size..n + size + 2] != b"\r\n" {
             // after the last chunk trailers may follow; nobody sends them here
@@ -217,7 +251,7 @@ fn read(s: &mut TcpStream, buf: &mut Vec<u8>) -> Result<Option<(Req, bool)>, Rea
     }
 }
 
-fn write(s: &mut TcpStream, req: Option<&Req>, r: Resp, keep: bool) -> io::Result<()> {
+fn render(req: Option<&Req>, r: Resp, keep: bool) -> Vec<u8> {
     let takes_gz = req.is_some_and(|q| q.header_list("accept-encoding").split(',').any(|e| {
         let mut p = e.split(';');
         p.next().map(str::trim) == Some("gzip") && p.next().is_none_or(|q| q.trim().strip_prefix("q=").and_then(|q| q.parse::<f32>().ok()).is_none_or(|q| q > 0.0))
@@ -259,7 +293,7 @@ fn write(s: &mut TcpStream, req: Option<&Req>, r: Resp, keep: bool) -> io::Resul
     if !req.is_some_and(|q| q.method == "HEAD") && !matches!(r.status, 204 | 304) {
         o.extend_from_slice(body);
     }
-    s.write_all(&o)
+    o
 }
 /// an embedded file (gzip without optional header fields, from gen.mjs)
 fn gunzip(z: &[u8]) -> Vec<u8> {

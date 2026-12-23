@@ -15,12 +15,16 @@ use crate::time::now_us;
 use hbapp::site::Manifest;
 use hbapp::store::{summed, Entry, NewRec, Op, Rec, Replies, Reply, Rule, Snapshot, Store, Ver};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::cell::RefCell;
 use std::fs::{self, File};
+use std::future::Future;
 use std::io;
 use std::os::unix::fs::{FileExt, MetadataExt};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Condvar, Mutex, OnceLock, RwLock};
+use std::sync::{Arc, Condvar, Mutex, RwLock};
+use std::task::{Context, Poll, Wake, Waker};
 use std::time::{Duration, Instant};
+use tokio::sync::SetOnce;
 
 /// records nobody waits for are written after this long, unless others take them along
 const SOON: Duration = Duration::from_secs(1);
@@ -32,7 +36,24 @@ fn ver(b: &[u8]) -> Ver {
 }
 
 /// answers "is it on the disk" for everybody whose records went into one write
-type Ticket = OnceLock<Result<(), String>>;
+pub type Ticket = SetOnce<Result<(), String>>;
+
+/// waits for a future on a thread that may block
+fn block_on<T>(f: impl Future<Output = T>) -> T {
+    struct Unpark(std::thread::Thread);
+    impl Wake for Unpark {
+        fn wake(self: Arc<Self>) {
+            self.0.unpark();
+        }
+    }
+    let (mut f, w) = (std::pin::pin!(f), Waker::from(Arc::new(Unpark(std::thread::current()))));
+    loop {
+        match f.as_mut().poll(&mut Context::from_waker(&w)) {
+            Poll::Ready(t) => return t,
+            Poll::Pending => std::thread::park(),
+        }
+    }
+}
 #[derive(Default)]
 struct Queue {
     recs: Vec<NewRec>,
@@ -177,7 +198,8 @@ impl Site {
         m.tail.extend(recs.into_iter().map(Arc::new));
         Ok(())
     }
-    fn append(&self, recs: Vec<NewRec>, wait: bool) -> Result<(), String> {
+    /// Hands the records to the writer; the ticket tells when they are on the disk.
+    fn enqueue(&self, recs: Vec<NewRec>, wait: bool) -> Arc<Ticket> {
         let (t, news) = {
             let q = &mut self.mem.lock().unwrap().q;
             q.recs.extend(recs);
@@ -190,10 +212,11 @@ impl Site {
         if news {
             self.wake.notify_one();
         }
-        if !wait {
-            return Ok(());
-        }
-        t.wait().clone()
+        t
+    }
+    fn append(&self, recs: Vec<NewRec>, wait: bool) -> Result<(), String> {
+        let t = self.enqueue(recs, wait);
+        if wait { block_on(t.wait()).clone() } else { Ok(()) }
     }
     fn snapshot(&self) -> Snapshot {
         // what was accepted without waiting counts too
@@ -373,6 +396,28 @@ impl Store for Disk {
             puts.into_iter().for_each(|i| out[i] = Err(e.to_string()));
         }
         out
+    }
+}
+
+/// The disk for a page view on an async task: says "stored" at once and leaves the ticket, so that the answer is ready
+/// but must not be sent before the ticket says so too.
+pub struct Later<'a>(pub &'a Disk, pub RefCell<Option<Arc<Ticket>>>);
+impl Store for Later<'_> {
+    fn run(&self, mut ops: Vec<Op>) -> Replies {
+        if let [Op::Append { site, recs, durable: true }] = &mut ops[..] {
+            return vec![self.0.site(site).map(|s| {
+                *self.1.borrow_mut() = Some(s.enqueue(std::mem::take(recs), true));
+                Reply::Done
+            })];
+        }
+        self.0.run(ops)
+    }
+}
+/// The disk after a write that failed: for the answer to the view that was in it.
+pub struct Failed<'a>(pub &'a Disk, pub String);
+impl Store for Failed<'_> {
+    fn run(&self, ops: Vec<Op>) -> Replies {
+        if matches!(ops[..], [Op::Append { .. }]) { vec![Err(self.1.clone())] } else { self.0.run(ops) }
     }
 }
 

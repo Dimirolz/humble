@@ -140,14 +140,14 @@ fn serve_all(a: &Args) -> Result<(), String> {
     std::panic::set_hook(Box::new(|i| {
         // only the place: the message of a panic may quote what was being read, such as a browser's name
         eprintln!("error in the program at {}", i.location().map_or("?".into(), |l| format!("{}:{}", l.file(), l.line())));
-        if std::thread::current().name().is_some() {
+        if matches!(std::thread::current().name(), Some("writer" | "maintenance")) {
             std::process::exit(70);
         }
     }));
     let h = Arc::new(host::Host::open(&data, cfg, a.has("accept-damage"))?);
     let b = h.clone();
     std::thread::Builder::new().name("maintenance".into()).spawn(move || b.maintain()).map_err(|e| e.to_string())?;
-    http::serve(listen, move |r, peer| h.handle(r, peer))?;
+    http::serve(listen, h)?;
     drop(lock);
     Ok(())
 }

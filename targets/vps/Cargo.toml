@@ -13,6 +13,7 @@ hbapp = { path = "../../core/app" }
 httparse = "1.10"
 # the machine's own time zone rules first, those of the core if it has none
 jiff = { version = "1.1", default-features = false, features = ["std", "tzdb-zoneinfo", "tzdb-bundle-always"] }
+tokio = { version = "1.55", default-features = false, features = ["rt-multi-thread", "net", "time", "sync", "io-util"] }
 miniz_oxide = { version = "0.8", default-features = false, features = ["with-alloc"] }
 
 [features]
