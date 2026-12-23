@@ -6,6 +6,9 @@ rely on. The code: `cli/humble.mjs` (installer), `src/core/mcp.ts` (MCP), `src/a
 
 ## Quick start
 
+There is no npm package yet: humble runs from a clone of its repository. This page assumes the clone is in
+`~/humble-analytics`; use your own path if it is not.
+
 - **Try it locally.** In your blog repo, outside the published files, run `node ~/humble-analytics/cli/humble.mjs init --local`.
   No Cloudflare account needed. Don't publish the local script. Stop with `node ~/humble-analytics/cli/humble.mjs stop`.
   Going live with `node ~/humble-analytics/cli/humble.mjs init --deploy` starts with **no visits**. Local data stays on your computer.
@@ -17,6 +20,27 @@ rely on. The code: `cli/humble.mjs` (installer), `src/core/mcp.ts` (MCP), `src/a
 - **Manage agent keys.** Run `node ~/humble-analytics/cli/humble.mjs token list`, then `node ~/humble-analytics/cli/humble.mjs token revoke <id>`
   to disable one. Keep the output of `connect --print` and `init --json` private. Both include secrets.
 
+## Update
+
+```sh
+cd ~/humble-analytics && git pull && npm ci && npm run build
+cd ~/my-blog && node ~/humble-analytics/cli/humble.mjs init
+```
+
+Run `init` in the folder of the install. Your numbers, keys and settings stay.
+
+## Remove it completely
+
+**There is no backup outside Cloudflare.** [Export first](#8-data-export-format) if you want to keep your numbers.
+
+1. Delete the `<script>` line from your pages (`node ~/humble-analytics/cli/humble.mjs snippet` shows it).
+2. Delete the Worker, and with it **all the numbers of every site**: `npx wrangler delete -c .humble/worker/wrangler.jsonc`.
+   Then look in the Cloudflare dashboard that the Worker and its `/_a/*` routes are gone.
+3. Delete `humble.json`, the `.humble` folder and `~/humble-analytics`.
+4. If Claude Code was connected: `claude mcp remove humble --scope user`, and delete `~/.claude/skills/humble`.
+
+After `init --local` there is nothing in Cloudflare: run `node ~/humble-analytics/cli/humble.mjs stop`, then steps 1, 3 and 4.
+
 ## Shape
 - humble runs in the **owner's own account**. There are no user accounts and no humble-hosted service.
 - **One install counts many sites.** The sites share one Worker, one owner key and one MCP endpoint.
@@ -26,11 +50,13 @@ rely on. The code: `cli/humble.mjs` (installer), `src/core/mcp.ts` (MCP), `src/a
 
 ## 1. Commands
 ```
-node ~/humble-analytics/cli/humble.mjs init                     install or update; asks only for the site's hostname
-node ~/humble-analytics/cli/humble.mjs add-site <host>          one more site in the same install
-node ~/humble-analytics/cli/humble.mjs connect [--print]        register the MCP with the user's agent, annotate token (or print the commands)
-node ~/humble-analytics/cli/humble.mjs wait [--timeout S]       until the first view is counted
-node ~/humble-analytics/cli/humble.mjs status | link | snippet [host] [--patch FILE]... | token list|create|revoke <id> | stop
+node ~/humble-analytics/cli/humble.mjs <command>      run it in the folder of the install
+
+init                     install or update; asks only for the site's hostname
+add-site <host>          one more site in the same install
+connect [--print]        register the MCP with the user's agent, annotate token (or print the commands)
+wait [--timeout S]       until the first view is counted
+status | link | snippet [host] [--patch FILE]... | token list|create|revoke <id> | stop
 ```
 - **Same flags everywhere:** `--yes` (no questions), `--json` (one JSON object on stdout, progress on stderr),
   `--dir PATH`. For init: `--site`, `--tz` (default: the machine's zone), `--patch FILE` (repeatable: one per page of a plain-HTML site), `--no-patch`,

@@ -1,7 +1,7 @@
 # Map of the code
 
 Cookieless blog analytics: one Cloudflare Worker, one SQLite-backed Durable Object (DO) per site, a Rust core compiled to
-Wasm, a SolidJS dashboard, a small tracker and an npm installer.
+Wasm, a SolidJS dashboard, a small tracker and an installer.
 
 **Installing it for someone?** You don't need this repo: follow `agent/llms.txt`.
 
@@ -25,7 +25,7 @@ Wasm, a SolidJS dashboard, a small tracker and an npm installer.
 - `dashboard/`: SolidJS, built by vite into one `index.html`. All requests go through `src/data/adapter.ts`.
 - `cli/`: the installer (`humble.mjs`) and `pack.mjs`, which copies the runtime next to it and packs the npm package.
 - `agent/`: `llms.txt` and the skill for users' agents. The build serves them under `/_a/`.
-- `docs/`: `INSTALL.md` (installer, config, keys, URLs), `API.md` (the dashboard API).
+- `docs/`: `INSTALL.md` (installer, update, removal, config, keys, URLs), `DATA.md` (what is stored, the limits), `API.md` (the dashboard API).
 
 ## Checks
 Use Node 22.19 or newer. From a fresh clone run `npm ci`. The built core is included, so Rust is needed only to
