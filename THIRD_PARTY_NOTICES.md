@@ -316,7 +316,7 @@ copyright holder.
 ```
 
 ## httparse (used under MIT)
-Used in: the server program (`server/`, compiled in). Source: https://github.com/seanmonstar/httparse
+Used in: the server program (`targets/vps/`, compiled in). Source: https://github.com/seanmonstar/httparse
 
 ```
 Copyright (c) 2015-2025 Sean McArthur
@@ -341,7 +341,7 @@ THE SOFTWARE.
 ```
 
 ## jiff, jiff-core and jiff-tzdb (used under MIT)
-Used in: the server program (`server/`, compiled in). Source: https://github.com/BurntSushi/jiff
+Used in: the server program (`targets/vps/`, compiled in). Source: https://github.com/BurntSushi/jiff
 
 ```
 The MIT License (MIT)
@@ -370,7 +370,7 @@ THE SOFTWARE.
 jiff-tzdb contains the IANA Time Zone Database, which is in the public domain. Source: https://www.iana.org/time-zones
 
 ## miniz_oxide (used under MIT)
-Used in: the server program (`server/`, compiled in). Source: https://github.com/Frommi/miniz_oxide
+Used in: the server program (`targets/vps/`, compiled in). Source: https://github.com/Frommi/miniz_oxide
 
 ```
 MIT License
@@ -400,7 +400,7 @@ SOFTWARE.
 ```
 
 ## adler2 (used under MIT)
-Used in: the server program (`server/`, compiled in). Source: https://github.com/oyvindln/adler2
+Used in: the server program (`targets/vps/`, compiled in). Source: https://github.com/oyvindln/adler2
 
 ```
 Permission is hereby granted, free of charge, to any
@@ -455,13 +455,13 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
 ## DB-IP IP to Country Lite
-Used in: `server/geo/country.bin` (data, repacked, compiled into the server program). Source: https://db-ip.com
+Used in: `targets/vps/geo/country.bin` (data, repacked, compiled into the server program). Source: https://db-ip.com
 
 IP Geolocation by DB-IP (https://db-ip.com), licensed under the Creative Commons Attribution 4.0 International License
 (https://creativecommons.org/licenses/by/4.0/). Changes: neighbouring ranges of one country are joined and the list is
 stored in another format. Pages that show results made with it must link to DB-IP.com; the server's dashboard does.
 
 ## iptoasn
-Used in: `server/geo/net.bin` (data: address ranges of cloud and hosting networks). Source: https://iptoasn.com
+Used in: `targets/vps/geo/net.bin` (data: address ranges of cloud and hosting networks). Source: https://iptoasn.com
 
 Public domain.

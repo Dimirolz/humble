@@ -34,7 +34,24 @@ jobs:
       - run: npm run test:core
       - name: the committed wasm is what the source builds
         run: npm run build:core && git diff --exit-code core/hbcore.wasm
-  server:
+  app:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - run: npm ci
+      - name: the texts taken from the TypeScript sources are current
+        run: node core/app/gen.mjs && git diff --exit-code core/app/data
+      - run: cargo test -p hbapp
+        working-directory: core
+      - name: it builds for Wasm without a host
+        run: node core/app/test/wasm.mjs
+  vps:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -45,9 +62,9 @@ jobs:
         with:
           node-version: 22
       - run: npm ci
-      - run: npm run build && node server/gen.mjs
+      - run: npm run build && node targets/vps/gen.mjs
       - run: cargo test && cargo build
-        working-directory: server
-      - run: node server/test/suites.mjs
+        working-directory: targets/vps
+      - run: node targets/vps/test/suites.mjs
       - name: its answers against the Worker's
-        run: node server/test/diff.mjs --events 6000 --requests 600 --quiet
+        run: node targets/vps/test/diff.mjs --events 6000 --requests 600 --quiet

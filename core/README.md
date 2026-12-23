@@ -1,6 +1,6 @@
 # The core
 
-Ingest, storage formats and queries as one Wasm module, written in Rust. The Worker calls it through `src/core/wasm.ts`.
+Ingest, storage formats and queries as one Wasm module (`hbcore`), written in Rust. The Worker calls it through `src/core/wasm.ts`.
 
 ```
 ./build.sh          # writes hbcore.wasm (opt-level 3, LTO, wasm-opt -O3); the build is reproducible
@@ -18,6 +18,8 @@ Needs rustup (`rust-toolchain.toml` pins the version) and wasm-opt (binaryen on 
     segments by visitor and splitting them into shards. `enc.rs`: varints and bit packing.
   - `query.rs`: compile, plan and execute (scan, rollups, merge with the log tail). `fx.rs`: one day under a filter set.
   - `json.rs`: a strict JSON reader and the writers.
+- `app/`: the product without a host, on top of `hbcore` (`docs/TARGETS.md`): requests, access, MCP, ingest and compaction
+  over a storage interface. The Worker does not use it; `targets/vps` does. Not part of `hbcore.wasm`.
 - `wasm/`: the `hb_*` exports, a bump allocator that `hb_reset` rewinds, and the panic handler. The only `unsafe` code.
 
 Every decoder is total: arbitrary bytes give an error or values, never a panic. The reader must keep accepting stored segments.

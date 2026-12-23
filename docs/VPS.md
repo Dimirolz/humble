@@ -11,8 +11,8 @@ necessarily the server:
 
 ```sh
 git clone https://github.com/Dimirolz/humble && cd humble
-npm ci && npm run build && node server/gen.mjs
-cd server && cargo build --release --target x86_64-unknown-linux-musl
+npm ci && npm run build && node targets/vps/gen.mjs
+cd targets/vps && cargo build --release --target x86_64-unknown-linux-musl
 ```
 
 For an ARM server write `aarch64` instead of `x86_64`. The result is one static file of about 4 MB:
