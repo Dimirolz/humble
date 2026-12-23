@@ -22,18 +22,23 @@ struct Lists {
     before: &'static str,
     after: &'static str,
     entries: Vec<Entry>,
-    /// the patterns that start with two given bytes: (entry, pattern in it)
-    pairs: HashMap<[u8; 2], Vec<(usize, usize)>>,
+    /// (entry, pattern in it) by the `slot` of the pattern's first two bytes
+    pairs: Vec<Vec<(usize, usize)>>,
     /// the patterns to try on every name: regular expressions, and any of a single byte
     always: Vec<(usize, usize)>,
     signers: HashMap<&'static str, &'static str>,
     labels: HashMap<&'static str, &'static str>,
 }
 
+const SLOTS: usize = 1024;
+fn slot(a: u8, b: u8) -> usize {
+    (a as usize * 31 + b as usize) % SLOTS
+}
+
 fn lists() -> &'static Lists {
     static L: OnceLock<Lists> = OnceLock::new();
     L.get_or_init(|| {
-        let mut l = Lists { before: " \t;(,+", after: "/ \t;),", entries: vec![], pairs: HashMap::new(), always: vec![], signers: HashMap::new(), labels: HashMap::new() };
+        let mut l = Lists { before: " \t;(,+", after: "/ \t;),", entries: vec![], pairs: vec![vec![]; SLOTS], always: vec![], signers: HashMap::new(), labels: HashMap::new() };
         for line in LISTS.lines() {
             let f: Vec<&'static str> = line.split('\u{2}').collect();
             match (f[0], &f[1..]) {
@@ -53,7 +58,7 @@ fn lists() -> &'static Lists {
         for (i, e) in l.entries.iter().enumerate() {
             for (k, (m, t)) in e.pats.iter().enumerate() {
                 match t.as_bytes() {
-                    [a, b, ..] if *m != b'r' => l.pairs.entry([*a, *b]).or_default().push((i, k)),
+                    [a, b, ..] if *m != b'r' => l.pairs[slot(*a, *b)].push((i, k)),
                     _ => l.always.push((i, k)),
                 }
             }
@@ -142,9 +147,7 @@ fn name_of(ua: &str) -> Option<&'static Entry> {
     // bytes. Going through all 760 patterns for every page view took longer than parsing it.
     let mut may = l.always.clone();
     for (at, b) in ua.as_bytes().windows(2).enumerate() {
-        if let Some(v) = l.pairs.get(b) {
-            may.extend(v.iter().filter(|(e, p)| ua.as_bytes()[at..].starts_with(l.entries[*e].pats[*p].1.as_bytes())));
-        }
+        may.extend(l.pairs[slot(b[0], b[1])].iter().filter(|(e, p)| ua.as_bytes()[at..].starts_with(l.entries[*e].pats[*p].1.as_bytes())));
     }
     may.sort_unstable();
     may.dedup();

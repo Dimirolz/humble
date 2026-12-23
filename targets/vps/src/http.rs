@@ -224,9 +224,13 @@ fn write(s: &mut TcpStream, req: Option<&Req>, r: Resp, keep: bool) -> io::Resul
     }));
     let text = r.headers.iter().any(|h| h.0 == "content-type" && (h.1.starts_with("application/json") || h.1.starts_with("application/x-ndjson")));
     let partial = r.status == 206 || r.has("accept-ranges");
-    let mut head = format!("HTTP/1.1 {} {}\r\n", r.status, reason(r.status));
+    use std::fmt::Write as _;
+    let mut head = String::with_capacity(512 + if let Body::Bytes(b) = &r.body { b.len() } else { 0 });
+    let _ = write!(head, "HTTP/1.1 {} {}\r\n", r.status, reason(r.status));
     for (k, v) in &r.headers {
-        head.push_str(&format!("{k}: {}\r\n", v.replace(['\r', '\n'], " ")));
+        head.extend([k, ": "]);
+        head.extend(v.chars().map(|c| if matches!(c, '\r' | '\n') { ' ' } else { c }));
+        head.push_str("\r\n");
     }
     let gz;
     let (body, encoded): (&[u8], bool) = match &r.body {
@@ -248,7 +252,7 @@ fn write(s: &mut TcpStream, req: Option<&Req>, r: Resp, keep: bool) -> io::Resul
         head.push_str("content-encoding: gzip\r\n");
     }
     if !matches!(r.status, 204 | 304) && !r.has("content-length") {
-        head.push_str(&format!("content-length: {}\r\n", body.len()));
+        let _ = write!(head, "content-length: {}\r\n", body.len());
     }
     head.push_str(if keep { "connection: keep-alive\r\n\r\n" } else { "connection: close\r\n\r\n" });
     let mut o = head.into_bytes();
