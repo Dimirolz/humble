@@ -19,6 +19,8 @@ use crate::side::{self, Counts, Side, Titled, Titles, SLOT_US};
 use crate::store::{Io, NewRec, Op, Rec, Reply, Rule, Snapshot, Ver};
 use crate::time::{iso_day, month_of, DAY_US};
 use crate::{obj, traffic};
+use hbcore::ingest::{self, Built, Facts};
+use hbcore::event;
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
@@ -427,35 +429,39 @@ impl Site<'_> {
         Ok(())
     }
 
-    /// the log records of one view or custom event. `facts`: hbcore's ingest request without the salt
-    pub async fn event(&self, facts: &J, ts: i64) -> Res<Vec<NewRec>> {
-        let req = facts.clone().with("salt", self.salt(ts.div_euclid(DAY_US)).await?);
-        let (j, mut bufs) = core::call(op::INGEST, &req, &[])?;
-        let mut v = vec![NewRec { kind: kind::EVENT, data: bufs.remove(0), rule: Rule::Keep }];
-        v.extend(j.get("title").and_then(J::str).map(|t| title(j.s("path"), t)));
+    /// The log records of one view or custom event, which `core::ingest` built from `facts` with any salt: only the
+    /// visitor's id depends on the salt, so it is all that is worked out again here.
+    pub async fn event(&self, facts: &Facts<'_>, built: Built, rec: &[u8]) -> Res<Vec<NewRec>> {
+        let salt = self.salt(built.day).await?;
+        let mut e = event::decode(rec).map_err(|e| E::Internal(e.name().into()))?;
+        e.user = ingest::visitor_id(&ingest::parse_salt(salt.as_bytes()).ok_or_else(|| E::Internal("a bad salt".into()))?, facts.ip, facts.ua, e.site);
+        let mut data = Vec::with_capacity(rec.len());
+        event::encode(&mut data, &e);
+        let mut v = vec![NewRec { kind: kind::EVENT, data, rule: Rule::Keep }];
+        v.extend(built.title.map(|(path, t)| title(&String::from_utf8_lossy(&path), &String::from_utf8_lossy(&t))));
         Ok(v)
     }
     /// the log records of one hit of an AI agent; it never becomes an event
-    pub async fn agent(&self, facts: &J, body: &J, agent: &str, ts: i64) -> Res<Vec<NewRec>> {
+    pub async fn agent(&self, facts: &Facts<'_>, body: &J, agent: &str) -> Res<Vec<NewRec>> {
         let event = body.get("n").and_then(J::str).filter(|n| !n.is_empty() && *n != "pageview");
         // hbcore reports the stored path only with a title
         let given = body.get("t").and_then(J::str).filter(|t| !t.trim().is_empty());
-        let day = ts.div_euclid(DAY_US);
+        let day = facts.ts.div_euclid(DAY_US);
         let salt = self.salt(day).await?;
-        let mut req = facts.clone().with("ua", traffic::PARSE_UA).with("salt", &salt);
-        if event.is_none() {
-            req.set("body", body.clone().with("t", given.unwrap_or("-")).to_string());
-        }
-        let j = core::call(op::INGEST, &req, &[])?.0;
-        let slot = ts.div_euclid(SLOT_US);
-        let key = event.map_or(j.s("path"), |e| crate::js::cut16(e, 200)).to_string();
+        let with_title = event.is_none().then(|| body.clone().with("t", given.unwrap_or("-")).to_string());
+        let hit = Facts { ua: traffic::PARSE_UA.as_bytes(), body: with_title.as_ref().map_or(facts.body, |b| b.as_bytes()), sites: facts.sites.clone(), keep: facts.keep.clone(), ..*facts };
+        let b = core::ingest(&hit)?.0;
+        let text = |b: &[u8]| String::from_utf8_lossy(b).into_owned();
+        let (path, clean) = b.title.map_or_else(Default::default, |(p, t)| (text(&p), text(&t)));
+        let slot = facts.ts.div_euclid(SLOT_US);
+        let key = event.map_or(&path[..], |e| crate::js::cut16(e, 200)).to_string();
         // the visitor: the idea of hbcore's visitor id, cut to 64 bits
-        let h = hex(&sha256(format!("{salt}|{}\0{}\0{}", j.s("site"), facts.s("ip"), facts.s("ua")).as_bytes())[..8]);
+        let h = hex(&sha256(&[format!("{salt}|").as_bytes(), &b.site, b"\0", facts.ip, b"\0", facts.ua].concat())[..8]);
         let mut v = vec![
             NewRec { kind: kind::AGENT, data: row(vec![slot.into(), agent.into(), (event.is_some() as i64).into(), key.into(), 1.into()]), rule: Rule::Count },
             NewRec { kind: kind::AGENT_VISITOR, data: row(vec![slot.into(), day.into(), agent.into(), (&h).into()]), rule: Rule::Last(format!("v/{day}/{agent}/{h}")) },
         ];
-        v.extend(given.filter(|_| event.is_none()).map(|_| title(j.s("path"), j.s("title"))));
+        v.extend(given.filter(|_| event.is_none()).map(|_| title(&path, &clean)));
         Ok(v)
     }
 

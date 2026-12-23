@@ -2,9 +2,9 @@
 use crate::js::J;
 use crate::obj;
 use hbcore::api;
+use hbcore::ingest::{Built, Facts};
 
 pub mod op {
-    pub const INGEST: u32 = 1;
     pub const PLAN: u32 = 3;
     pub const EXECUTE: u32 = 4;
     pub const INFO: u32 = 5;
@@ -77,6 +77,16 @@ pub fn call(op: u32, req: &J, bufs: &[&[u8]]) -> Res<(J, Vec<Vec<u8>>)> {
         return Err(if e == "BadEncoding" || e == "OutOfMemory" { E::Internal(e) } else { E::Bad(e) });
     }
     Ok((j, m.bufs.iter().map(|b| b.to_vec()).collect()))
+}
+
+/// One hit through hbcore's ingest, called directly: as JSON through `call`, writing and reading the message cost more
+/// than the work. (what it is, the event's record)
+pub fn ingest(f: &Facts) -> Res<(Built, Vec<u8>)> {
+    let mut rec = Vec::new();
+    match hbcore::ingest::build(f, &mut rec) {
+        Ok(b) => Ok((b, rec)),
+        Err(e) => Err(E::Bad(e.name().into())),
+    }
 }
 
 /// length-prefixed concatenation, the core's framing for event records

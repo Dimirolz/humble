@@ -11,12 +11,13 @@ use crate::store::{Io, Job, NewRec};
 use crate::time::{is_date, local_date, local_midnight, valid_tz, DAY_US};
 use crate::notes::{self, Edit};
 use crate::{mcp, obj, raw, traffic, v1};
+use hbcore::ingest::Facts;
 use std::cell::OnceCell;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
 const PUBLIC_PATHS: [&str; 5] = ["/api/v1/config", "/api/v1/sites", "/api/v1/overview", "/api/v1/list", "/api/v1/realtime"];
-const ZERO_SALT: &str = "00000000000000000000000000000000";
+const ZERO_SALT: &[u8] = b"00000000000000000000000000000000";
 const MAX_EVENT: usize = 16_384;
 
 pub fn json(status: u16, v: &J) -> Resp {
@@ -69,6 +70,9 @@ pub fn handle<'a>(env: &'a Env<'a>, req: &'a Req) -> Job<'a, Resp> {
     })
 }
 
+fn bytes(v: &[String]) -> Vec<&[u8]> {
+    v.iter().map(|s| s.as_bytes()).collect()
+}
 fn bearer(req: &Req) -> Option<&str> {
     req.header("authorization").and_then(|h| h.strip_prefix("Bearer ")).map(str::trim)
 }
@@ -241,12 +245,13 @@ impl Ctx<'_> {
         }
         let ts = q.header("x-test-time").filter(|_| self.env.test).and_then(|t| t.parse().ok()).unwrap_or(self.now);
         let who = &q.client;
-        let facts = obj! {
-            "body": body, "ua": q.header("user-agent").unwrap_or(""), "ip": &who.ip, "country": &who.country, "city": &who.city, "ts": ts,
-            "sites": strs(&self.env.cfg.sites), "keep": strs(&self.env.cfg.url_params),
+        let ua = q.header("user-agent").unwrap_or("");
+        let facts = Facts {
+            body: body.as_bytes(), ua: ua.as_bytes(), ip: who.ip.as_bytes(), country: who.country.as_bytes(), city: who.city.as_bytes(), ts, salt: ZERO_SALT,
+            sites: Some(bytes(&self.env.cfg.sites)), keep: bytes(&self.env.cfg.url_params),
         };
         let sig = q.header("signature-agent").unwrap_or("");
-        let mut s = self.sort(&facts, sig, who.bot_network).await?;
+        let mut s = self.sort(&facts, ua, sig, who.bot_network).await?;
         if let Some((host, recs)) = s.to {
             // a bot's count may wait for the next write, a person's or an agent's hit not
             if !self.site(&host)?.append(recs, s.refused.is_none()).await && s.refused.is_none() {
@@ -255,16 +260,15 @@ impl Ctx<'_> {
         }
         let mut r = obj! {"ok": s.refused.is_none()}.with_opt("reason", s.refused.clone());
         if self.env.test && s.refused.is_none() {
-            if let Some((a, via)) = traffic::classify(facts.s("ua"), &J::parse(&q.body).unwrap_or(J::Null), sig) {
+            if let Some((a, via)) = traffic::classify(ua, &J::parse(&q.body).unwrap_or(J::Null), sig) {
                 r = r.with("agent", a).with("class", "agent").with("via", via);
             }
         }
         Ok(json(202, &r))
     }
     /// Sorts one hit: an AI agent, a bot, or a person.
-    async fn sort(&self, facts: &J, signature: &str, bot: bool) -> Res<Sorted> {
-        let body = J::parse(facts.s("body").as_bytes()).unwrap_or(J::Null);
-        let (ua, ts) = (facts.s("ua"), facts.i("ts"));
+    async fn sort(&self, facts: &Facts<'_>, ua: &str, signature: &str, bot: bool) -> Res<Sorted> {
+        let body = J::parse(facts.body).unwrap_or(J::Null);
         let store = |host: String, r: Res<Vec<NewRec>>| match r {
             Ok(v) => Ok(Sorted { to: Some((host, v)), refused: None }),
             Err(E::Bad(e)) => Ok(Sorted::no(e)),
@@ -274,17 +278,21 @@ impl Ctx<'_> {
             }
         };
         if let Some((agent, _)) = traffic::classify(ua, &body, signature) {
-            let probe = facts.clone().with("ua", traffic::PARSE_UA).with("salt", ZERO_SALT);
-            return match core::call(op::INGEST, &probe, &[]) {
-                Ok((j, _)) => store(j.s("site").into(), self.site(j.s("site"))?.agent(facts, &body, agent, ts).await),
+            let probe = Facts { ua: traffic::PARSE_UA.as_bytes(), sites: facts.sites.clone(), keep: facts.keep.clone(), ..*facts };
+            return match core::ingest(&probe) {
+                Ok((b, _)) => {
+                    let host = String::from_utf8_lossy(&b.site).into_owned();
+                    let recs = self.site(&host)?.agent(facts, &body, agent).await;
+                    store(host, recs)
+                }
                 Err(E::Bad(e)) => Ok(Sorted::no(e)),
                 Err(e) => Err(e),
             };
         }
         // bots and unknown sites stop here; the salt only changes the visitor id, which is discarded
-        let (host, why) = match core::call(op::INGEST, &facts.clone().with("salt", ZERO_SALT), &[]) {
-            Ok((j, _)) => (j.s("site").to_string(), None),
-            Err(E::Bad(e)) if e == "Bot" || e == "NoJs" => (body.s("d").to_string(), Some(e)),
+        let (host, built, why) = match core::ingest(facts) {
+            Ok(b) => (String::from_utf8_lossy(&b.0.site).into_owned(), Some(b), None),
+            Err(E::Bad(e)) if e == "Bot" || e == "NoJs" => (body.s("d").to_string(), None, Some(e)),
             Err(E::Bad(e)) => return Ok(Sorted::no(e)),
             Err(e) => return Err(e),
         };
@@ -293,10 +301,10 @@ impl Ctx<'_> {
             Some(e) => Some(traffic::named(if e == "Bot" { "ua" } else { "nojs" }, ua)),
             None => bot.then(|| "asn".to_string()),
         };
-        if let Some(r) = reason {
-            return Ok(Sorted { to: Some((host, vec![drop_rec(ts, &r)])), refused: Some(why.unwrap_or("Bot".into())) });
+        match (reason, built) {
+            (None, Some((b, rec))) => store(host, site.event(facts, b, &rec).await),
+            (r, _) => Ok(Sorted { to: Some((host, vec![drop_rec(facts.ts, &r.unwrap_or_default())])), refused: Some(why.unwrap_or("Bot".into())) }),
         }
-        store(host, site.event(facts, ts).await)
     }
 
     // --------------------------------------------------------------------------------------- keys, notes
@@ -487,8 +495,9 @@ impl Ctx<'_> {
                 let b = self.body()?;
                 let (mut n, mut to) = (0, BTreeMap::<String, Vec<NewRec>>::new());
                 for it in b.arr().unwrap_or(&[]) {
-                    let facts = it.clone().with("sites", strs(&self.env.cfg.sites)).with("keep", strs(&self.env.cfg.url_params));
-                    let s = self.sort(&facts, it.s("sig"), false).await?;
+                    let b = |k: &str| it.s(k).as_bytes();
+                    let facts = Facts { body: b("body"), ua: b("ua"), ip: b("ip"), country: b("country"), city: b("city"), ts: it.i("ts"), salt: ZERO_SALT, sites: Some(bytes(&self.env.cfg.sites)), keep: bytes(&self.env.cfg.url_params) };
+                    let s = self.sort(&facts, it.s("ua"), it.s("sig"), false).await?;
                     if let Some((host, recs)) = s.to.filter(|_| s.refused.is_none()) {
                         n += 1;
                         to.entry(host).or_default().extend(recs);

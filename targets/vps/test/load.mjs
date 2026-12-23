@@ -48,7 +48,8 @@ async function send({ port, conns, secs, same, seed }) {
     next(), setTimeout(() => (on = false), secs * 1000).unref();
   })));
   const c = process.cpuUsage();
-  process.send({ sent, bad, lat, all: at, busy: (c.user + c.system) / 1e6 }), socks.forEach((k) => k.destroy()), process.disconnect();
+  socks.forEach((k) => k.destroy());
+  process.send({ sent, bad, lat, all: at, busy: (c.user + c.system) / 1e6 }, () => process.disconnect()); // not before it is sent
 }
 
 /** CPU seconds by kind of thread: [program, kernel] */
