@@ -17,11 +17,11 @@ nearly always the same for all rows of a visitor, so they are stored once per vi
 page are found in one pass.
 
 **A finished day keeps its totals**, a small table per list: pages, sites, countries and so on. A month is about 30 of
-them added up. Three things make that exact, not approximate:
+them added up. Three things to know about that:
 
-- *Visitors.* A visitor's id changes every day (at midnight UTC), so visitors of two days are never the same ones. Databases
-  usually have to count the distinct visitors of a month from the rows. Here it is a plain sum. The daily id
-  is there for the visitors, but it also makes the engine fast.
+- *Visitors.* A visitor gets a new id every day (at midnight UTC), so a month's visitors are a plain sum: someone who comes
+  on three days counts as three. Where an id lives longer, a database can count the different people of a month, and has to
+  do it from the rows. humble cannot; it answers a simpler question, and that makes it fast.
 - *Time zones.* Your midnight is not UTC midnight. So the totals of a day are also stored for "until" and "from" each
   of its 96 quarter hours. Your day is the end of one UTC day plus the start of the next. All real time zones fall on a
   quarter hour.
@@ -75,7 +75,8 @@ no answer is simply remembered. DuckDB 2.0.1, warm, in one open process.
 | On disk | 6 MB | 2 MB | |
 
 - humble answers over HTTP, with all its lists. DuckDB gets the same questions in SQL, except the list of channels, which is
-  humble's own summary. If one of the 3,800 compared numbers differs, there are no times.
+  humble's own summary. Both count visitors per UTC day, so someone who comes on three days is three
+  for DuckDB too. If one of the 3,800 compared numbers differs, there are no times.
 - DuckDB got help: its own table in the order of day and visitor, small integers for visitors, enums for texts, and each
   visit's length, first and last page worked out in advance. The SQL was written in three ways; the fastest one counts.
 - Where DuckDB wins: any question nobody thought of before, and disk space. Its table holds only what the dashboard

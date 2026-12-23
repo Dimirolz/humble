@@ -45,8 +45,8 @@ the program and a folder of files are all there is.
 - A view first goes to the end of a log. Later the log is packed into columns: all pages together, all countries
   together, each value a number of a few bits.
 - Rows are sorted by visitor, and visits are worked out while packing.
-- Every finished day keeps its totals. A month is 30 small tables added up, not a million rows read again. The sums
-  are exact, because a visitor gets a new id every day: the visitors of two days never overlap.
+- Every finished day keeps its totals. A month is 30 small tables added up, not a million rows read again. A
+  visitor gets a new id every day, so a month's visitors are a plain sum (someone who comes on three days counts as three).
 - The tests stop it at every single step on the disk, with a kill, a power cut and a full disk (all simulated): about
   1,700 crashes, no confirmed view lost or counted twice.
 
