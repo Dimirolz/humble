@@ -29,7 +29,7 @@ const KEEP_DAYS: i64 = 400;
 /// a day's salt is kept this many days after it
 const SALT_DAYS: i64 = 2;
 /// replaced files stay this long, for reads that still hold the older list
-const GRACE: Duration = Duration::from_secs(15 * 60);
+const GRACE: Duration = Duration::from_secs(if cfg!(feature = "faults") { 0 } else { 15 * 60 });
 /// bot counters that no event carries to the disk are written after this long
 const DROPS_EVERY: Duration = Duration::from_secs(1);
 
@@ -384,7 +384,7 @@ fn hash_name(pre: &str, b: &[u8]) -> String {
 }
 /// a file named by its content, checked against its name
 fn read_checked(p: &Path) -> Result<Vec<u8>, String> {
-    let b = fs::read(p).map_err(|e| format!("{}: {e}", p.display()))?;
+    let b = fs::read(p).map_err(|e| format!("{}: {e}. Restore a backup.", p.display()))?;
     let want = p.file_name().and_then(|n| n.to_str()).and_then(|n| n.rsplit('-').next()).unwrap_or("");
     if hex(&sha256(&b)[..16]) != want {
         return Err(format!("{}: damaged (the content does not match its name). Restore a backup.", p.display()));
@@ -812,8 +812,23 @@ impl Site {
         Ok((a.kind, before))
     }
 
-    /// New files, then the manifest that names them, then the memory. Called with the step lock held.
+    /// Called with the step lock held. A step that failed leaves no files behind: on a full disk they would pile up.
     fn commit(&self, c: Change) -> Res<()> {
+        let segs: Vec<PathBuf> = c.segs.iter().map(|s| self.dir.join("seg").join(&s.0)).collect();
+        let r = self.commit_all(c);
+        // after a failed manifest the one on the disk may still be the new one: then its files stay
+        if r.is_err() && fs::read(self.dir.join("manifest")).is_ok_and(|b| b == seal_manifest(&self.inner.lock().unwrap().man)) {
+            let i = self.inner.lock().unwrap();
+            for p in segs {
+                if !i.rows.values().flat_map(|r| &r.segs).any(|g| p.ends_with(&g.k)) {
+                    let _ = files::remove(&p);
+                }
+            }
+        }
+        r
+    }
+    /// New files, then the manifest that names them, then the memory.
+    fn commit_all(&self, c: Change) -> Res<()> {
         let (seg_dir, tab_dir) = (self.dir.join("seg"), self.dir.join("tab"));
         for (k, b) in &c.segs {
             files::write_new(&seg_dir.join(k), b)?;
@@ -900,3 +915,94 @@ const PART_EVENTS: usize = 2000;
 const PART_AGE_US: i64 = 15 * 60_000_000;
 /// the most events of one L0 segment
 const MAX_PART: usize = 8000;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testdir;
+
+    const T: i64 = 1_794_564_420_000_000;
+    fn hit(s: &Site, n: i64) -> bool {
+        let body = obj! {"d": "a.test", "u": format!("https://a.test/{n}"), "s": "desktop"}.to_string();
+        s.ingest(&obj! {"body": body, "ua": traffic::PARSE_UA, "ip": format!("10.0.0.{n}"), "country": "DE", "city": "", "ts": T + n, "sites": crate::js::strs(&["a.test"]), "keep": J::Arr(vec![])}, T + n, true).unwrap()
+    }
+    fn close(s: Arc<Site>) {
+        s.inner.lock().unwrap().stop = true;
+        s.wake.notify_all();
+    }
+    fn copy(from: &Path, to: &Path) {
+        fs::create_dir_all(to).unwrap();
+        for e in fs::read_dir(from).unwrap().flatten() {
+            if e.path().is_dir() { copy(&e.path(), &to.join(e.file_name())) } else { fs::copy(e.path(), to.join(e.file_name())).map(|_| ()).unwrap() }
+        }
+    }
+    fn events(s: &Site) -> i64 {
+        let i = s.stats();
+        i.i("stored") + i.i("tail")
+    }
+    /// A site whose log is cut at any byte of its last records opens with every whole record, and older data is untouched.
+    #[test]
+    fn log_cut_at_every_byte_of_its_last_records() {
+        let (d, w) = (testdir("site-cut"), testdir("site-cut-work"));
+        let s = Site::open(&d, "a.test", false).unwrap();
+        (0..5).for_each(|n| assert!(hit(&s, n)));
+        assert_eq!(s.tick(T, true).unwrap(), Some(("l0", 5)));
+        let mut ends = vec![];
+        let log = crate::log::list(&d.join("log")).unwrap().pop().unwrap().1;
+        for n in 5..9 {
+            ends.push(fs::metadata(&log).unwrap().len());
+            assert!(hit(&s, n));
+        }
+        close(s);
+        let all = fs::metadata(&log).unwrap().len();
+        for cut in ends[0]..=all {
+            let _ = fs::remove_dir_all(&w);
+            copy(&d, &w);
+            File::options().write(true).open(w.join("log").join(log.file_name().unwrap())).unwrap().set_len(cut).unwrap();
+            let s = Site::open(&w, "a.test", false).unwrap();
+            let whole = 5 + ends[1..].iter().chain([&all]).filter(|e| **e <= cut).count() as i64;
+            assert_eq!(events(&s), whole, "cut at {cut}");
+            assert!(hit(&s, 100));
+            s.tick(T, true).unwrap();
+            assert_eq!(events(&s), whole + 1);
+            close(s);
+        }
+    }
+    /// Damage of anything but the end of the log is an error that names the file.
+    #[test]
+    fn damage_is_refused() {
+        let (d, w) = (testdir("site-bad"), testdir("site-bad-work"));
+        let s = Site::open(&d, "a.test", false).unwrap();
+        (0..5).for_each(|n| assert!(hit(&s, n)));
+        s.tick(T, true).unwrap();
+        close(s);
+        let name = |sub: &str| fs::read_dir(d.join(sub)).unwrap().flatten().next().unwrap().file_name().into_string().unwrap();
+        for f in ["manifest".to_string(), format!("seg/{}", name("seg")), format!("tab/{}", name("tab"))] {
+            for gone in [true, false] {
+                let _ = fs::remove_dir_all(&w);
+                copy(&d, &w);
+                let p = w.join(&f);
+                if gone { fs::remove_file(&p).unwrap() } else { fs::write(&p, &fs::read(&p).unwrap()[1..]).unwrap() }
+                let e = Site::open(&w, "a.test", false).err().unwrap_or_else(|| panic!("{f} accepted"));
+                assert!(e.contains(&f) && e.contains("backup"), "{e}");
+            }
+        }
+    }
+    #[test]
+    fn salts_go_and_are_not_in_the_backup() {
+        let d = testdir("salt");
+        let s = Site::open(&d.join("sites/a.test"), "a.test", false).unwrap();
+        hit(&s, 1);
+        let day = T.div_euclid(DAY_US);
+        let salt = s.salt(day).unwrap();
+        crate::backup::run(&d, &d.join("b.tar")).unwrap();
+        let tar = fs::read(d.join("b.tar")).unwrap();
+        assert!(!tar.windows(32).any(|w| w == salt.as_bytes()) && !tar.windows(5).any(|w| w == b"/salt"));
+        s.drop_salts(T + DAY_US);
+        assert_eq!(s.salt(day).unwrap(), salt);
+        s.drop_salts(T + 4 * DAY_US);
+        assert!(fs::read_dir(d.join("sites/a.test/salt")).unwrap().next().is_none());
+        assert_ne!(s.salt(day).unwrap(), salt);
+        close(s);
+    }
+}

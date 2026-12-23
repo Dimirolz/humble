@@ -163,6 +163,7 @@ mod fault {
     use std::path::{Path, PathBuf};
     use std::sync::{Mutex, OnceLock};
 
+    #[allow(dead_code)]
     pub enum Op<'a> {
         Create(&'a Path),
         Write(&'a mut File, &'a Path, &'a [u8]),

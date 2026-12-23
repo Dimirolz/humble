@@ -22,7 +22,11 @@ fn shard_ranges(s: u64) -> Vec<(u64, u64)> {
 }
 
 pub fn plan_day(row: &DayRow, closed: bool) -> Option<Action> {
-    plan_with(row, closed, M)
+    #[cfg(feature = "faults")]
+    let m = std::env::var("HUMBLE_M").ok().and_then(|m| m.parse().ok()).unwrap_or(M); // the crash test splits small days
+    #[cfg(not(feature = "faults"))]
+    let m = M;
+    plan_with(row, closed, m)
 }
 fn plan_with(row: &DayRow, closed: bool, m: i64) -> Option<Action> {
     let mut segs: Vec<&Seg> = row.segs.iter().filter(|g| !g.rollup_only).collect();
