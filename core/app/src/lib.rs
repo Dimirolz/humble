@@ -5,6 +5,7 @@ mod agentq;
 pub mod api;
 mod channels;
 mod core;
+pub mod crew;
 mod engine;
 pub mod env;
 pub mod http;

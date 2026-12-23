@@ -1,4 +1,5 @@
 //! What the host passes in with every call: the time, randomness, the settings, optional memory.
+use crate::crew::{Alone, Crew};
 use crate::js::{sha256, sha256_hex};
 use std::any::Any;
 use std::cell::Cell;
@@ -40,10 +41,12 @@ pub struct Tuning {
     pub grace: i64,
     /// the most events of one segment
     pub segment: i64,
+    /// a question gets one thread for this many stored bytes: below it, starting one costs more than it saves
+    pub grain: usize,
 }
 impl Default for Tuning {
     fn default() -> Tuning {
-        Tuning { grace: 15 * 60_000_000, segment: 50_000 }
+        Tuning { grace: 15 * 60_000_000, segment: 50_000, grain: 128 << 10 }
     }
 }
 
@@ -52,6 +55,8 @@ pub struct Env<'a> {
     pub now: i64,
     pub cfg: &'a Config,
     pub cache: &'a Cache,
+    /// threads that may help with a question
+    pub crew: &'a dyn Crew,
     pub words: &'a Words,
     pub tuning: Tuning,
     /// tests only: ?now=, "now" in bodies and /api/test/*
@@ -63,7 +68,7 @@ pub struct Env<'a> {
 impl<'a> Env<'a> {
     /// `seed`: fresh from the system's random source for every call
     pub fn new(now: i64, seed: [u8; 32], cfg: &'a Config, cache: &'a Cache, words: &'a Words, log: &'a dyn Fn(&str)) -> Env<'a> {
-        Env { now, cfg, cache, words, tuning: Tuning::default(), test: false, log, seed, drawn: Cell::new(0) }
+        Env { now, cfg, cache, crew: &Alone, words, tuning: Tuning::default(), test: false, log, seed, drawn: Cell::new(0) }
     }
     pub fn random(&self) -> [u8; 32] {
         let n = self.drawn.replace(self.drawn.get() + 1);

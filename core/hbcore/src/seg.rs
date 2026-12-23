@@ -17,6 +17,7 @@ use crate::rollup::{self, Rollup, NSECS, T_ENTRY, T_EXIT};
 use crate::{Error, Result};
 use alloc::borrow::Cow;
 use alloc::vec::Vec;
+use core::ops::Deref;
 
 pub const MAGIC: &[u8; 4] = b"HBD2";
 /// logical chunk ids: 0..NCOLS day columns, NCOLS+s rollup section s, META
@@ -232,15 +233,37 @@ pub fn inflate<'a>(stored: &[Option<&'a [u8]>; NCH]) -> Result<Vec<Option<Cow<'a
     stored.iter().map(|c| c.map(codec::get).transpose()).collect()
 }
 
-pub fn cols_of<'b>(raw: &'b [Option<Cow<'_, [u8]>>]) -> day::Cols<'b> {
+/// `inflate` for all segments of a piece of work, into one buffer that the next piece uses again. A day has a dozen or
+/// more chunks, and a new buffer for each is slow: most allocators ask the system for every large one, and threads queue there.
+pub fn inflate_in<'b>(stored: &[[Option<&'b [u8]>; NCH]], buf: &'b mut Vec<u8>) -> Result<Vec<[Option<&'b [u8]>; NCH]>> {
+    let mut n = 0;
+    for c in stored.iter().flatten().flatten() {
+        n += codec::room(c)?;
+    }
+    if buf.len() < n {
+        buf.resize(n, 0);
+    }
+    let mut free = &mut buf[..];
+    let mut out = Vec::with_capacity(stored.len());
+    for s in stored {
+        let mut raw = [None; NCH];
+        for (r, c) in raw.iter_mut().zip(s) {
+            *r = c.map(|c| codec::get_in(c, &mut free)).transpose()?;
+        }
+        out.push(raw);
+    }
+    Ok(out)
+}
+
+pub fn cols_of<'b, B: Deref<Target = [u8]>>(raw: &'b [Option<B>]) -> day::Cols<'b> {
     core::array::from_fn(|c| raw[c].as_deref())
 }
 
-pub fn secs_of<'b>(raw: &'b [Option<Cow<'_, [u8]>>]) -> [Option<&'b [u8]>; NSECS] {
+pub fn secs_of<'b, B: Deref<Target = [u8]>>(raw: &'b [Option<B>]) -> [Option<&'b [u8]>; NSECS] {
     core::array::from_fn(|s| raw[sec(s)].as_deref())
 }
 
-pub fn decode_rollup<'b>(raw: &'b [Option<Cow<'_, [u8]>>], r: &mut Rollup<'b>) -> Result<()> {
+pub fn decode_rollup<'b, B: Deref<Target = [u8]>>(raw: &'b [Option<B>], r: &mut Rollup<'b>) -> Result<()> {
     rollup::decode_into(r, &secs_of(raw))
 }
 

@@ -507,7 +507,27 @@ fn op_fx_cols(m: &Msg) -> Result<Vec<u8>> {
 /// of an open day (chunks of `fx cols` with open), and one more buf holds the day's framed log tail
 /// events; the block is computed over their merge.
 fn op_fx_block(m: &Msg) -> Result<Vec<u8>> {
-    let doc = json::parse(m.json)?;
+    Ok(write_msg(b"{}", &[&fx_block(m.json, &m.bufs, 0, FULL_HI, &mut Bench::default())?]))
+}
+
+/// One thread's memory for decoded days, used again for every piece it does.
+#[derive(Default)]
+pub struct Bench {
+    raw: Vec<u8>,
+    days: Vec<Day<'static>>,
+}
+impl Bench {
+    fn decode<'b>(days: &mut Vec<Day<'static>>, raw: &'b [Option<&'b [u8]>; NCH]) -> Result<Day<'b>> {
+        let mut d = days.pop().unwrap_or_default().emptied();
+        d.decode_into(&seg::cols_of(raw))?;
+        Ok(d)
+    }
+}
+
+/// The block of op 11, called directly. An open day may be asked for in slices, the visitors in [lo, hi): no visitor is
+/// in two of them, so `fx::join_set_blocks` adds them up to the block of the whole day.
+pub fn fx_block(json: &[u8], bufs: &[&[u8]], lo: u32, hi: u64, bench: &mut Bench) -> Result<Vec<u8>> {
+    let doc = json::parse(json)?;
     let [kf, dayf, nsegf, codecf, openf] = doc.fields(0, ["k", "day", "nseg", "codec", "open"])?;
     let c = query::compile(&doc, 0)?;
     let k = doc.int(kf.ok_or(Error::MissingField)?, 0, rollup::NSLOTS as i64 - 1)? as u32;
@@ -522,40 +542,45 @@ fn op_fx_block(m: &Msg) -> Result<Vec<u8>> {
         query::fx_cols(&c, &mut cols);
     }
     let phys: Vec<usize> = (0..NCH).filter(|&p| (seg::PHYS[p] as usize) < NCOLS && cols[seg::PHYS[p] as usize]).collect();
-    if m.bufs.len() != nseg * phys.len() + open as usize {
+    if bufs.len() != nseg * phys.len() + open as usize {
         return Err(Error::BadMessage);
     }
-    let mut raws: Vec<Vec<Option<Cow<[u8]>>>> = Vec::with_capacity(nseg);
+    let mut stored = Vec::with_capacity(nseg);
     for i in 0..nseg {
         let mut a = [None; NCH];
         for (q, &p) in phys.iter().enumerate() {
-            a[seg::PHYS[p] as usize] = Some(m.bufs[i * phys.len() + q]).filter(|x| !x.is_empty());
+            a[seg::PHYS[p] as usize] = Some(bufs[i * phys.len() + q]).filter(|x| !x.is_empty());
         }
-        raws.push(seg::inflate(&a)?);
+        stored.push(a);
     }
-    let mut ds: Vec<Day> = Vec::with_capacity(nseg);
+    let Bench { raw, days } = bench;
+    let raws = seg::inflate_in(&stored, raw)?;
+    let mut ds: Vec<Day> = Vec::with_capacity(nseg + 1);
     for raw in &raws {
-        let d = day::decode(&seg::cols_of(raw))?;
+        let d = Bench::decode(days, raw)?;
         if d.day != dayn || d.site != c.site {
             return Err(Error::WrongSiteOrDay);
         }
         ds.push(d);
     }
-    if open {
-        let mut all = Vec::new();
-        event::decode_framed(m.bufs[nseg * phys.len()], &mut all)?;
-        let tevs: Vec<Event> = all.into_iter().filter(|e| e.site == c.site && event::day_of(e.ts) == dayn).collect();
-        if !tevs.is_empty() {
-            ds.push(day::build(c.site, dayn, &tevs)?);
-        }
+    let blk = if open {
+        ds.extend(tail_day(c.site, dayn, bufs[nseg * phys.len()])?);
         let ins: Vec<&Day> = ds.iter().collect();
-        let blk = if ins.is_empty() { fx::Block::default() } else { query::fx_block(&c, core::slice::from_ref(&merge::merge(c.site, dayn, &ins, 0, FULL_HI)?), k)? };
-        let out = fx::encode_set_block(&blk, k, codec);
-        return Ok(write_msg(b"{}", &[&out]));
-    }
-    let blk = query::fx_block(&c, &ds, k)?;
+        if ins.is_empty() { fx::Block::default() } else { query::fx_block(&c, core::slice::from_ref(&merge::merge(c.site, dayn, &ins, lo, hi)?), k)? }
+    } else {
+        query::fx_block(&c, &ds, k)?
+    };
     let out = fx::encode_set_block(&blk, k, codec);
-    Ok(write_msg(b"{}", &[&out]))
+    days.extend(ds.into_iter().map(Day::emptied));
+    Ok(out)
+}
+
+/// A day's framed log tail as one more part of it, if it has any events.
+fn tail_day<'a>(site: &'a [u8], dayn: i64, framed: &'a [u8]) -> Result<Option<Day<'a>>> {
+    let mut all = Vec::new();
+    event::decode_framed(framed, &mut all)?;
+    let evs: Vec<Event> = all.into_iter().filter(|e| e.site == site && event::day_of(e.ts) == dayn).collect();
+    if evs.is_empty() { Ok(None) } else { day::build(site, dayn, &evs).map(Some) }
 }
 
 /// 9 inflate: stored chunks -> the same chunks stored raw (codec 0), so a host can cache them decoded.
@@ -757,50 +782,113 @@ fn u32_list(doc: &Doc, f: Option<usize>) -> Result<Vec<u32>> {
 /// order as listed), then the day's framed tail events if tail.
 fn op_execute(m: &Msg) -> Result<Vec<u8>> {
     let doc = json::parse(m.json)?;
-    let [qs, days, ur, fxf, fof, fpf] = doc.fields(0, ["queries", "days", "use_rollups", "fx", "fx_open", "fx_prefer"])?;
-    let cs = compile_all(&doc, qs)?;
-    let pds = parse_days(&doc, days)?;
-    let use_rollups = doc.bool_or(ur, true)?;
-    let fx_on = fx_mode(&doc, fxf, fof, fpf)?;
-    let site = cs.first().map_or(&b""[..], |c| c.site);
-    let mut accs: Vec<Acc> = cs.iter().map(|_| Acc::default()).collect();
-    let mut sb = ScanBuf::default();
-    let mut bi = 0;
-    for pd in &pds {
-        let sh = pd.shape;
+    let x = Execute::new(&doc, &m.bufs, 1, 0)?;
+    let mut sum = x.start();
+    for i in 0..x.pieces.len() {
+        x.add(i, &mut sum)?;
+    }
+    Ok(write_msg(&x.finish(sum), &[]))
+}
+
+/// One day of the plan with its bufs, or the visitors in [lo, hi) of an open day.
+struct Piece {
+    day: usize,
+    lo: u32,
+    hi: u64,
+}
+/// Op 4 in pieces that do not depend on each other. Every number is a sum over days, and over visitors within a day,
+/// so any number of threads can each `add` some of the pieces to a `Sum` of its own; the joined sums are the answer,
+/// whoever did what. This crate starts no thread: it only says what may be done at once.
+pub struct Execute<'a> {
+    cs: Vec<Compiled<'a>>,
+    days: Vec<(PlanDay, &'a [&'a [u8]])>,
+    use_rollups: bool,
+    fx_on: query::FxMode,
+    pieces: Vec<Piece>,
+}
+pub struct Sum {
+    accs: Vec<Acc>,
+    sb: ScanBuf,
+    bench: Bench,
+}
+impl Sum {
+    pub fn join(&mut self, o: Sum) {
+        for (a, b) in self.accs.iter_mut().zip(o.accs) {
+            a.join(b);
+        }
+    }
+}
+
+impl<'a> Execute<'a> {
+    /// `width`: how many threads there are, so an open day is cut into at most that many slices, of at least `grain`
+    /// bytes each.
+    pub fn new(doc: &'a Doc, bufs: &'a [&'a [u8]], width: usize, grain: usize) -> Result<Execute<'a>> {
+        let [qs, days, ur, fxf, fof, fpf] = doc.fields(0, ["queries", "days", "use_rollups", "fx", "fx_open", "fx_prefer"])?;
+        let cs = compile_all(doc, qs)?;
+        let use_rollups = doc.bool_or(ur, true)?;
+        let fx_on = fx_mode(doc, fxf, fof, fpf)?;
+        let mut x = Execute { cs, days: Vec::new(), use_rollups, fx_on, pieces: Vec::new() };
+        let mut left = bufs;
+        for pd in parse_days(doc, days)? {
+            let n = pd.segs.iter().map(|s| s.2.len()).sum::<usize>() + pd.shape.tail as usize + fx_items(&x.cs, pd.shape, use_rollups, fx_on).0.len();
+            let (own, rest) = left.split_at_checked(n).ok_or(Error::BadMessage)?;
+            left = rest;
+            let live = x.live(pd.shape);
+            if live.is_empty() {
+                continue;
+            }
+            let merges = live.iter().any(|&q| x.mode(q, pd.shape) == Mode::Merge);
+            let size: usize = own.iter().map(|b| b.len()).sum();
+            for (lo, hi) in slices(if merges { width.min(size / grain.max(1)) } else { 1 }) {
+                x.pieces.push(Piece { day: x.days.len(), lo, hi });
+            }
+            x.days.push((pd, own));
+        }
+        if !left.is_empty() {
+            return Err(Error::BadMessage);
+        }
+        Ok(x)
+    }
+    /// how many pieces there are
+    pub fn pieces(&self) -> usize {
+        self.pieces.len()
+    }
+    pub fn start(&self) -> Sum {
+        Sum { accs: self.cs.iter().map(|_| Acc::default()).collect(), sb: ScanBuf::default(), bench: Bench::default() }
+    }
+    fn live(&self, sh: DayShape) -> Vec<usize> {
+        (0..self.cs.len()).filter(|&i| in_range(&self.cs[i], sh.day)).collect()
+    }
+    fn mode(&self, q: usize, sh: DayShape) -> Mode {
+        query::mode_for(&self.cs[q], sh, self.use_rollups, self.fx_on)
+    }
+
+    /// Does piece i.
+    pub fn add(&self, i: usize, sum: &mut Sum) -> Result<()> {
+        let Piece { day, lo, hi } = self.pieces[i];
+        let (pd, bufs) = &self.days[day];
+        let (sh, cs, Sum { accs, sb, bench: Bench { raw, days } }) = (pd.shape, &self.cs, sum);
+        let site = cs.first().map_or(&b""[..], |c| c.site);
+        let live = self.live(sh);
+        let mut bufs = bufs.iter().copied();
+        let mut next = || bufs.next().ok_or(Error::BadMessage);
         // stored chunks of every segment, by logical id
         let mut stored: Vec<[Option<&[u8]>; NCH]> = Vec::with_capacity(pd.segs.len());
         for (_, _, chunks) in &pd.segs {
             let mut a = [None; NCH];
             for &p in chunks {
-                let b = *m.bufs.get(bi).ok_or(Error::BadMessage)?;
-                bi += 1;
-                a[seg::PHYS[p as usize] as usize] = Some(b).filter(|x| !x.is_empty());
+                a[seg::PHYS[p as usize] as usize] = Some(next()?).filter(|x| !x.is_empty());
             }
             stored.push(a);
         }
-        let tail = if sh.tail {
-            let b = *m.bufs.get(bi).ok_or(Error::BadMessage)?;
-            bi += 1;
-            Some(b)
-        } else {
-            None
-        };
-        let live: Vec<usize> = (0..cs.len()).filter(|&i| in_range(&cs[i], sh.day)).collect();
-        if live.is_empty() {
-            continue;
-        }
-        // filter-set blocks: one buf per item (empty: no matching rows)
-        let (items, per) = fx_items(&cs, sh, use_rollups, fx_on);
+        let tail = if sh.tail { Some(next()?) } else { None };
+        // filter-set blocks: one buf per item (empty: no matching rows). They are of the whole day: its first slice adds them
+        let (items, per) = if lo == 0 { fx_items(cs, sh, self.use_rollups, self.fx_on) } else { Default::default() };
         for (it, (_, k)) in items.iter().enumerate() {
-            let b = *m.bufs.get(bi).ok_or(Error::BadMessage)?;
-            bi += 1;
+            let b = next()?;
+            let mine = live.iter().copied().filter(|&qi| per[qi] == Some(it));
             if b.is_empty() {
-                for &qi in &live {
-                    if per[qi] == Some(it) {
-                        accs[qi].fx_days += 1;
-                    }
-                }
+                mine.for_each(|qi| accs[qi].fx_days += 1);
                 continue;
             }
             let raw = codec::get(b)?;
@@ -808,17 +896,15 @@ fn op_execute(m: &Msg) -> Result<Vec<u8>> {
             if bk != *k {
                 return Err(Error::BadMessage);
             }
-            for &qi in &live {
-                if per[qi] == Some(it) {
-                    accs[qi].fx_days += 1;
-                    query::apply_fx(&cs[qi], sh.day, *k, &blk, &mut accs[qi])?;
-                }
+            for qi in mine {
+                accs[qi].fx_days += 1;
+                query::apply_fx(&cs[qi], sh.day, *k, &blk, &mut accs[qi])?;
             }
         }
-        let raws: Vec<Vec<Option<Cow<[u8]>>>> = stored.iter().map(seg::inflate).collect::<Result<_>>()?;
+        let raws = seg::inflate_in(&stored, raw)?;
         if sh.additive() {
             for &qi in &live {
-                match query::mode_for(&cs[qi], sh, use_rollups, fx_on) {
+                match self.mode(qi, sh) {
                     Mode::Rollup => accs[qi].rollup_days += 1,
                     Mode::Fx => {}
                     _ => accs[qi].scan_days += 1,
@@ -829,7 +915,7 @@ fn op_execute(m: &Msg) -> Result<Vec<u8>> {
                 if is_r {
                     // the day rollup answers every rollup-mode query once for the whole day
                     let mut ru = Rollup::default();
-                    let rollup_qs: Vec<usize> = live.iter().copied().filter(|&qi| query::mode_for(&cs[qi], sh, use_rollups, fx_on) == Mode::Rollup).collect();
+                    let rollup_qs: Vec<usize> = live.iter().copied().filter(|&qi| self.mode(qi, sh) == Mode::Rollup).collect();
                     if rollup_qs.is_empty() {
                         continue;
                     }
@@ -854,7 +940,7 @@ fn op_execute(m: &Msg) -> Result<Vec<u8>> {
                         return Err(Error::BadMessage);
                     }
                 }
-                let d = if has_cols { Some(day::decode(&seg::cols_of(raw))?) } else { None };
+                let d = if has_cols { Some(Bench::decode(days, raw)?) } else { None };
                 if let Some(d) = &d {
                     if d.day != sh.day || d.site != site {
                         return Err(Error::BadMessage);
@@ -862,7 +948,7 @@ fn op_execute(m: &Msg) -> Result<Vec<u8>> {
                 }
                 for &qi in &live {
                     let c = &cs[qi];
-                    match query::mode_for(c, sh, use_rollups, fx_on) {
+                    match self.mode(qi, sh) {
                         Mode::Fx => {}
                         Mode::Rollup if pd.has_r => {}
                         Mode::Rollup => {
@@ -871,61 +957,66 @@ fn op_execute(m: &Msg) -> Result<Vec<u8>> {
                             }
                             query::apply_rollup(c, &ru, &mut accs[qi])?
                         }
-                        _ => query::scan_day(c, d.as_ref().ok_or(Error::BadQuery)?, &mut accs[qi], &mut sb)?,
+                        _ => query::scan_day(c, d.as_ref().ok_or(Error::BadQuery)?, &mut accs[qi], sb)?,
                     }
                 }
+                days.extend(d.map(Day::emptied));
             }
-        } else {
-            // open day: merged here only for the queries no filter-set block answers
-            let mq: Vec<usize> = live.iter().copied().filter(|&qi| query::mode_for(&cs[qi], sh, use_rollups, fx_on) == Mode::Merge).collect();
-            if mq.is_empty() {
-                continue;
-            }
-            let mut ds: Vec<Day> = Vec::with_capacity(raws.len() + 1);
-            for (si, raw) in raws.iter().enumerate() {
-                if !pd.segs[si].1 {
-                    ds.push(day::decode(&seg::cols_of(raw))?);
-                }
-            }
-            let mut tevs: Vec<Event> = Vec::new();
-            if let Some(t) = tail {
-                let mut all = Vec::new();
-                event::decode_framed(t, &mut all)?;
-                tevs.extend(all.into_iter().filter(|e| e.site == site && event::day_of(e.ts) == sh.day));
-                if !tevs.is_empty() {
-                    ds.push(day::build(site, sh.day, &tevs)?);
-                }
-            }
-            if ds.is_empty() {
-                continue;
-            }
-            let ins: Vec<&Day> = ds.iter().collect();
-            let d = merge::merge(site, sh.day, &ins, 0, FULL_HI)?;
-            for &qi in &mq {
-                accs[qi].merge_days += 1;
-                query::scan_day(&cs[qi], &d, &mut accs[qi], &mut sb)?;
+            return Ok(());
+        }
+        // open day: merged here only for the queries no filter-set block answers
+        let mq: Vec<usize> = live.iter().copied().filter(|&qi| self.mode(qi, sh) == Mode::Merge).collect();
+        if mq.is_empty() {
+            return Ok(());
+        }
+        let mut ds: Vec<Day> = Vec::with_capacity(raws.len() + 1);
+        for (si, raw) in raws.iter().enumerate() {
+            if !pd.segs[si].1 {
+                ds.push(Bench::decode(days, raw)?);
             }
         }
-    }
-    if bi != m.bufs.len() {
-        return Err(Error::BadMessage);
-    }
-    let mut j = Vec::new();
-    j.extend_from_slice(b"{\"results\":[");
-    for (i, (c, acc)) in cs.iter().zip(accs).enumerate() {
-        if i > 0 {
-            j.push(b',');
+        if let Some(t) = tail {
+            ds.extend(tail_day(site, sh.day, t)?);
         }
-        let stats = [acc.rollup_days as i64, acc.scan_days as i64, acc.merge_days as i64, acc.scanned_rows as i64, acc.fx_days as i64];
-        let rows = query::finish(c, acc);
-        j.extend_from_slice(b"{\"rows\":");
-        query::write_rows(&mut j, &rows);
-        for (name, v) in [&b",\"stats\":{\"rollup_days\":"[..], b",\"scan_days\":", b",\"merge_days\":", b",\"scanned_rows\":", b",\"fx_days\":"].iter().zip(stats) {
-            j.extend_from_slice(name);
-            write_int(&mut j, v);
+        if ds.is_empty() {
+            return Ok(());
         }
-        j.extend_from_slice(b"}}");
+        let ins: Vec<&Day> = ds.iter().collect();
+        let d = merge::merge(site, sh.day, &ins, lo, hi)?;
+        for &qi in &mq {
+            accs[qi].merge_days += (lo == 0) as u32;
+            query::scan_day(&cs[qi], &d, &mut accs[qi], sb)?;
+        }
+        drop(ins);
+        days.extend(ds.into_iter().map(Day::emptied));
+        Ok(())
     }
-    j.extend_from_slice(b"]}");
-    Ok(write_msg(&j, &[]))
+
+    /// The answer's JSON.
+    pub fn finish(&self, sum: Sum) -> Vec<u8> {
+        let mut j = Vec::new();
+        j.extend_from_slice(b"{\"results\":[");
+        for (i, (c, acc)) in self.cs.iter().zip(sum.accs).enumerate() {
+            if i > 0 {
+                j.push(b',');
+            }
+            let stats = [acc.rollup_days as i64, acc.scan_days as i64, acc.merge_days as i64, acc.scanned_rows as i64, acc.fx_days as i64];
+            let rows = query::finish(c, acc);
+            j.extend_from_slice(b"{\"rows\":");
+            query::write_rows(&mut j, &rows);
+            for (name, v) in [&b",\"stats\":{\"rollup_days\":"[..], b",\"scan_days\":", b",\"merge_days\":", b",\"scanned_rows\":", b",\"fx_days\":"].iter().zip(stats) {
+                j.extend_from_slice(name);
+                write_int(&mut j, v);
+            }
+            j.extend_from_slice(b"}}");
+        }
+        j.extend_from_slice(b"]}");
+        j
+    }
+}
+
+/// All visitors in n equal ranges of their (random) ids.
+pub fn slices(n: usize) -> impl Iterator<Item = (u32, u64)> {
+    let n = n.max(1) as u64;
+    (0..n).map(move |i| ((i * FULL_HI / n) as u32, (i + 1) * FULL_HI / n))
 }

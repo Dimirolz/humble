@@ -21,7 +21,7 @@ fn env(now: i64, seed: u64) -> &'static Env<'static> {
     let mut s = [7; 32];
     s[..8].copy_from_slice(&seed.to_le_bytes());
     let mut e = Env::new(now, s, cfg, Box::leak(Box::new(Cache::new(64 << 20))), &WORDS, &|_| {});
-    (e.test, e.tuning) = (true, Tuning { grace: 5_000_000, segment: 40 });
+    (e.test, e.tuning) = (true, Tuning { grace: 5_000_000, segment: 40, ..Tuning::default() });
     Box::leak(Box::new(e))
 }
 fn req(method: &str, path: &str, body: String, ip: usize, time: i64) -> &'static Req {

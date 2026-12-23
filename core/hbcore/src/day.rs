@@ -97,7 +97,20 @@ impl Default for Day<'_> {
     }
 }
 
+/// An empty list with the memory of a used one. What was in it is gone, so it may hold what lives shorter or longer.
+pub(crate) fn emptied<'b>(mut v: Vec<&[u8]>) -> Vec<&'b [u8]> {
+    v.clear();
+    v.into_iter().map(|_| &b""[..]).collect()
+}
+
 impl<'a> Day<'a> {
+    /// This day's memory for another one: `decode_into` clears the rest.
+    pub fn emptied<'b>(self) -> Day<'b> {
+        let Day { site: _, day, n, nusers, nsess, ts, typ, user_start, user_ids: _, user_sess, sess_start, sess_pv, sess_dur, sess_entry, sess_exit, dims, has } = self;
+        let dims = dims.map(|d| DimData { dict: emptied(d.dict), dict_n: 0, per_user: false, width: 0, codes: d.codes });
+        Day { site: b"", day, n, nusers, nsess, ts, typ, user_start, user_ids: Cow::Borrowed(b""), user_sess, sess_start, sess_pv, sess_dur, sess_entry, sess_exit, dims, has }
+    }
+
     #[inline]
     pub fn code(&self, dim: usize, row: usize, user: usize) -> u32 {
         let dd = &self.dims[dim];
@@ -181,7 +194,9 @@ pub fn build<'a>(site: &'a [u8], day: i64, evs: &[Event<'a>]) -> Result<Day<'a>>
 pub(crate) fn derive_sessions(d: &mut Day) {
     let n = d.n as usize;
     d.user_sess.clear();
+    d.user_sess.reserve(d.nusers as usize + 1);
     d.sess_start.clear();
+    d.sess_start.reserve(d.nusers as usize + 1);
     for u in 0..d.nusers as usize {
         d.user_sess.push(d.sess_start.len() as u32);
         for r in d.user_start[u] as usize..d.user_start[u + 1] as usize {

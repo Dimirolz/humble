@@ -318,6 +318,33 @@ pub fn decode_set_block(raw: &[u8]) -> Result<(Block<'_>, u32)> {
     Ok((decode_block_at(None, raw, &mut p)?, k))
 }
 
+/// Stored set blocks of one day over different visitors -> the stored block of them all.
+pub fn join_set_blocks(parts: &[Vec<u8>], codec: u8) -> Result<Vec<u8>> {
+    let raws: Vec<Cow<[u8]>> = parts.iter().map(|b| codec::get(b)).collect::<Result<_>>()?;
+    let (mut sum, mut k) = (Block::default(), None);
+    for raw in &raws {
+        let (b, bk) = decode_set_block(raw)?;
+        if *k.get_or_insert(bk) != bk {
+            return Err(Error::BadMessage);
+        }
+        sum.own += b.own;
+        for (l, more) in sum.lists.iter_mut().zip(b.lists) {
+            l.extend(more);
+        }
+    }
+    for l in sum.lists.iter_mut() {
+        l.sort_unstable_by(|x, y| x.0.cmp(y.0));
+        l.dedup_by(|y, x| {
+            let same = x.0 == y.0;
+            if same {
+                x.1 += y.1;
+            }
+            same
+        });
+    }
+    Ok(encode_set_block(&sum, k.ok_or(Error::BadMessage)?, codec))
+}
+
 pub struct Encoded {
     /// FXDIR raw payload
     pub dir: Vec<u8>,

@@ -2,12 +2,15 @@
 //! Every query has an etag (its text, its days' segments and log records): the same etag, nothing to compute.
 //! Filtered days go through small per-day blocks (src/core/fx.ts); a host with memory keeps them for the next question.
 use crate::core::{self, op, Res, E};
+use crate::crew::split;
 use crate::engine::current_rollup;
 use crate::js::J;
 use crate::obj;
 use crate::site::{Data, DayRow, Ev, Seg, Site, View, Want, ALL, BATCH};
 use crate::store::{Op, Reply};
 use crate::time::{spans_json, DAY_US};
+use hbcore::api::{fx_block, slices, Bench, Execute};
+use hbcore::{codec, fx::join_set_blocks};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, OnceLock};
 
@@ -59,15 +62,20 @@ impl<'a> Need<'a> {
     fn read(&self, site: &Site) -> Op {
         Op::Read { key: site.key(&format!("seg/{}", self.seg.k)), ranges: self.runs.iter().map(|(s, e)| (*s, e - s)).collect() }
     }
-    /// the chunks in the order asked for
-    fn chunks(&self, r: Result<Reply, String>) -> Res<Vec<Vec<u8>>> {
-        let Reply::Bytes(got) = r? else { return Err(E::Internal("a read without bytes".into())) };
+    /// the chunks in the order asked for, in what was read
+    fn chunks<'b>(&self, got: &'b [Vec<u8>]) -> Res<Vec<&'b [u8]>> {
         self.phys.iter().map(|p| {
             let (s, e) = (self.seg.offs[*p], self.seg.offs[*p + 1]);
             let i = self.runs.iter().position(|r| r.0 <= s && e <= r.1).unwrap();
             let part = got.get(i).and_then(|b| b.get((s - self.runs[i].0) as usize..(e - self.runs[i].0) as usize));
-            part.map(<[u8]>::to_vec).ok_or_else(|| E::Internal(format!("{}: cut short", self.seg.k)))
+            part.ok_or_else(|| E::Internal(format!("{}: cut short", self.seg.k)))
         }).collect()
+    }
+}
+fn bytes(r: Result<Reply, String>) -> Res<Vec<Vec<u8>>> {
+    match r? {
+        Reply::Bytes(b) => Ok(b),
+        _ => Err(E::Internal("a read without bytes".into())),
     }
 }
 fn ids(j: &[J]) -> Vec<usize> {
@@ -76,19 +84,31 @@ fn ids(j: &[J]) -> Vec<usize> {
 
 /// one or more of hbcore's input buffers, there already or still to be read
 enum Buf<'a> {
-    Own(Vec<Vec<u8>>),
+    Own(Vec<u8>),
     Shared(Arc<Vec<u8>>),
-    Chunks(Need<'a>),
-    /// the aggregates of one day under one filter set: name in the cache, request, segments' chunks, the open tail
-    Block(String, J, Vec<Need<'a>>, Option<Vec<u8>>),
+    /// a segment's chunks, and what was read for them
+    Chunks(Need<'a>, Vec<Vec<u8>>),
+    Block(Block<'a>),
+}
+/// the aggregates of one day under one filter set, to be made
+struct Block<'a> {
+    /// its name in the cache
+    key: String,
+    req: J,
+    needs: Vec<Need<'a>>,
+    /// an open day's part of the log
+    tail: Option<Vec<u8>>,
 }
 impl<'a> Buf<'a> {
     fn needs(&self) -> &[Need<'a>] {
         match self {
-            Buf::Chunks(n) => std::slice::from_ref(n),
-            Buf::Block(_, _, n, _) => n,
+            Buf::Chunks(n, _) => std::slice::from_ref(n),
+            Buf::Block(b) => &b.needs,
             _ => &[],
         }
+    }
+    fn size(&self) -> usize {
+        self.needs().iter().map(Need::size).sum()
     }
 }
 
@@ -155,11 +175,11 @@ fn plan<'a>(site: &Site, v: &View, rows: &'a [DayRow], qs: &[&J], o: Opts) -> Re
         for (g, ps) in own.iter().zip(p.list("segs")) {
             let c = ids(ps.list("chunks"));
             if !c.is_empty() {
-                bufs.push(Buf::Chunks(Need::new(g, c)));
+                bufs.push(Buf::Chunks(Need::new(g, c), vec![]));
             }
         }
         if p.b("tail") {
-            bufs.push(Buf::Own(vec![framed()]));
+            bufs.push(Buf::Own(framed()));
         }
         let full: Vec<&Seg> = own.iter().filter(|g| !g.rollup_only).copied().collect();
         for f in p.list("fx") {
@@ -180,51 +200,92 @@ fn plan<'a>(site: &Site, v: &View, rows: &'a [DayRow], qs: &[&J], o: Opts) -> Re
                 }
             };
             let req = obj! {"site": &site.host, "filters": filters, "k": k, "day": day, "nseg": full.len(), "codec": 1, "open": open};
-            bufs.push(Buf::Block(key, req, full.iter().map(|g| Need::new(g, cols[i].2.clone())).collect(), open.then(framed)));
+            bufs.push(Buf::Block(Block { key, req, needs: full.iter().map(|g| Need::new(g, cols[i].2.clone())).collect(), tail: open.then(framed) }));
         }
     }
     Ok(Run { req: req(plan), bufs })
 }
 
+/// how many threads this many stored bytes are worth
+fn threads(site: &Site, bytes: usize) -> usize {
+    (bytes / site.env.tuning.grain.max(1)).clamp(1, site.env.crew.size())
+}
+
 /// Reads all that is still missing, in as few batches as their size allows, and makes the filter blocks.
 async fn fill(site: &Site<'_>, runs: &mut [Run<'_>]) -> Res<()> {
-    let mut left = runs.iter_mut().flat_map(|r| &mut r.bufs).filter(|b| matches!(b, Buf::Chunks(_) | Buf::Block(..))).peekable();
+    let mut left = runs.iter_mut().flat_map(|r| &mut r.bufs).filter(|b| matches!(b, Buf::Chunks(..) | Buf::Block(_))).peekable();
     while left.peek().is_some() {
         let (mut group, mut size) = (Vec::new(), 0);
-        while let Some(b) = left.next_if(|b| size == 0 || size + b.needs().iter().map(Need::size).sum::<usize>() <= BATCH) {
-            size += b.needs().iter().map(Need::size).sum::<usize>();
+        while let Some(b) = left.next_if(|b| size == 0 || size + b.size() <= BATCH) {
+            size += b.size();
             group.push(b);
         }
         let mut got = site.io.batch(group.iter().flat_map(|b| b.needs()).map(|n| n.read(site)).collect()).await.into_iter();
+        let mut blocks = Vec::new();
         for b in group {
-            let mut parts = Vec::new();
-            for n in b.needs() {
-                parts.extend(n.chunks(got.next().unwrap_or_else(|| Err("no answer to a read".into())))?);
+            let read = b.needs().iter().map(|_| bytes(got.next().unwrap_or_else(|| Err("no answer to a read".into())))).collect::<Res<Vec<_>>>()?;
+            match b {
+                Buf::Chunks(_, r) => *r = read.into_iter().flatten().collect(),
+                _ => blocks.push((b, read)),
             }
-            *b = match b {
-                Buf::Block(key, req, _, tail) => {
-                    parts.extend(tail.take());
-                    let x = Arc::new(core::call(op::FX_BLOCK, req, &parts.iter().map(|b| &b[..]).collect::<Vec<_>>())?.1.remove(0));
-                    site.env.cache.put(std::mem::take(key), x.clone(), x.len());
-                    Buf::Shared(x)
-                }
-                _ => Buf::Own(parts),
-            };
         }
+        make(site, blocks)?;
+    }
+    Ok(())
+}
+/// Makes filter blocks from what was read for them, all days at once if there are threads. An open day, which is a merge
+/// of all its parts, is made in slices of its visitors.
+fn make(site: &Site, blocks: Vec<(&mut Buf, Vec<Vec<Vec<u8>>>)>) -> Res<()> {
+    let mut todo = Vec::new();
+    for (b, read) in &blocks {
+        let Buf::Block(b) = &**b else { continue };
+        let mut bufs = Vec::new();
+        for (n, r) in b.needs.iter().zip(read) {
+            bufs.extend(n.chunks(r)?);
+        }
+        bufs.extend(b.tail.as_deref());
+        let size = bufs.iter().map(|b| b.len()).sum::<usize>();
+        todo.push((b.req.to_string(), bufs, size, if b.tail.is_some() { threads(site, size) } else { 1 }));
+    }
+    let pieces: Vec<(usize, (u32, u64))> = todo.iter().enumerate().flat_map(|(i, t)| slices(t.3).map(move |s| (i, s))).collect();
+    let most = threads(site, todo.iter().map(|t| t.2).sum());
+    let sums = split(site.env.crew, most, pieces.len(), Default::default, |p, (out, bench): &mut (Vec<(usize, Vec<u8>)>, Bench)| {
+        let (i, (lo, hi)) = pieces[p];
+        out.push((p, fx_block(todo[i].0.as_bytes(), &todo[i].1, lo, hi, bench)?));
+        Ok(())
+    })?;
+    let mut made: Vec<(usize, Vec<u8>)> = sums.into_iter().flat_map(|s| s.0).collect();
+    made.sort_unstable_by_key(|m| m.0);
+    let mut made = made.into_iter().map(|m| m.1);
+    let cuts: Vec<usize> = todo.iter().map(|t| t.3).collect();
+    for ((b, _), n) in blocks.into_iter().zip(cuts) {
+        let mut parts: Vec<Vec<u8>> = made.by_ref().take(n).collect();
+        let x = Arc::new(if n == 1 { parts.remove(0) } else { join_set_blocks(&parts, codec::LZ4)? });
+        if let Buf::Block(b) = b {
+            site.env.cache.put(std::mem::take(&mut b.key), x.clone(), x.len());
+        }
+        *b = Buf::Shared(x);
     }
     Ok(())
 }
 /// the rows of every query
-fn execute(r: &Run) -> Res<Vec<Vec<J>>> {
+fn execute(site: &Site, r: &Run) -> Res<Vec<Vec<J>>> {
     let mut bufs: Vec<&[u8]> = Vec::new();
     for b in &r.bufs {
         match b {
-            Buf::Own(v) => bufs.extend(v.iter().map(|b| &b[..])),
+            Buf::Own(b) => bufs.push(b),
             Buf::Shared(b) => bufs.push(b),
-            _ => return Err(E::Internal("a buffer was not read".into())),
+            Buf::Chunks(n, read) => bufs.extend(n.chunks(read)?),
+            Buf::Block(_) => return Err(E::Internal("a buffer was not read".into())),
         }
     }
-    let r = core::call(op::EXECUTE, &r.req, &bufs)?.0;
+    let (req, width) = (r.req.to_string(), threads(site, bufs.iter().map(|b| b.len()).sum()));
+    let doc = hbcore::json::parse(req.as_bytes())?;
+    let x = Execute::new(&doc, &bufs, width, site.env.tuning.grain)?;
+    let mut sums = split(site.env.crew, width, x.pieces(), || x.start(), |i, sum| Ok(x.add(i, sum)?))?.into_iter();
+    let mut sum = sums.next().unwrap_or_else(|| x.start());
+    sums.for_each(|s| sum.join(s));
+    let r = J::parse(&x.finish(sum)).map_err(E::Internal)?;
     Ok(r.list("results").iter().map(|x| x.list("rows").to_vec()).collect())
 }
 
@@ -298,7 +359,7 @@ pub async fn serve(site: &Site<'_>, v: &View, qs: &[J], a: Ask<'_>) -> Res<Answe
     fill(site, &mut runs).await?;
     let mut runs = runs.iter();
     if !todo.is_empty() {
-        for (i, r) in todo.iter().zip(execute(runs.next().unwrap())?) {
+        for (i, r) in todo.iter().zip(execute(site, runs.next().unwrap())?) {
             if a.keep {
                 site.env.cache.put(name(*i), Arc::new(r.clone()), r.len() * 600);
             }
@@ -307,7 +368,7 @@ pub async fn serve(site: &Site<'_>, v: &View, qs: &[J], a: Ask<'_>) -> Res<Answe
     }
     let rt = match (a.rt, runs.next()) {
         (Some(now), Some(r)) => {
-            let mut r = execute(r)?;
+            let mut r = execute(site, r)?;
             Some(obj! {"totals": r[0].first().cloned().unwrap_or(J::Null), "pages": r.remove(1), "now": now})
         }
         _ => None,

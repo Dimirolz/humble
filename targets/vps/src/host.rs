@@ -6,6 +6,7 @@ use crate::http::{Body, Resp};
 use crate::store::Disk;
 use crate::time::now_us;
 use crate::{files, js};
+use hbapp::crew::Crew;
 use hbapp::env::{Cache, Env, Tuning, Words};
 use hbapp::http::{Client, Req};
 use hbapp::site::Site;
@@ -48,19 +49,49 @@ pub struct Host {
     gate: Gate,
 }
 
-/// At most one heavy request per core at a time: more would only cost memory.
-struct Gate(Mutex<usize>, Condvar);
+/// At most one thread per core works on questions, however many are asked: more would only cost memory. A question that
+/// is worth several takes the cores nobody uses at that moment, and none if there are none.
+struct Gate {
+    cores: usize,
+    free: Mutex<usize>,
+    news: Condvar,
+}
 struct Pass<'a>(&'a Gate);
 impl Gate {
+    fn new(cores: usize) -> Gate {
+        Gate { cores, free: Mutex::new(cores), news: Condvar::new() }
+    }
     fn pass(&self) -> Pass<'_> {
-        *self.1.wait_while(self.0.lock().unwrap(), |n| *n == 0).unwrap() -= 1;
+        *self.news.wait_while(self.free.lock().unwrap(), |n| *n == 0).unwrap() -= 1;
         Pass(self)
+    }
+    fn free_pass(&self) -> Option<Pass<'_>> {
+        let mut n = self.free.lock().unwrap();
+        *n = n.checked_sub(1)?;
+        Some(Pass(self))
     }
 }
 impl Drop for Pass<'_> {
     fn drop(&mut self) {
-        *self.0 .0.lock().unwrap() += 1;
-        self.0 .1.notify_one();
+        *self.0.free.lock().unwrap() += 1;
+        self.0.news.notify_one();
+    }
+}
+impl Crew for Gate {
+    fn size(&self) -> usize {
+        self.cores
+    }
+    fn all(&self, most: usize, work: &(dyn Fn() + Sync)) {
+        std::thread::scope(|s| {
+            for pass in (1..most).map_while(|_| self.free_pass()) {
+                // no thread to be had: the others do its part
+                let _ = std::thread::Builder::new().name("helper".into()).stack_size(1 << 20).spawn_scoped(s, move || {
+                    let _pass = pass;
+                    work()
+                });
+            }
+            work()
+        })
     }
 }
 
@@ -80,7 +111,7 @@ impl Host {
         }
         let h = Host {
             geo: Geo::open(data)?, disk: Disk::new(data), cfg: RwLock::new(Arc::new(cfg.clone())), cache: Cache::new(CACHE), tuning, test: std::env::var("HUMBLE_TEST_MODE").as_deref() == Ok("1"), accept,
-            warned: false.into(), steps: Mutex::new(()), paused: Mutex::default(), gate: Gate(Mutex::new(std::thread::available_parallelism().map_or(2, |n| n.get())), Condvar::new()), data: data.into(),
+            warned: false.into(), steps: Mutex::new(()), paused: Mutex::default(), gate: Gate::new(std::thread::available_parallelism().map_or(2, |n| n.get())), data: data.into(),
         };
         h.open_sites(&cfg)?;
         Ok(h)
@@ -139,7 +170,7 @@ impl Host {
         let _one = (path == "/api/compact").then(|| self.steps.lock().unwrap());
         let _pass = (path.starts_with("/api/v1/") || matches!(&path[..], "/api/mcp" | "/api/query" | "/api/realtime")).then(|| self.gate.pass());
         let mut e = env(&cfg.core, &self.cache);
-        (e.test, e.tuning) = (self.test, self.tuning);
+        (e.test, e.tuning, e.crew) = (self.test, self.tuning, &self.gate);
         let r = hbapp::api::handle(&e, req).drive(&self.disk);
         if self.test && path == "/api/test/pause" && r.status == 200 {
             let host = req.param("site").unwrap_or_else(|| cfg.core.sites[0].clone());

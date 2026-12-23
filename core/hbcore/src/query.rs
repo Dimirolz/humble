@@ -456,6 +456,20 @@ impl Acc {
     fn add_bucket(&mut self, b: i64, m: Metrics) {
         *self.by_bucket.entry(b).or_default() += m;
     }
+    /// Adds what was summed up elsewhere, over other days or other visitors.
+    pub fn join(&mut self, o: Acc) {
+        for (k, m) in o.by_key {
+            *self.by_key.entry(k).or_default() += m;
+        }
+        for (b, m) in o.by_bucket {
+            self.add_bucket(b, m);
+        }
+        self.fx_days += o.fx_days;
+        self.rollup_days += o.rollup_days;
+        self.scan_days += o.scan_days;
+        self.merge_days += o.merge_days;
+        self.scanned_rows += o.scanned_rows;
+    }
 }
 
 /// Rollup sections a rollup-mode day needs for this query.

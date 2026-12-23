@@ -81,23 +81,27 @@ pub fn merge<'a>(site: &'a [u8], dayn: i64, ins: &[&Day<'a>], lo: u32, hi: u64) 
     let mut cur = Vec::with_capacity(k);
     let mut end = Vec::with_capacity(k);
     let mut heap: BinaryHeap<Reverse<([u8; 16], usize)>> = BinaryHeap::with_capacity(k);
+    // how much there will be: rows exactly, visitors at most
+    let (mut n, mut nu) = (0, 0);
     for (i, d) in ins.iter().enumerate() {
         let (u0, u1) = (lower_bound(d, lo as u64), lower_bound(d, hi));
         cur.push(u0);
         end.push(u1);
+        n += (d.user_start[u1] - d.user_start[u0]) as usize;
+        nu += u1 - u0;
         if u0 < u1 {
             heap.push(Reverse((d.user_id(u0), i)));
         }
     }
-    let mut out = Day { site, day: dayn, ..Default::default() };
+    let mut out = Day { site, day: dayn, ts: Vec::with_capacity(n), typ: Vec::with_capacity(n), user_start: Vec::with_capacity(nu + 1), ..Default::default() };
     // per output row: (input, row, user in input)
-    let mut src: Vec<(u32, u32, u32)> = Vec::new();
-    let mut uids: Vec<u8> = Vec::new();
+    let mut src: Vec<(u32, u32, u32)> = Vec::with_capacity(n);
+    let mut uids: Vec<u8> = Vec::with_capacity(16 * nu);
     let mut rows: Vec<(i64, u32, u32, u32)> = Vec::new();
     let mut group: Vec<usize> = Vec::new();
     // per output visitor, the (input, visitor in input) pairs it came from
-    let mut upairs: Vec<(u32, u32)> = Vec::new();
-    let mut upair_start: Vec<u32> = Vec::new();
+    let mut upairs: Vec<(u32, u32)> = Vec::with_capacity(nu);
+    let mut upair_start: Vec<u32> = Vec::with_capacity(nu + 1);
     while let Some(Reverse((id, i0))) = heap.pop() {
         group.clear();
         group.push(i0);

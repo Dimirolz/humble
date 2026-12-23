@@ -6,13 +6,11 @@ use hbcore::ingest::{Built, Facts};
 
 pub mod op {
     pub const PLAN: u32 = 3;
-    pub const EXECUTE: u32 = 4;
     pub const INFO: u32 = 5;
     pub const EVENTS: u32 = 6;
     pub const PART: u32 = 7;
     pub const MERGE: u32 = 8;
     pub const DAY_ROLLUP: u32 = 10;
-    pub const FX_BLOCK: u32 = 11;
     pub const FX_COLS: u32 = 12;
 }
 
@@ -73,10 +71,18 @@ pub fn call(op: u32, req: &J, bufs: &[&[u8]]) -> Res<(J, Vec<Vec<u8>>)> {
     let m = api::parse_msg(&out).map_err(|e| E::Internal(e.name().into()))?;
     let j = J::parse(m.json).map_err(E::Internal)?;
     if !ok {
-        let e = j.s("error").to_string();
-        return Err(if e == "BadEncoding" || e == "OutOfMemory" { E::Internal(e) } else { E::Bad(e) });
+        return Err(refused(j.s("error")));
     }
     Ok((j, m.bufs.iter().map(|b| b.to_vec()).collect()))
+}
+
+fn refused(e: &str) -> E {
+    if e == "BadEncoding" || e == "OutOfMemory" { E::Internal(e.into()) } else { E::Bad(e.into()) }
+}
+impl From<hbcore::Error> for E {
+    fn from(e: hbcore::Error) -> E {
+        refused(e.name())
+    }
 }
 
 /// One hit through hbcore's ingest, called directly: as JSON through `call`, writing and reading the message cost more

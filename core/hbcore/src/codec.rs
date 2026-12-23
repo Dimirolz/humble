@@ -41,45 +41,65 @@ pub fn put(out: &mut Vec<u8>, raw: &[u8], codec: u8) {
     }
 }
 
-/// The raw bytes of a stored chunk: borrowed for raw chunks, decompressed otherwise.
-pub fn get(chunk: &[u8]) -> Result<Cow<'_, [u8]>> {
+/// A stored chunk's codec, raw length and payload. The length is one the payload can produce.
+fn open(chunk: &[u8]) -> Result<(u8, usize, &[u8])> {
     let (&codec, rest) = chunk.split_first().ok_or(Error::BadEncoding)?;
     let mut p = 0;
     let n = enc::uvarint(rest, &mut p)?;
     let body = &rest[p..];
-    if n > MAX_RAW as u64 {
+    if n > MAX_RAW as u64 || !supported(codec) {
         return Err(Error::BadEncoding);
     }
     let n = n as usize;
+    // an LZ4 block expands at most ~255x
+    if (codec == RAW && body.len() != n) || (codec == LZ4 && n > body.len().saturating_mul(255) + 16) {
+        return Err(Error::BadEncoding);
+    }
+    Ok((codec, n, body))
+}
+
+fn unpack(codec: u8, body: &[u8], out: &mut [u8]) -> Result<()> {
     match codec {
-        RAW => {
-            if body.len() != n {
-                return Err(Error::BadEncoding);
-            }
-            Ok(Cow::Borrowed(body))
-        }
-        LZ4 => {
-            // an LZ4 block expands at most ~255x; refuse lengths the payload cannot produce
-            if n > body.len().saturating_mul(255) + 16 {
-                return Err(Error::BadEncoding);
-            }
-            let mut out = alloc::vec![0u8; n];
-            let got = lz4_flex::block::decompress_into(body, &mut out).map_err(|_| Error::BadEncoding)?;
-            if got != n {
-                return Err(Error::BadEncoding);
-            }
-            Ok(Cow::Owned(out))
-        }
+        LZ4 => match lz4_flex::block::decompress_into(body, out) {
+            Ok(got) if got == out.len() => Ok(()),
+            _ => Err(Error::BadEncoding),
+        },
         #[cfg(feature = "deflate")]
-        DEFLATE => {
-            let out = miniz_oxide::inflate::decompress_to_vec_with_limit(body, n).map_err(|_| Error::BadEncoding)?;
-            if out.len() != n {
-                return Err(Error::BadEncoding);
-            }
-            Ok(Cow::Owned(out))
-        }
+        DEFLATE => match miniz_oxide::inflate::decompress_to_vec_with_limit(body, out.len()) {
+            Ok(v) if v.len() == out.len() => Ok(out.copy_from_slice(&v)),
+            _ => Err(Error::BadEncoding),
+        },
         _ => Err(Error::BadEncoding),
     }
+}
+
+/// The raw bytes of a stored chunk: borrowed for raw chunks, decompressed otherwise.
+pub fn get(chunk: &[u8]) -> Result<Cow<'_, [u8]>> {
+    let (codec, n, body) = open(chunk)?;
+    if codec == RAW {
+        return Ok(Cow::Borrowed(body));
+    }
+    let mut out = alloc::vec![0u8; n];
+    unpack(codec, body, &mut out)?;
+    Ok(Cow::Owned(out))
+}
+
+/// How much room `get_in` takes for a chunk.
+pub fn room(chunk: &[u8]) -> Result<usize> {
+    let (codec, n, _) = open(chunk)?;
+    Ok(if codec == RAW { 0 } else { n })
+}
+
+/// Like `get`, but decompresses into the front of `free` and leaves the rest of it there.
+pub fn get_in<'b>(chunk: &'b [u8], free: &mut &'b mut [u8]) -> Result<&'b [u8]> {
+    let (codec, n, body) = open(chunk)?;
+    if codec == RAW {
+        return Ok(body);
+    }
+    let (out, rest) = core::mem::take(free).split_at_mut_checked(n).ok_or(Error::BadEncoding)?;
+    *free = rest;
+    unpack(codec, body, out)?;
+    Ok(out)
 }
 
 #[cfg(test)]
