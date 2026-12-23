@@ -8,8 +8,12 @@ Run in a folder of the owner's choice. The blog repo is fine: `humble.json` is s
 in `.humble/`, which ignores itself (for git only: if a static server publishes this folder as it is, run humble in
 the folder above it, or the keys get served).
 
-    npx humble-analytics init --site <hostname> --yes --json [--patch <layout file with </head>>] [--tz <IANA zone>] [--local]
+    git clone https://github.com/Dimirolz/humble-analytics ~/humble-analytics    # once; there is no npm package yet
+    cd ~/humble-analytics && npm ci && npm run build                             # needs Node 22.19+
+    cd <the folder you chose>
+    node ~/humble-analytics/cli/humble.mjs init --site <hostname> --yes --json [--patch <layout file with </head>>] [--tz <IANA zone>] [--local]
 
+- `~/humble-analytics` may be any other folder outside the blog. The commands below use this path.
 - One JSON object on stdout; progress (and npm's own notices) on stderr. With `--json`, init does not wait for the
   first view; that is the separate `wait` step below.
 - Exit codes: 0 ok; 2 an argument is missing (the JSON `error` has `code`, `message`, `hint`, and `valid_values`
@@ -24,16 +28,16 @@ the folder above it, or the keys get served).
   `_includes/head.html`; plain HTML: each page, `--patch a.html --patch posts/b.html`). Without it nothing is patched
   and you place `snippet` yourself.
 - `--tz` defaults to the machine's time zone. `--agent none` skips registering the MCP with Claude Code.
-- `--local`: a trial without a Cloudflare account (`wrangler dev` on localhost:8787; `npx humble-analytics stop` stops it).
+- `--local`: a trial without a Cloudflare account (`wrangler dev` on localhost:8787; `node ~/humble-analytics/cli/humble.mjs stop` stops it).
   Its snippet points at localhost and carries `data-allow-local`: do not ship that to the live site. Later,
-  `npx humble-analytics init --deploy --yes --json` moves the install to Cloudflare and replaces the snippet in the patched file.
+  `node ~/humble-analytics/cli/humble.mjs init --deploy --yes --json` moves the install to Cloudflare and replaces the snippet in the patched file.
   Local mode fakes the visitor's country (wrangler's test data): do not report it. A local trial counts visits from
   any origin (serve the blog on 127.0.0.1; the hostname need not resolve).
-- More sites in the same install: `npx humble-analytics add-site <hostname> --yes --json [--patch FILE]`. The dashboard then
+- More sites in the same install: `node ~/humble-analytics/cli/humble.mjs add-site <hostname> --yes --json [--patch FILE]`. The dashboard then
   shows a site switcher; the MCP tools take `site`.
 - Optional, per site (init, add-site, snippet): `--outbound` counts clicks on links to other sites, `--files` counts
   file downloads (pdf, zip, ...). They add `data-outbound` / `data-files` to the snippet. Each counted click is one
-  more request on the free plan; ask the owner before turning them on. `npx humble-analytics snippet <host> --outbound --files
+  more request on the free plan; ask the owner before turning them on. `node ~/humble-analytics/cli/humble.mjs snippet <host> --outbound --files
   --patch FILE` changes an installed snippet. Counted URLs are stored in full (origin included).
 
 The init JSON:
@@ -47,7 +51,7 @@ The init JSON:
   log or echo that JSON; show the owner the token's first 8 characters at most.
 - `llms_txt`, `config_file`, `keys_file` (`.humble/keys.json`: `owner`, `read: {id, token}`), `next` (what is left).
 
-Then start `npx humble-analytics wait --timeout 120 --json` and open a page of the blog with the snippet (before or during the
+Then start `node ~/humble-analytics/cli/humble.mjs wait --timeout 120 --json` and open a page of the blog with the snippet (before or during the
 wait; exit 0 = the first view is counted; `first_view: {site, path, after_s}`). Open it in a real browser: curl,
 empty or non-browser user agents and hits without JavaScript are dropped as bots by design (counted in `dropped`,
 never as views), and an automated browser (headless Chrome, Playwright, an agent's browser: `navigator.webdriver`, a
@@ -123,7 +127,7 @@ Tools (all read-only except `annotate`):
     number inside props, anything across days for one reader. Use `raw_export` for those.
 - `raw_export {site?, period?|from+to, format?}` (the escape hatch): every stored event, one file per local day:
   `GET <base>/_a/api/v1/raw/<site>/<YYYY-MM-DD>.parquet` (or `.ndjson.gz`, `.ndjson`) with
-  `Authorization: Bearer <token>`. Needs a token with the **raw** scope (`npx humble-analytics token create --scope raw`; the
+  `Authorization: Bearer <token>`. Needs a token with the **raw** scope (`node ~/humble-analytics/cli/humble.mjs token create --scope raw`; the
   owner decides: these are per-visit rows). A token without the raw scope gets `forbidden_scope`. The tool returns the URLs and this recipe:
 
       INSTALL httpfs; LOAD httpfs;
@@ -203,7 +207,7 @@ When you see a spike or a drop in `overview` (a day far above or below its neigh
   A tool that needs a missing scope answers `read_only` (annotate) or `forbidden_scope` (raw) with the command for
   the owner; just call it to find out. Ask the owner for a scope only when you need it, and say why (raw: when
   `query` cannot answer).
-- `npx humble-analytics token list` (ids and scopes, never secrets) | `create [--name N] [--scope read|annotate|raw|annotate,raw]`
+- `node ~/humble-analytics/cli/humble.mjs token list` (ids and scopes, never secrets) | `create [--name N] [--scope read|annotate|raw|annotate,raw]`
   (shows the new token once; e.g. `--scope annotate --name claude`) | `revoke <id>` (stops working within a minute).
 - Annotations over REST (owner key or an annotate token): `GET|POST <base>/_a/api/v1/annotations`,
   `PATCH|DELETE <base>/_a/api/v1/annotations/<id>` (body `{date, time?, text, url?}`; `?site=` for another site).

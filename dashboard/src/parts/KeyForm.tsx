@@ -1,7 +1,7 @@
 import { Show, createSignal } from "solid-js";
 
 /** A private dashboard without a working key: one field for it. A real form with a user name, so that password managers
- *  save and fill the key. The whole owner link works too: it is what `npx humble-analytics link` prints. */
+ *  save and fill the key. The whole owner link works too: it is what `node ~/humble-analytics/cli/humble.mjs link` prints. */
 export function KeyForm(p: { why: string; signIn: (key: string) => Promise<boolean>; onOpen: () => void }) {
   const [wrong, setWrong] = createSignal<string>();
   const [busy, setBusy] = createSignal(false);
@@ -30,7 +30,7 @@ export function KeyForm(p: { why: string; signIn: (key: string) => Promise<boole
         <button type="submit" class="btn" disabled={busy()}>Open</button>
       </div>
       <Show when={wrong()}><p class="nerr" role="alert">{wrong()}</p></Show>
-      <p id="hb-key-where" class="hint">Where it is: run <code>npx humble-analytics link</code> in the folder where you installed humble.</p>
+      <p id="hb-key-where" class="hint">Where it is: in the folder where you installed humble, run <code>node ~/humble-analytics/cli/humble.mjs link</code> (the path is that of your clone of humble).</p>
     </form>
   );
 }

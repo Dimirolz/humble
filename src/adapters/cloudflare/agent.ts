@@ -112,7 +112,7 @@ function backendFor(env: Env, cfg: Config, req: Request, nowUs: () => number, wh
 export async function handleAgent(req: Request, url: URL, env: Env, cfg: Config): Promise<Response | null> {
   const path = url.pathname;
   if (path === "/api/mcp") {
-    if (!cfg.sites?.length) return err(500, "no_sites", "This install has no SITES configured.", "Run `npx humble-analytics add-site <host>`.");
+    if (!cfg.sites?.length) return err(500, "no_sites", "This install has no SITES configured.", "Run `node ~/humble-analytics/cli/humble.mjs add-site <host>`.");
     // test mode: ?now=µs moves the clock, like the v1 API
     const now = cfg.testMode && url.searchParams.has("now") ? () => +url.searchParams.get("now")! : () => Date.now() * 1000;
     let who: Who | null = null;

@@ -6,15 +6,15 @@ rely on. The code: `cli/humble.mjs` (installer), `src/core/mcp.ts` (MCP), `src/a
 
 ## Quick start
 
-- **Try it locally.** In your blog repo, outside the published files, run `npx humble-analytics init --local`.
-  No Cloudflare account needed. Don't publish the local script. Stop with `npx humble-analytics stop`.
-  Going live with `npx humble-analytics init --deploy` starts with **no visits**. Local data stays on your computer.
+- **Try it locally.** In your blog repo, outside the published files, run `node ~/humble-analytics/cli/humble.mjs init --local`.
+  No Cloudflare account needed. Don't publish the local script. Stop with `node ~/humble-analytics/cli/humble.mjs stop`.
+  Going live with `node ~/humble-analytics/cli/humble.mjs init --deploy` starts with **no visits**. Local data stays on your computer.
   The installer updates scripts it added. Replace any you added by hand before publishing.
-- **Add a site.** Run `npx humble-analytics add-site other-blog.com` in the same folder.
-- **Share the dashboard.** `npx humble-analytics init --public` opens totals, lists and public notes for
+- **Add a site.** Run `node ~/humble-analytics/cli/humble.mjs add-site other-blog.com` in the same folder.
+- **Share the dashboard.** `node ~/humble-analytics/cli/humble.mjs init --public` opens totals, lists and public notes for
   **every site** in this install to everyone. Individual visits stay private. Use
-  `npx humble-analytics init --public=false` to make it private again. Never share the owner link.
-- **Manage agent keys.** Run `npx humble-analytics token list`, then `npx humble-analytics token revoke <id>`
+  `node ~/humble-analytics/cli/humble.mjs init --public=false` to make it private again. Never share the owner link.
+- **Manage agent keys.** Run `node ~/humble-analytics/cli/humble.mjs token list`, then `node ~/humble-analytics/cli/humble.mjs token revoke <id>`
   to disable one. Keep the output of `connect --print` and `init --json` private. Both include secrets.
 
 ## Shape
@@ -26,11 +26,11 @@ rely on. The code: `cli/humble.mjs` (installer), `src/core/mcp.ts` (MCP), `src/a
 
 ## 1. Commands
 ```
-npx humble-analytics init                     install or update; asks only for the site's hostname
-npx humble-analytics add-site <host>          one more site in the same install
-npx humble-analytics connect [--print]        register the MCP with the user's agent, annotate token (or print the commands)
-npx humble-analytics wait [--timeout S]       until the first view is counted
-npx humble-analytics status | link | snippet [host] [--patch FILE]... | token list|create|revoke <id> | stop
+node ~/humble-analytics/cli/humble.mjs init                     install or update; asks only for the site's hostname
+node ~/humble-analytics/cli/humble.mjs add-site <host>          one more site in the same install
+node ~/humble-analytics/cli/humble.mjs connect [--print]        register the MCP with the user's agent, annotate token (or print the commands)
+node ~/humble-analytics/cli/humble.mjs wait [--timeout S]       until the first view is counted
+node ~/humble-analytics/cli/humble.mjs status | link | snippet [host] [--patch FILE]... | token list|create|revoke <id> | stop
 ```
 - **Same flags everywhere:** `--yes` (no questions), `--json` (one JSON object on stdout, progress on stderr),
   `--dir PATH`. For init: `--site`, `--tz` (default: the machine's zone), `--patch FILE` (repeatable: one per page of a plain-HTML site), `--no-patch`,
@@ -69,10 +69,10 @@ npx humble-analytics status | link | snippet [host] [--patch FILE]... | token li
 | key | form | can | where |
 |---|---|---|---|
 | owner key | `hb_owner_<32 base64url>` | everything: dashboard, tokens, admin endpoints | `.humble/keys.json` `owner`; stored on Cloudflare as the secret `DASHBOARD_TOKEN` |
-| read token | `hb_ro_<id8>_<32 alnum>` | the dashboard API v1 aggregates (config, sites, overview, list, realtime) and the MCP tools, read-only; no raw data (not `export`), no admin | `npx humble-analytics token create` (`--scope read` is the default there); any number, each revocable |
-| annotate token | `hb_an_<id8>_<32 alnum>` (scope `annotate`) | a read token that also writes annotations: `private` only, and changes only its own | **the installer's agent token** (`.humble/keys.json` `read`, named `agent`); more with `npx humble-analytics token create --scope annotate --name <agent>`; the name labels its notes |
-| raw token | `hb_ro_<id8>_<32 alnum>` (scope `raw`) | what a read token can, plus the raw day files `api/v1/raw/…` and the MCP `raw_export` (per-visit rows: the owner grants it) | `npx humble-analytics token create --scope raw`; not in `keys.json`; made on demand, revocable |
-| annotate + raw | `hb_an_<id8>_<32 alnum>` (scope `annotate,raw`) | both grants | `npx humble-analytics token create --scope annotate,raw` |
+| read token | `hb_ro_<id8>_<32 alnum>` | the dashboard API v1 aggregates (config, sites, overview, list, realtime) and the MCP tools, read-only; no raw data (not `export`), no admin | `node ~/humble-analytics/cli/humble.mjs token create` (`--scope read` is the default there); any number, each revocable |
+| annotate token | `hb_an_<id8>_<32 alnum>` (scope `annotate`) | a read token that also writes annotations: `private` only, and changes only its own | **the installer's agent token** (`.humble/keys.json` `read`, named `agent`); more with `node ~/humble-analytics/cli/humble.mjs token create --scope annotate --name <agent>`; the name labels its notes |
+| raw token | `hb_ro_<id8>_<32 alnum>` (scope `raw`) | what a read token can, plus the raw day files `api/v1/raw/…` and the MCP `raw_export` (per-visit rows: the owner grants it) | `node ~/humble-analytics/cli/humble.mjs token create --scope raw`; not in `keys.json`; made on demand, revocable |
+| annotate + raw | `hb_an_<id8>_<32 alnum>` (scope `annotate,raw`) | both grants | `node ~/humble-analytics/cli/humble.mjs token create --scope annotate,raw` |
 
 Token scopes (src/core/scopes.ts): every token reads; `annotate` and `raw` are grants on top of read, given only by
 the owner key, and they combine. The scope is stored on the server (`tokens.scope`: `read`, `annotate`, `raw`,
@@ -127,7 +127,7 @@ place of the usual empty banner (which stays for a quiet period of a site that h
 - "**Waiting for the first view…**". It polls realtime every 5 s while visible (every 30 s after 15 min) and flips
   to "**First view counted** /path" when the first view arrives. The header's "reading now" changes in the same
   frame, and 1.5 s later the normal overview replaces the block;
-- "**Connect your agent**": `npx humble-analytics connect`, the MCP URL, and the `llms.txt` link.
+- "**Connect your agent**": `node ~/humble-analytics/cli/humble.mjs connect`, the MCP URL, and the `llms.txt` link.
 - When this browser is set not to be counted (the footer's "Don't count this browser"), the block says so and offers
   "Count it again", since the owner's own visit would never arrive.
 - With several sites, the header's site switcher picks the site; each site that has never logged a view shows its own

@@ -65,7 +65,7 @@ export function FirstRun(p: { api: Adapter; site: string; onLive: (r: Realtime) 
         <button type="button" class="btn" onClick={copy} aria-label="Copy the snippet">{copied() ? "Copied" : "Copy"}</button>
       </div>
       <h2>Connect your agent</h2>
-      <p class="hint">Run <code>npx humble-analytics connect</code> in the folder you installed from: it makes a key for your agent and adds humble to Claude Code.
+      <p class="hint">Run <code>node ~/humble-analytics/cli/humble.mjs connect</code> in the folder you installed from (the path is that of your clone of humble): it makes a key for your agent and adds humble to Claude Code.
         The agent reads your numbers and may add private notes to this chart; only you publish them.
         Other agents: MCP at <code>{mcp()}</code> with that key, or point them at <a href={base().href + "llms.txt"}>llms.txt</a>.</p>
     </section>

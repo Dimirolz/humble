@@ -414,7 +414,7 @@ async function one(m: Rpc, auth: Auth, backend: () => AgentBackend): Promise<unk
       if (typeof name !== "string") return rpcErr(id, -32602, "params.name: the tool name", { valid_values: ALL_TOOLS.map((t) => t.name) });
       if (!ALL_TOOLS.some((t) => t.name === name)) return rpcErr(id, -32602, `unknown tool ${name}`, { code: "unknown_tool", valid_values: ALL_TOOLS.map((t) => t.name) });
       const role = await auth();
-      if (!role) return toolResult(id, new ToolError("unauthorized", "This MCP endpoint needs a read token.", "Send Authorization: Bearer <read token> (or ?key=<read token>). Create one with `npx humble-analytics token create`; the installer registers it with Claude Code."), true);
+      if (!role) return toolResult(id, new ToolError("unauthorized", "This MCP endpoint needs a read token.", "Send Authorization: Bearer <read token> (or ?key=<read token>). Create one with `node ~/humble-analytics/cli/humble.mjs token create`; the installer registers it with Claude Code."), true);
       if (typeof args !== "object" || Array.isArray(args)) return toolResult(id, new ToolError("bad_argument", "arguments must be an object.", "Example: {\"period\": \"7d\"}."), true);
       try {
         if (NOTE_TOOLS.some((t) => t.name === name)) {

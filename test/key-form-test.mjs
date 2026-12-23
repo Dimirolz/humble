@@ -45,7 +45,7 @@ try {
   const clear = () => b.evalJs("localStorage.clear()");
 
   await open(); await until(b, FORM); await sleep(300);
-  ok(/private/.test(await text(".keyform label")) && /npx humble-analytics link/.test(await text("#hb-key-where")), "no key: the form, and where the key is");
+  ok(/private/.test(await text(".keyform label")) && /cli\/humble\.mjs link/.test(await text("#hb-key-where")), "no key: the form, and where the key is");
   ok(await b.evalJs("!document.querySelector('.banner.error') && !document.querySelector('.bar2') && !document.querySelector('main')"), "no error banner and no empty dashboard around it");
   ok(await b.evalJs(`(() => { const f = document.querySelector('form.keyform'), p = f.querySelector('input[type=password]'), u = f.querySelector('input[autocomplete=username]');
     return p.autocomplete === 'current-password' && !!p.name && !!u?.value && !!f.querySelector('button[type=submit]'); })()`), "a form password managers understand");

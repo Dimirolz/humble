@@ -48,7 +48,7 @@ export async function handleNotes(req: Request, url: URL, env: Env, cfg: Config,
   const read = req.method === "GET" && !m[1];
   if (!who && !(read && cfg.publicDashboard)) return json({ error: "unauthorized", code: "unauthorized", message: "Annotations need a key.", hint: "Send Authorization: Bearer <owner key, or a token>." }, 401);
   if (!read && !can(who?.role, "annotate"))
-    return json({ error: "forbidden", code: "read_only", message: "This key can read but not annotate.", hint: "Use the owner key, or a token with the annotate scope: `npx humble-analytics token create --scope annotate --name <agent>` (or POST /api/tokens {\"scope\": \"annotate\"})." }, 403);
+    return json({ error: "forbidden", code: "read_only", message: "This key can read but not annotate.", hint: "Use the owner key, or a token with the annotate scope: `node ~/humble-analytics/cli/humble.mjs token create --scope annotate --name <agent>` (or POST /api/tokens {\"scope\": \"annotate\"})." }, 403);
   const b = req.method === "POST" || req.method === "PATCH" ? await body(req).catch((e) => e as NoteError) : null;
   if (b instanceof NoteError) return fail(b);
   const site = b && typeof (b as { site?: unknown }).site === "string" ? (b as { site: string }).site : await siteOf();
