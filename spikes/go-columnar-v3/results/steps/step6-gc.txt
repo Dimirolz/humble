@@ -1,6 +1,0 @@
-default: warm 159 peak 161 heap 82 gc_cpu 0.009 sum30_p50 595; rebuild_peak 378 in 0:17.49
-GOGC=50: warm 118 peak 130 heap 84 gc_cpu 0.022 sum30_p50 613; rebuild_peak 301 in 0:18.19
-GOGC=25: warm 91 peak 99 heap 68 gc_cpu 0.050 sum30_p50 768; rebuild_peak 261 in 0:22.67
-GOMEMLIMIT=64MiB: warm 66 peak 78 heap 47 gc_cpu 0.039 sum30_p50 666; rebuild_peak 207 in 0:46.42
-GOMEMLIMIT=128MiB: warm 128 peak 133 heap 94 gc_cpu 0.010 sum30_p50 591; rebuild_peak 201 in 0:27.44
-GOMEMLIMIT=256MiB: warm 165 peak 165 heap 97 gc_cpu 0.010 sum30_p50 566; rebuild_peak 275 in 0:17.34

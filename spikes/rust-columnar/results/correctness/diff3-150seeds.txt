@@ -1,6 +1,0 @@
-=== RUN   TestDifferential3
-    diff3_test.go:328: compared 39000 queries x4 paths (rollups: go 7964, rust 7964), 9000 funnels, 4500 retention over 900 steps; 0 differences
-    diff3_test.go:330: on disk: 848 manifests byte-equal, 43742 parts canonical-equal (0 also SHA-equal), 1274 raw segments byte-equal, 370 zstd segments equal decoded
---- PASS: TestDifferential3 (1215.30s)
-PASS
-EXIT 0

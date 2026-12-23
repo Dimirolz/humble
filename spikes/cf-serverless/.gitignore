@@ -1,9 +1,0 @@
-node_modules/
-core/target/
-.wrangler/
-dist/
-public/
-.dev.vars
-selfhost/humble
-selfhost/data/
-selfhost/public/

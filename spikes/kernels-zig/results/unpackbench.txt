@@ -1,7 +1,0 @@
-w= 1  generic 1.016  comptime 0.379  vec-base 0.343  vec-v3 0.093  ns/value
-w= 3  generic 1.015  comptime 0.482  vec-base 0.583  vec-v3 0.148  ns/value
-w= 8  generic 1.014  comptime 0.305  vec-base 0.119  vec-v3 0.072  ns/value
-w=11  generic 1.014  comptime 0.539  vec-base 0.607  vec-v3 0.106  ns/value
-w=16  generic 1.013  comptime 0.307  vec-base 0.111  vec-v3 0.083  ns/value
-w=24  generic 1.021  comptime 0.403  vec-base 0.308  vec-v3 0.105  ns/value
-w=32  generic 1.013  comptime 0.308  vec-base 0.308  vec-v3 0.308  ns/value

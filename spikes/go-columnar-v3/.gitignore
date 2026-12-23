@@ -1,5 +1,0 @@
-/bin/
-/data/
-/results/profiles/*.bin
-/.duckdb/
-__pycache__/
