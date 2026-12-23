@@ -1,4 +1,4 @@
-// The agent door on Cloudflare (v0.5): read-only tokens, the MCP endpoint, the role check.
+// The agent door on Cloudflare: read-only tokens, the MCP endpoint, the role check.
 //   POST /api/mcp             MCP (src/core/mcp.ts); initialize / tools/list / ping never touch a DO
 //   GET  /api/auth            {role: "owner" | the token's scope} for the key sent (the installer checks its keys with it)
 //   GET  /api/tokens          owner: the tokens (no secrets)
@@ -91,7 +91,7 @@ function backendFor(env: Env, cfg: Config, req: Request, nowUs: () => number, wh
     overview: (site, q: V1Query, now) => run(site, { kind: "overview", q, rt: false, have: null, now: null }, now),
     list: (site, q: V1Query, dim: ListDim, limit, search, channel, now, ext) => run(site, { kind: "list", q, dim, limit, search, channel, now: null, ...(ext?.agent ? { agent: ext.agent } : {}) }, now),
     realtime: (site, now) => run(site, { kind: "realtime", now: null }, now),
-    // annotations (N4): every MCP writer is an agent; the owner key through MCP is an agent with the owner's rights
+    // annotations: every MCP writer is an agent; the owner key through MCP is an agent with the owner's rights
     notes: (site) => noteBackend(stub(site), site, who ? { by: "agent", author: who.role === "owner" ? "agent" : who.name, owner: who.role === "owner", tokenId: who.id } : null),
     query: async (site, qs) => {
       const x = await stub(site).query(site, qs, {});

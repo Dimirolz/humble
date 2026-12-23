@@ -1,6 +1,5 @@
-// Queries answered where the data lives: the site's Durable Object on Cloudflare (the
-// Worker only forwards), the Worker itself in the D1 mode, the Node server. One function for the
-// dashboard and for agents (POST /api/query):
+// Queries answered where the data lives: in the site's Durable Object (the
+// Worker only forwards). One function for the dashboard and for agents (POST /api/query):
 //   - every query gets an etag: a hash of the query and of the data it reads (the segment keys of its
 //     days, and its days' log tail records). A client that sends the etag it holds (`have`) gets
 //     {same: true} instead of rows, so a warm reload is one small request;
@@ -28,7 +27,7 @@ export interface ServeOpts {
   codec?: number;
   /** filter-set blocks before rollups (a host with a block cache) */
   prefer?: boolean;
-  /** filter-set blocks at all (off: the v0.3 plan, rollups and scans) */
+  /** filter-set blocks at all (off: rollups and scans) */
   fx?: boolean;
   /** block misses are computed in groups of this many stored events, yielding in between (0: one go) */
   yieldEvents?: number;

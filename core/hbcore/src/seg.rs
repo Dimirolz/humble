@@ -1,4 +1,4 @@
-//! HBD2 segments: the v0.2 object format. One immutable object holds a slice of one (site, UTC day):
+//! HBD2 segments: the stored object format. One immutable object holds a slice of one (site, UTC day):
 //! the 47 HBD1 day columns, optionally the 20 HBR2 rollup sections (sealed segments only), and a meta
 //! chunk. Every chunk is compressed on its own (codec.rs), so readers fetch any subset with Range
 //! requests. Column and section payloads are byte-identical to HBD1/HBR2 after decompression.

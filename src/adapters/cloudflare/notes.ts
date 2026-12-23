@@ -1,4 +1,4 @@
-// Annotations on Cloudflare (v0.5 N4): the REST routes and the MCP backend. Validation and the
+// Annotations on Cloudflare: the REST routes and the MCP backend. Validation and the
 // rules are platform-neutral (src/core/notes.ts); the rows live in the site's Durable Object (src/adapters/do/notes.ts).
 //   GET    /api/v1/annotations?site=&from=&to=   any key: every note; no key on a public dashboard: public notes only
 //   POST   /api/v1/annotations                   owner key or an annotate token: {site?, date, time?, text, url?, visibility?}

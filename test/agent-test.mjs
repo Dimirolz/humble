@@ -1,13 +1,13 @@
 // The agent door, end to end against a test-mode Worker: MCP protocol, the five tools against
 // the v1 API they wrap, structured errors, read tokens (create, role, scope, revoke), the site default by hostname.
-//   node scripts/agent-test.mjs http://127.0.0.1:PORT/_a OWNER_TOKEN
-// The Worker: wrangler dev -c wrangler.do.jsonc --var OBJECTS:do --var TEST_MODE:1 --var SITES:a.test,b.test
-//   --var TZ:Asia/Tbilisi --var PUBLIC_DASHBOARD:false --var DASHBOARD_TOKEN:<owner> (fresh state).
+//   node test/agent-test.mjs http://127.0.0.1:PORT/_a OWNER_TOKEN
+// The Worker (test/test.mjs starts it): wrangler dev --var TEST_MODE:1 --var SITES:a.test,b.test
+//   --var TZ:Asia/Dubai --var PUBLIC_DASHBOARD:false --var DASHBOARD_TOKEN:<owner> (fresh state).
 // Prints one JSON line {ok, checks, failed: [...]}; exit 1 on any failure.
 const [base, owner] = process.argv.slice(2);
 const UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36";
 const DAY = 86_400_000_000;
-const NOW = Date.UTC(2026, 10, 13, 10, 7) * 1000; // 2026-11-13 14:07 in Tbilisi (+04)
+const NOW = Date.UTC(2026, 10, 13, 10, 7) * 1000; // 2026-11-13 14:07 in Dubai (+04)
 let checks = 0;
 const failed = [];
 const check = (name, ok, got) => { checks++; if (!ok) failed.push({ name, got: JSON.stringify(got)?.slice(0, 400) }); };
@@ -37,11 +37,11 @@ for (let d = 0; d < 16; d++) {
   }
 }
 events.push({ d: "b.test", ts: NOW - 120_000_000, ip: "10.9.9.9", path: "/b/", ref: null, country: "FR" });
-// v0.5: titles, a newsletter campaign (utm_medium email), a city, outbound and download clicks
+// titles, a newsletter campaign (utm_medium email), a city, outbound and download clicks
 events.push({ d: "a.test", ts: NOW - 30 * 86_400_000_000, ip: "10.7.7.7", path: "/old/", ref: null, country: "DE" }); // only in 90d / all
-events.push({ d: "a.test", ts: NOW - 2 * DAY, ip: "10.8.0.1", path: "/posts/a/?utm_source=buttondown&utm_medium=email&utm_campaign=nov", ref: null, country: "GE", city: "Tbilisi" });
-events.push({ d: "a.test", ts: NOW - 2 * DAY + 60_000_000, ip: "10.8.0.1", path: "/posts/a/", n: "Outbound Link: Click", p: { url: "https://github.com/x" }, country: "GE", city: "Tbilisi" });
-events.push({ d: "a.test", ts: NOW - 2 * DAY + 90_000_000, ip: "10.8.0.1", path: "/posts/a/", n: "File Download", p: { url: "https://a.test/files/guide.pdf" }, country: "GE", city: "Tbilisi" });
+events.push({ d: "a.test", ts: NOW - 2 * DAY, ip: "10.8.0.1", path: "/posts/a/?utm_source=buttondown&utm_medium=email&utm_campaign=nov", ref: null, country: "GE", city: "Batumi" });
+events.push({ d: "a.test", ts: NOW - 2 * DAY + 60_000_000, ip: "10.8.0.1", path: "/posts/a/", n: "Outbound Link: Click", p: { url: "https://github.com/x" }, country: "GE", city: "Batumi" });
+events.push({ d: "a.test", ts: NOW - 2 * DAY + 90_000_000, ip: "10.8.0.1", path: "/posts/a/", n: "File Download", p: { url: "https://a.test/files/guide.pdf" }, country: "GE", city: "Batumi" });
 const TITLES = { "/": "Home", "/posts/a/": "Post A", "/posts/b/": "Post B", "/about/": "About me", "/b/": "B home", "/old/": "Old" };
 for (const e of events) {
   const r = await req("/api/event", { method: "POST", headers: { "user-agent": UA, "x-test-time": String(e.ts), "x-test-ip": e.ip, "x-test-country": e.country, ...(e.city ? { "x-test-city": e.city } : {}) },
@@ -51,7 +51,7 @@ for (const e of events) {
 // a bot (curl): dropped by the Worker, counted in `dropped` (it rides the next accepted event)
 await req("/api/event", { method: "POST", headers: { "user-agent": "curl/8.5.0", "x-test-time": String(NOW - 60_000_000), "x-test-ip": "10.6.6.6" }, body: { d: "a.test", u: "https://a.test/", s: "desktop" } });
 await req("/api/event", { method: "POST", headers: { "user-agent": UA, "x-test-time": String(NOW - 50_000_000), "x-test-ip": "10.0.0.0", "x-test-country": "PT" }, body: { d: "a.test", u: "https://a.test/", s: "desktop", t: "Home" } });
-// v0.6: an AI agent (navigator.webdriver) reading a post: counted apart, never in the numbers above
+// an AI agent (navigator.webdriver) reading a post: counted apart, never in the numbers above
 await req("/api/event", { method: "POST", headers: { "user-agent": UA, "x-test-time": String(NOW - 45_000_000), "x-test-ip": "10.7.7.7" }, body: { d: "a.test", u: "https://a.test/posts/a", s: "desktop", w: 1 } });
 await new Promise((r) => setTimeout(r, 300)); // group commit (FLUSH_MS)
 
@@ -105,7 +105,7 @@ for (const p of ["/api/bundle?site=a.test&from=0&since=0&after=0", "/api/manifes
   check(`read token does not open ${p.split("?")[0]}`, r.status === 401, r.status);
 }
 c = await call("sites", {}, ro, NOW);
-check("sites", c.data?.sites?.map((s) => s.site).join() === "a.test,b.test" && c.data?.tz === "Asia/Tbilisi" && c.data?.today === "2026-11-13" && c.data?.default_site === null, c.data);
+check("sites", c.data?.sites?.map((s) => s.site).join() === "a.test,b.test" && c.data?.tz === "Asia/Dubai" && c.data?.today === "2026-11-13" && c.data?.default_site === null, c.data);
 c = await call("sites", {}, null);
 const viaQuery = await rpc("tools/call", { name: "sites", arguments: {} }, null, `?key=${ro}`);
 check("?key= works for URL-only clients", viaQuery.j?.result?.isError === false, viaQuery.j);
@@ -113,7 +113,7 @@ check("?key= works for URL-only clients", viaQuery.j?.result?.isError === false,
 // ---- tools vs the v1 API
 c = await call("overview", { site: "a.test" }, ro);
 const o = c.data;
-check("overview ok", c.isError === false && o?.site === "a.test" && o?.tz === "Asia/Tbilisi", c.data);
+check("overview ok", c.isError === false && o?.site === "a.test" && o?.tz === "Asia/Dubai", c.data);
 check("overview: dates resolved", o?.period?.from === v1.range.from && o?.period?.to === v1.range.to && o?.compared_with?.from === v1.range.prevFrom && o?.compared_with?.to === v1.range.prevTo, o?.period);
 check("overview: totals = v1", o?.totals?.visitors === v1.totals.visitors && o?.totals?.pageviews === v1.totals.pageviews && o?.totals?.sessions === v1.totals.sessions, [o?.totals, v1.totals]);
 check("overview: previous = v1 prev", o?.previous?.visitors === v1.prev.visitors && o?.previous?.pageviews === v1.prev.pageviews, [o?.previous, v1.prev]);
@@ -125,7 +125,7 @@ check("overview: series aligned", o?.series?.length === 7 && o.series.every((x, 
   check("overview today: hourly series up to now only", tdo?.series?.length === 15 && tdo.series[0].hour === "00:00" && tdo.series.at(-1).hour === "14:00", tdo?.series?.map((x) => x.hour)); }
 check("overview: top 5 pages = v1 top", JSON.stringify(o?.top?.pages?.map((x) => x.path)) === JSON.stringify(v1.lists.path.rows.slice(0, 5).map((x) => x.key)), o?.top);
 check("overview: small-numbers note", o?.notes?.some((n) => /small numbers/i.test(n)), o?.notes);
-// v0.6: + ai_agents (~270 B here with one agent; two numbers when a period has none): 3,000 -> 3,300
+// + ai_agents (~270 B here with one agent; two numbers when a period has none): 3,000 -> 3,300
 check("overview answer is small", JSON.stringify(o).length < 3300, JSON.stringify(o).length);
 c = await call("overview", { site: "a.test", period: "today" }, ro);
 check("overview today: hourly, clipped compare", c.data?.series?.length === 15 && c.data?.series[0].hour === "00:00" && c.data?.compared_with?.clipped_to_same_time_of_day === true, c.data?.compared_with);
@@ -141,7 +141,7 @@ check("list: search", c.data?.rows?.length === 2 && c.data.rows.every((x) => x.p
 c = await call("list", { site: "a.test", dim: "ref_host" }, ro);
 check("list: '' is (none)", c.data?.rows?.some((x) => x.key === "(none)"), c.data);
 c = await call("realtime", { site: "b.test" }, ro);
-// paths: v0.5 URL hygiene merges trailing slashes ("/b/" is stored as "/b")
+// paths: URL hygiene merges trailing slashes ("/b/" is stored as "/b")
 check("realtime", c.data?.visitors === 1 && c.data?.pages?.[0]?.path === "/b" && c.data?.window_minutes === 5 && /^2026-11-13T14:07\+04:00$/.test(c.data?.as_of), c.data);
 c = await call("export_day", { site: "a.test", date: "2026-11-13" }, ro);
 const td = (await req("/api/v1/overview", { key: owner, method: "POST", body: { site: "a.test", period: "today", now: NOW } })).j;
@@ -153,7 +153,7 @@ c = await call("export_day", { site: "a.test" }, ro);
 const yd = 7 + 6 - 1; // day 1: n = 7 events
 check("export_day default = yesterday, complete", c.data?.date === "2026-11-12" && c.data?.complete === true && c.data?.totals?.pageviews === 7, [c.data?.date, c.data?.totals, yd]);
 
-// ---- v0.5: periods, custom ranges, channels, more lists, titles, dropped, link lists
+// ---- periods, custom ranges, channels, more lists, titles, dropped, link lists
 const v1x = async (path, body, key = owner) => (await req(path, { key, method: "POST", body: { site: "a.test", now: NOW, filters: [], ...body } })).j;
 for (const period of ["yesterday", "30d", "90d", "12mo", "all"]) {
   const x = (await call("overview", { site: "a.test", period }, ro)).data, y = await v1x("/api/v1/overview", { period });
@@ -183,7 +183,7 @@ check("overview: ai_agents apart from the human numbers", o?.ai_agents?.page_vie
   check("channels answer is small", JSON.stringify(x.data).length < 1500, JSON.stringify(x.data).length);
   const p = (await call("list", { site: "a.test", dim: "channel", channel: "social", period: "90d" }, ro)).data;
   check("channel parts: Social -> news.ycombinator.com via ref_host", p?.channel === "Social" && p?.rows?.[0]?.key === "news.ycombinator.com" && p.rows[0].via === "ref_host", p); }
-for (const [dim, want] of [["utm_campaign", "nov"], ["utm_medium", "email"], ["city", "Tbilisi"], ["browser_version", null], ["os_version", null], ["host", "a.test"]]) {
+for (const [dim, want] of [["utm_campaign", "nov"], ["utm_medium", "email"], ["city", "Batumi"], ["browser_version", null], ["os_version", null], ["host", "a.test"]]) {
   const x = (await call("list", { site: "a.test", dim, period: "30d" }, ro)).data, y = await v1x("/api/v1/list", { period: "30d", dim, limit: 10 });
   check(`list ${dim} = v1`, JSON.stringify(x?.rows?.map((r) => r.key === "(none)" ? "" : r.key)) === JSON.stringify(y.rows.map((r) => r.key)) && (!want || x.rows.some((r) => r.key === want)), [x?.rows, y?.rows]);
 }
@@ -193,12 +193,12 @@ for (const [dim, want] of [["utm_campaign", "nov"], ["utm_medium", "email"], ["c
   check("list download", d?.rows?.[0]?.url === "https://a.test/files/guide.pdf", d);
   const t = (await call("list", { site: "a.test", dim: "path", period: "7d" }, ro)).data;
   check("list path: titles", t?.rows?.find((r) => r.path === "/posts/a")?.title === "Post A", t?.rows);
-  const f = (await call("overview", { site: "a.test", period: "30d", filters: { city: "Tbilisi", utm_campaign: "nov" } }, ro)).data;
-  check("filters on new dims (city, utm_campaign)", f?.totals?.pageviews === 1 && f?.filters?.city === "Tbilisi", f?.totals);
+  const f = (await call("overview", { site: "a.test", period: "30d", filters: { city: "Batumi", utm_campaign: "nov" } }, ro)).data;
+  check("filters on new dims (city, utm_campaign)", f?.totals?.pageviews === 1 && f?.filters?.city === "Batumi", f?.totals);
   const rt = (await call("realtime", { site: "a.test" }, ro)).data;
   check("realtime: titles", rt?.pages?.some((p) => p.title === "Home"), rt);
   const e = (await call("export_day", { site: "a.test", date: "2026-11-11" }, ro)).data;
-  check("export_day: new lists (utm_campaign, city)", e?.lists?.utm_campaign?.some((r) => r.key === "nov") && e?.lists?.city?.some((r) => r.key === "Tbilisi"), e?.lists?.utm_campaign); }
+  check("export_day: new lists (utm_campaign, city)", e?.lists?.utm_campaign?.some((r) => r.key === "nov") && e?.lists?.city?.some((r) => r.key === "Batumi"), e?.lists?.utm_campaign); }
 r = await req("/api/v1/sites", { key: ro });
 check("read token opens /api/v1/sites", r.status === 200 && r.j?.sites?.length === 2, r.j);
 r = await req("/api/v1/export?day=2026-11-12&site=a.test", { key: ro });
@@ -240,7 +240,7 @@ check("a read token does not open raw endpoints", r.status === 401, r.status);
 r = await req("/api/v1/realtime?site=a.test", { key: ro });
 check("a read token opens the dashboard API", r.status === 200, r.status);
 
-// ---- v0.5 agentq: the query tool, raw-scope tokens, raw_export and the raw day files
+// ---- the query tool, raw-scope tokens, raw_export and the raw day files
 r = await req("/api/tokens", { key: owner, method: "POST", body: { name: "duck", scope: "rw" } });
 check("token scope typo -> 400 bad_scope with valid_values", r.status === 400 && r.j?.code === "bad_scope" && r.j?.valid_values?.join() === "read,annotate,raw,annotate,raw", r.j);
 r = await req("/api/tokens", { key: owner, method: "POST", body: { name: "duck", scope: "raw" } });
@@ -252,7 +252,7 @@ r = await req("/api/tokens", { key: rawTok, method: "POST", body: { name: "y" } 
 check("a raw token cannot make tokens", r.status === 401, r.status);
 c = await call("sites", {}, rawTok);
 check("a raw token opens the MCP", c.isError === false && c.data?.sites?.length === 2, c.data);
-// ---- v0.5 merge: scopes combine; annotate and raw each imply read, not each other
+// ---- scopes combine; annotate and raw each imply read, not each other
 r = await req("/api/tokens", { key: owner, method: "POST", body: { name: "both", scope: "raw,annotate" } });
 const bothTok = r.j?.token;
 check("scope raw,annotate -> stored as annotate,raw, hb_an_", r.status === 201 && r.j?.scope === "annotate,raw" && /^hb_an_/.test(bothTok ?? ""), r.j);

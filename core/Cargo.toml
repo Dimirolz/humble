@@ -1,8 +1,7 @@
-# The humble serverless core in Rust: `hbcore` (no_std + alloc library, all the logic, no unsafe),
-# `wasm` (the hb_* Wasm ABI shim with a bump allocator) and `cli` (native frame CLI over stdin/stdout,
-# for tests and the Go wazero host's native baseline). Build: ./build.sh
+# The core in Rust: `hbcore` (no_std + alloc library, all the logic, no unsafe) and `wasm` (the hb_* Wasm
+# ABI shim with a bump allocator). Build: ./build.sh
 [workspace]
-members = ["hbcore", "wasm", "cli"]
+members = ["hbcore", "wasm"]
 resolver = "2"
 
 [workspace.package]

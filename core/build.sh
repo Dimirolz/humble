@@ -1,6 +1,5 @@
 #!/bin/sh
-# Builds the core: hbcore.wasm (Rust -> wasm32-unknown-unknown -> wasm-opt) next to this script, and the
-# native static binary target/x86_64-unknown-linux-musl/release/hbcore (for tests and the Go wazero host).
+# Builds the core: hbcore.wasm (Rust -> wasm32-unknown-unknown -> wasm-opt) next to this script.
 #   ./build.sh                 the shipped build (opt-level 3, wasm-opt -O3; simd128 measured no faster)
 #   ./build.sh test            unit tests (native)
 #   VARIANT=s|z ./build.sh     smaller builds (opt-level s/z, wasm-opt -Os/-Oz); VARIANT=o3simd; OUT=path
@@ -27,4 +26,3 @@ if [ -n "$WASM_OPT" ]; then
 else
   npx -y -p binaryen@132 wasm-opt $OPT $FEAT --strip-debug --strip-producers $TGT/wasm32-unknown-unknown/$PROFILE/hbwasm.wasm -o "$OUT"
 fi
-[ -n "$NO_NATIVE" ] || cargo build -q --release -p hbcore-cli --target x86_64-unknown-linux-musl

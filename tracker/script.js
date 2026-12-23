@@ -1,5 +1,5 @@
 // humble tracker: cookieless, no storage, no fingerprinting beyond what the server hashes per day.
-//   <script defer src="https://dimailin.com/_a/script.js" data-site="dimailin.com"></script>
+//   <script defer src="/_a/script.js" data-site="blog.example.com"></script>
 // Options: data-api (endpoint; default: next to the script), data-dnt (respect Do Not Track and Global
 // Privacy Control), data-allow-local (count localhost), data-outbound (clicks on links to other sites:
 // event "Outbound Link: Click" {url}), data-files (clicks on file links: event "File Download" {url}; the
@@ -7,7 +7,7 @@
 // history.pushState, replaceState with a new path, popstate and astro:page-load are all covered; each path
 // counts once. A page load (and astro:page-load) also sends document.title. Custom events:
 // humble("signup", {plan: "free"}). localStorage.humble_ignore set (the dashboard's "Don't count this
-// browser"): nothing is sent from this browser. Automated sessions are sent, not skipped (v0.6): w = 1 when
+// browser"): nothing is sent from this browser. Automated sessions are sent, not skipped: w = 1 when
 // navigator.webdriver is set, | 2 when Chromium's userAgentData brands disagree with navigator.userAgent (empty, or
 // another Chromium version: a User-Agent rewritten by CDP or --user-agent). The Worker counts them as AI agents.
 (function (w, d) {

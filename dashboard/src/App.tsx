@@ -85,7 +85,7 @@ export function App() {
   const [theme, setTheme] = createSignal(localStorage.getItem("humble-theme") ?? "auto");
   let seq = 0;
   let refocus: Dim | undefined; // the dimension just filtered (see load)
-  // load timing for scripts/v04-measure.mjs: ms since navigation start when the kept copy / the answer is on screen
+  // load timing: ms since navigation start when the kept copy / the answer is on screen
   const mark = (k: string) => requestAnimationFrame(() => ((window as unknown as Record<string, number>)["__humble_" + k] ??= performance.now()));
   /** the list each card shows for a query's filters (its chosen tab; a drill-down under a filter) */
   const shownFor = (filters: Filter[]) => LISTS.map((c, i) => tabDim(c.tabs[cards[i].tab], cards[i].sub, filters));
@@ -320,7 +320,7 @@ export function App() {
           <button type="button" class="btn" onClick={load}>Retry</button>
         </div>
       </Show>
-      {/* v0.5 first run: a site that has never logged a view shows the snippet, a live wait and the agent */}
+      {/* first run: a site that has never logged a view shows the snippet, a live wait and the agent */}
       <Show when={firstRun() ? cfg()?.site : undefined} keyed>
         {(site) => <FirstRun api={api} site={site} onLive={setRt} onArrived={() => { setArrived(true); load(); }} />}
       </Show>
@@ -363,7 +363,7 @@ export function App() {
                   filters={ov.q.filters} total={v().totals.visitors} events={v().totals.events} onTab={(t, s) => pickTab(i(), t, s)} onPick={pick} onMore={openMore} />}
               </For>
             </div>
-            {/* v0.6: AI agents, counted apart (never in the numbers above); only with a server that sends them */}
+            {/* AI agents, counted apart (never in the numbers above); only with a server that sends them */}
             <Show when={v().agents !== undefined}>
               <AgentsBlock a={v().agents} q={ov.q} inPeriod={inPeriod()} prevName={prevName()} pages={api.agentPages ? (ag) => api.agentPages!(ov.q, ag, 10) : undefined}
                 onPage={(path) => addFilter("path", path)} />

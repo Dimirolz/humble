@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // humble: install and run cookieless analytics in your own Cloudflare account (npm: humble-analytics).
-// The contract this implements: docs/INSTALL-CONTRACT.md. Every command is idempotent, works without questions
+// The contract this implements: docs/INSTALL.md. Every command is idempotent, works without questions
 // with --yes, and prints one JSON object with --json (progress goes to stderr then). Exit codes:
 //   0 ok, 2 bad arguments or a question needs an answer (the JSON says which flag), 3 a prerequisite is missing
 //   (e.g. not logged in to Cloudflare), 4 a step failed, 5 timed out waiting for the first view.
@@ -15,7 +15,7 @@ import { fileURLToPath } from "node:url";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const VERSION = JSON.parse(readFileSync(join(HERE, "package.json"), "utf8")).version;
-// packed: runtime/ next to this file (cli/pack.mjs); in a checkout: the spike root one level up
+// packed: runtime/ next to this file (cli/pack.mjs); in a checkout: the repo root one level up
 const RUNTIME = existsSync(join(HERE, "runtime/src")) ? join(HERE, "runtime") : join(HERE, "..");
 const CONFIG = "humble.json";
 const STATE = ".humble";
@@ -147,7 +147,7 @@ function snippetFor(c, site) {
   const b = baseFor(c, site);
   const src = new URL(b).hostname === site ? "/_a/script.js" : b + "script.js";
   const s = c.sites.find((x) => x.site === site) ?? {};
-  // opt-ins (v0.5): outbound-link clicks and file downloads load tracker/links.js (455 B gz); each click is one more request
+  // opt-ins: outbound-link clicks and file downloads load tracker/links.js (455 B gz); each click is one more request
   const opt = (s.outbound ? " data-outbound" : "") + (s.files ? " data-files" : "");
   return `<script defer src="${src}" data-site="${site}"${opt}${c.mode === "local" ? " data-allow-local" : ""}></script>`;
 }
@@ -281,10 +281,10 @@ async function mayDeploy(c, own) {
 function stage(c, keys) {
   const w = join(stateDir(), "worker");
   if (!existsSync(join(RUNTIME, "public/_a/index.html"))) {
-    // a checkout without a dashboard build: build it once (needs dashboard-solid/node_modules)
+    // a checkout without a dashboard build: build it once (needs dashboard/node_modules)
     step("building the dashboard (first run from a checkout)…");
-    const r = spawnSync(process.execPath, [join(RUNTIME, "scripts/build-dashboard.mjs"), "--prefix", "/_a"], { cwd: RUNTIME, encoding: "utf8" });
-    if (r.status !== 0) fail(4, "build_failed", "The dashboard build failed.", "In the checkout: `npm ci`, then `npm run build:prod` to see the error.", undefined);
+    const r = spawnSync(process.execPath, [join(RUNTIME, "scripts/build-dashboard.mjs")], { cwd: RUNTIME, encoding: "utf8" });
+    if (r.status !== 0) fail(4, "build_failed", "The dashboard build failed.", "In the checkout: `npm ci`, then `npm run build` to see the error.", undefined);
   }
   rmSync(join(w, "src"), { recursive: true, force: true });
   rmSync(join(w, "public"), { recursive: true, force: true });
@@ -308,7 +308,7 @@ function stage(c, keys) {
     workers_dev: true,
     preview_urls: false,
     triggers: { crons: [] },
-    vars: { STORAGE: "do", OBJECTS: "do", FLUSH_MS: "1000", SITES: c.sites.map((s) => s.site).join(","), TZ: c.tz, PUBLIC_DASHBOARD: c.public ? "true" : "false", PREFIX: "/_a", PART_EVENTS: "2000", PART_AGE_MIN: "15", MERGE_EVENTS: "8000",
+    vars: { FLUSH_MS: "1000", SITES: c.sites.map((s) => s.site).join(","), TZ: c.tz, PUBLIC_DASHBOARD: c.public ? "true" : "false", PREFIX: "/_a", PART_EVENTS: "2000", PART_AGE_MIN: "15", MERGE_EVENTS: "8000",
       // the trial's "visitor network" is this machine's own: in a cloud (Codespaces, CI) every visit would be dropped as a bot
       ...(c.mode === "local" ? { BOT_ASN: "off" } : {}) },
     rules: [{ type: "CompiledWasm", globs: ["**/*.wasm"], fallthrough: true }],

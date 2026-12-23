@@ -1,7 +1,7 @@
-//! A small JSON reader and the one writer the core needs, matching the Zig core's std.json use:
+//! A small JSON reader and the one writer the core needs, with these rules:
 //! strict RFC 8259 (strict UTF-8, no unpaired surrogate escapes), struct fields by name with unknown
 //! fields ignored, a duplicate known field is `DuplicateField`, ints may come as JSON strings, and a
-//! dynamic value (custom event props) is re-serialized the way Zig's `std.json.Stringify` does.
+//! dynamic value (custom event props) is re-serialized in a canonical form.
 //!
 //! The reader is iterative and builds a flat token tape (no recursion, no recursive drops), so a
 //! hostile 16 KB tracker body of nested brackets cannot overflow the Wasm stack.
@@ -408,7 +408,7 @@ impl<'a> Doc<'a> {
         Ok(())
     }
 
-    /// Writes the value at i as Zig's std.json.Stringify writes a parsed std.json.Value (minified;
+    /// Writes the value at i in canonical form (minified:
     /// integers that fit i64 and overflowing numbers verbatim, other numbers as the shortest f64).
     pub fn stringify(&self, i: usize, out: &mut Vec<u8>) {
         let end = self.skip(i);
@@ -522,7 +522,7 @@ fn write_number(out: &mut Vec<u8>, s: &[u8]) {
     let _ = write!(W(out), "{}", f);
 }
 
-/// Zig std.json string escaping (escape_unicode = false).
+/// JSON string escaping; non-ASCII text stays as it is.
 fn write_zig_str(out: &mut Vec<u8>, s: &[u8]) {
     out.push(b'"');
     for &c in s {
@@ -547,7 +547,7 @@ fn write_zig_str(out: &mut Vec<u8>, s: &[u8]) {
 
 pub const HEX: &[u8; 16] = b"0123456789abcdef";
 
-/// The core's own JSON string writer (query.zig writeJsonStr): bytes as they are, escapes for
+/// The core's own JSON string writer: bytes as they are, escapes for
 /// quote, backslash, \n \r \t and other control characters as \u00xx.
 pub fn write_str(out: &mut Vec<u8>, s: &[u8]) {
     out.push(b'"');
@@ -606,7 +606,7 @@ mod tests {
 
     #[test]
     fn stringify_like_zig() {
-        // expected strings are Zig 0.17.1's std.json output for the same inputs
+        // the canonical form: numbers and escapes
         assert_eq!(rt(r#"{"a":1.5,"c":0.1,"d":-0.0,"e":100000000000000000000,"f":1e400,"g":2.0,"h":123456789012.25,"j":1e-7}"#),
             r#"{"a":1.5,"c":0.1,"d":-0,"e":100000000000000000000,"f":1e400,"g":2,"h":123456789012.25,"j":0.0000001}"#);
         assert_eq!(rt("[1,[true,null],{}]"), "[1,[true,null],{}]");

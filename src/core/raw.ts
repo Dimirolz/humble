@@ -1,11 +1,11 @@
 // The escape hatch: every stored event of one local day, as a file a local DuckDB, pandas or a
-// plain script reads directly. Platform-neutral: any adapter hands it the day's storage (the same segments and log
-// tail the query engine reads, src/core/export.ts) and serves the bytes.
+// plain script reads directly. It reads the same segments and log tail as
+// the query engine (src/core/export.ts).
 //
 //   GET <base>/_a/api/v1/raw/<site>/<YYYY-MM-DD>.parquet     (or .ndjson.gz, .ndjson)
 //
 // One file per local day keeps one request's work bounded at any range: a year is 365 small requests, each one
-// Worker + one DO request (see the note in docs/RAW-EXPORT.md for the measured CPU). Columns (null = empty):
+// Worker + one DO request. Columns (null = empty):
 //   time        TIMESTAMP (UTC, µs)          local_time  TIMESTAMP (wall clock in the site's tz, no zone)
 //   type        'pageview' | 'event'          visitor     the day's visitor id (rotates every UTC day: no cross-day joins)
 //   session     visitor + session start: the core's sessions (30 minutes of inactivity end one; never past UTC midnight)

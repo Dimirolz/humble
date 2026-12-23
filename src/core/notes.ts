@@ -1,9 +1,9 @@
-// Annotations (v0.5 N4): short dated notes on a site's timeline ("post X published", "hit HN",
+// Annotations: short dated notes on a site's timeline ("post X published", "hit HN",
 // "newsletter sent"), written by the owner or by the owner's agent, shown as quiet markers on the dashboard chart.
-// Platform-neutral: validation, the wire shape, the access rules and the two MCP tools. Storage is the host's
-// (Cloudflare: one SQLite table in the site's Durable Object, src/adapters/do/notes.ts; rows change only on edit).
+// Here: validation, the wire shape, the access rules and the two MCP tools. Storage: one SQLite table in the
+// site's Durable Object (src/adapters/do/notes.ts); rows change only on edit.
 //
-// Access (docs/INSTALL-CONTRACT.md "Annotations", dashboard-solid/CONTRACT.md):
+// Access (docs/API.md "Annotations"):
 //   - read: the owner key, a read token and an annotate token see every note; without a key (a public dashboard)
 //     only `public` notes are visible;
 //   - write: the owner key, or a token with scope `annotate`. An annotate token writes `private` notes only and
@@ -37,7 +37,7 @@ export const NOTES_PER_DAY = 10;
 export const NOTES_MAX = 5000;
 
 export class NoteError extends Error {
-  // plain fields, not parameter properties: Node runs this file with type stripping only (scripts/do-diff.ts)
+  // plain fields, not parameter properties: Node runs this file with type stripping only (the tests)
   status: number; code: string; hint: string;
   constructor(status: number, code: string, message: string, hint: string) {
     super(message);

@@ -1,9 +1,12 @@
 node_modules/
+/.work/
 core/target/
 .wrangler/
-dist/
-public/
 .dev.vars
-selfhost/humble
-selfhost/data/
-selfhost/public/
+.humble/
+/public/
+/.dashboard-dist/
+/cli/runtime/
+/cli/LICENSE
+/cli/THIRD_PARTY_NOTICES.md
+/cli/*.tgz

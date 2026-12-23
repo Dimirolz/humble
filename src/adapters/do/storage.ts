@@ -7,9 +7,8 @@
 //           event, so rows written per day are bounded by flushes, not by traffic. A row is closed at
 //           WAL_ROW_EVENTS events; l0 deletes rows it has fully consumed.
 //   m_state the manifest state (version, body JSON), m_days one row per (site, day).
-//   obj     variant B only: segment objects as 1 MB chunk rows (no R2).
+//   obj     segment objects as 1 MB chunk rows.
 //   salts   the daily visitor-id salt of this site.
-// Variant A keeps segment objects in R2 (`r2` option); reads of R2 objects then never touch the DO.
 import type { Storage, LogRecord, State, DayRow, Versioned, LogPos } from "../../core/interfaces.ts";
 
 /** The part of the DO SQL API used here (ctx.storage.sql in workerd; node:sqlite in tests). */
@@ -32,16 +31,13 @@ export interface DoMeter {
   fxc_skipped: number; // not stored: the day's write budget was used up
   fxc_evicted: number; // entries deleted (their segments died, or the size cap)
   queries: number;
-  r2_a: number; // R2 class A (put, list)
-  r2_b: number; // R2 class B (get)
   obj_bytes_written: number;
 }
 
-export const newMeter = (): DoMeter => ({ rows_read: 0, rows_written: 0, fxc_hits: 0, fxc_mem_hits: 0, fxc_misses: 0, fxc_puts: 0, fxc_skipped: 0, fxc_evicted: 0, queries: 0, r2_a: 0, r2_b: 0, obj_bytes_written: 0 });
+export const newMeter = (): DoMeter => ({ rows_read: 0, rows_written: 0, fxc_hits: 0, fxc_mem_hits: 0, fxc_misses: 0, fxc_puts: 0, fxc_skipped: 0, fxc_evicted: 0, queries: 0, obj_bytes_written: 0 });
 
 export interface DoStorageOptions {
-  r2?: R2Bucket; // variant A: objects in R2; absent: variant B, objects in the obj table
-  chunk: number; // obj chunk size (variant B)
+  chunk: number; // obj chunk size
   walRowEvents: number; // close the open WAL row after this many events
   walRowBytes: number; // ... or this many bytes
   transaction<T>(fn: () => T): T; // ctx.storage.transactionSync
@@ -58,14 +54,14 @@ export const SCHEMA = [
   // the day, then k|filters; segs = the day's segment keys the block was computed from (a hit needs the
   // same keys). Blocks over 1.9 MB are split into idx rows (a DO SQLite value is at most 2 MB).
   "CREATE TABLE IF NOT EXISTS fxc (day INTEGER NOT NULL, key TEXT NOT NULL, idx INTEGER NOT NULL, segs TEXT NOT NULL, t INTEGER NOT NULL, data BLOB NOT NULL, PRIMARY KEY (day, key, idx)) WITHOUT ROWID",
-  // v0.5 side tables, written with the group commit, never per event:
+  // side tables, written with the group commit, never per event:
   // bot hits the Worker dropped, per 15-minute slot (UTC) and reason; the Worker batches them per isolate
   "CREATE TABLE IF NOT EXISTS drops (slot INTEGER NOT NULL, reason TEXT NOT NULL, n INTEGER NOT NULL, PRIMARY KEY (slot, reason)) WITHOUT ROWID",
-  // the last title seen per stored path (N7); v orders the changes (the newest v is the titles version in etags)
+  // the last title seen per stored path; v orders the changes (the newest v is the titles version in etags)
   "CREATE TABLE IF NOT EXISTS titles (path TEXT PRIMARY KEY, title TEXT NOT NULL, v INTEGER NOT NULL) WITHOUT ROWID",
   // the newest v in one row read (an install from before this index gets it on its next wake)
   "CREATE INDEX IF NOT EXISTS titles_v ON titles (v)",
-  // v0.6 AI agents (src/core/traffic.ts): agent hits never enter the event log. Per 15-minute slot
+  // AI agents (src/core/traffic.ts): agent hits never enter the event log. Per 15-minute slot
   // (UTC), agent id, kind (0 pageview: key = stored path; 1 custom event: key = event name) -> hits
   "CREATE TABLE IF NOT EXISTS agents (slot INTEGER NOT NULL, agent TEXT NOT NULL, kind INTEGER NOT NULL, key TEXT NOT NULL, n INTEGER NOT NULL, PRIMARY KEY (slot, agent, kind, key)) WITHOUT ROWID",
   // distinct agent visitors per UTC day (h = the same daily-salted hash as a human visitor id, cut to 64 bits;
@@ -236,11 +232,6 @@ export class DoStorage implements Storage {
   // ------------------------------------------------------------ segment objects
 
   async putObject(key: string, bytes: Uint8Array) {
-    if (this.o.r2) {
-      this.meter.r2_a++;
-      await this.o.r2.put(key, bytes, { httpMetadata: { contentType: "application/octet-stream", cacheControl: "public, max-age=31536000, immutable" } });
-      return;
-    }
     const t = Date.now();
     const C = this.o.chunk;
     this.o.transaction(() => {
@@ -252,25 +243,10 @@ export class DoStorage implements Storage {
   }
 
   async getObject(key: string, ranges?: [number, number][]) {
-    if (this.o.r2) {
-      const r2 = this.o.r2;
-      if (!ranges) {
-        this.meter.r2_b++;
-        const o = await r2.get(key);
-        return o ? [new Uint8Array(await o.arrayBuffer())] : null;
-      }
-      const out = await Promise.all(ranges.map(async ([offset, length]) => {
-        if (length === 0) return new Uint8Array(0);
-        this.meter.r2_b++;
-        const o = await r2.get(key, { range: { offset, length } });
-        return o ? new Uint8Array(await o.arrayBuffer()) : null;
-      }));
-      return out.some((x) => x === null) ? null : (out as Uint8Array[]);
-    }
     return this.chunked(key, ranges);
   }
 
-  /** Variant B read: rows read = chunks touched (substr keeps the copy to the range). */
+  /** Rows read = chunks touched (substr keeps the copy to the range). */
   private chunked(key: string, ranges?: [number, number][]): Uint8Array[] | null {
     const C = this.o.chunk;
     if (!ranges) {
@@ -297,27 +273,12 @@ export class DoStorage implements Storage {
 
   async deleteObjects(keys: string[]) {
     if (!keys.length) return;
-    if (this.o.r2) {
-      for (let i = 0; i < keys.length; i += 1000) await this.o.r2.delete(keys.slice(i, i + 1000)); // deletes are free
-      return;
-    }
     this.o.transaction(() => {
       for (const k of keys) this.q("DELETE FROM obj WHERE key = ?", k);
     });
   }
 
   async listObjects(prefix: string) {
-    if (this.o.r2) {
-      const out: { key: string; uploadedMs: number }[] = [];
-      let cursor: string | undefined;
-      do {
-        this.meter.r2_a++;
-        const r = await this.o.r2.list({ prefix, cursor, limit: 1000 });
-        for (const o of r.objects) out.push({ key: o.key, uploadedMs: o.uploaded.getTime() });
-        cursor = r.truncated ? r.cursor : undefined;
-      } while (cursor);
-      return out;
-    }
     return this.q("SELECT key, t FROM obj WHERE key >= ? AND key < ? AND idx = 0", prefix, prefix + "￿").map((r) => ({ key: r.key, uploadedMs: r.t }));
   }
 
@@ -585,24 +546,6 @@ export class DoStorage implements Storage {
   setMeta(k: string, v: string | null) {
     if (v === null) this.q("DELETE FROM meta WHERE k = ?", k);
     else this.q("INSERT INTO meta (k, v) VALUES (?, ?) ON CONFLICT (k) DO UPDATE SET v = excluded.v", k, v);
-  }
-
-  // ------------------------------------------------------------ migration from a v0.2 D1 database
-
-  /** Import helpers: raw rows, idempotent (used only while the DO is in migration mode). */
-  importState(version: number, body: State) {
-    this.q("INSERT INTO m_state (id, version, body) VALUES (1, ?, ?) ON CONFLICT (id) DO UPDATE SET version = excluded.version, body = excluded.body", version, JSON.stringify(body));
-    this.head = null;
-  }
-  importDay(d: DayRow, ver: number) {
-    const { site, day, ver: _v, ...rest } = d;
-    this.q("INSERT INTO m_days (site, day, ver, body) VALUES (?, ?, ?, ?) ON CONFLICT (site, day) DO UPDATE SET ver = excluded.ver, body = excluded.body", site, day, ver, JSON.stringify(rest));
-  }
-  importSalt(day: number, salt: Uint8Array) {
-    this.q("INSERT OR IGNORE INTO salts (day, salt) VALUES (?, ?)", day, salt);
-  }
-  hasObject(key: string): boolean {
-    return this.q("SELECT 1 AS x FROM obj WHERE key = ? AND idx = 0", key).length > 0;
   }
 
   private hit(p: string) {

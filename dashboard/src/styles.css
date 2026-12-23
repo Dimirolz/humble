@@ -1,7 +1,7 @@
-/* humble dashboard: calm-color, blue (spikes/design-calm-color; Dima's pick 2026-11-10). See README.md.
+/* The humble dashboard.
    Tokens: page, ink, two text greys, two rules, the accent (data, selection, focus, links), its two tints on the page
    (--fill: list bars; --fill2: hover / selected), and the quiet second colour for the previous period (--prev).
-   Text stays neutral. Ratios: bench/contrast.mjs. */
+   Text stays neutral. */
 :root {
   color-scheme: light;
   --bg: #fbfcfe;
@@ -132,7 +132,7 @@ select.site.pick { min-width: 0; max-width: 60vw; height: 32px; padding: 0 4px; 
 .tile[aria-pressed="true"]::before { content: ""; position: absolute; top: -1px; left: 0; right: 16px; height: 1.5px; background: var(--accent); }
 @media (hover: hover) { .tile:hover .l { color: var(--ink); } }
 
-/* v0.6 AI agents: a list like the others, with one summary line */
+/* AI agents: a list like the others, with one summary line */
 .agents { margin-top: 8px; }
 .agsum { margin: 0 0 6px; color: var(--ink2); }
 .agsum b { color: var(--ink); font-weight: 600; }
@@ -217,7 +217,7 @@ dialog.more::backdrop { background: rgb(0 0 0 / 0.4); }
   .busy-bar::before { animation: none; width: 100%; }
 }
 
-/* annotations (N4): a quiet lane of markers under the bars (always there, so notes never move the page); owner = dot,
+/* annotations: a quiet lane of markers under the bars (always there, so notes never move the page); owner = dot,
    agent = diamond, both grey; the picked one turns accent. The card lies over the tiles, so nothing below moves. */
 .figure { position: relative; }
 .lane { position: relative; height: 10px; margin-right: 32px; }

@@ -1,23 +1,21 @@
 {
-  "name": "humble-serverless",
-  "version": "0.1.0",
+  "name": "humble-analytics-repo",
+  "version": "0.6.0",
   "private": true,
-  "description": "Free, cookieless blog analytics: a Rust->Wasm core with thin deploy adapters (Cloudflare Workers + D1 first)",
   "type": "module",
+  "license": "MIT",
+  "description": "Cookieless analytics for small blogs, in your own Cloudflare account",
+  "engines": {
+    "node": ">=22.19"
+  },
   "scripts": {
-    "setup": "node scripts/setup.mjs",
+    "build": "node scripts/build-dashboard.mjs",
     "build:core": "cd core && ./build.sh",
-    "build:dashboard": "node scripts/build-dashboard.mjs",
-    "dev": "wrangler dev -c wrangler.d1.jsonc --local --test-scheduled --port 8787",
-    "dev:prod": "node scripts/build-dashboard.mjs --prefix /_a && wrangler dev --local --port 8787",
-    "deploy": "node scripts/build-dashboard.mjs --prefix /_a && wrangler deploy",
-    "deploy:d1": "node scripts/build-dashboard.mjs && wrangler d1 migrations apply DB --remote -c wrangler.d1.jsonc && wrangler deploy -c wrangler.d1.jsonc",
-    "build:prod": "node scripts/build-dashboard.mjs --prefix /_a",
-    "test": "node scripts/test.mjs",
+    "dev": "npm run build && wrangler dev --local --port 8787",
+    "typecheck": "tsc --noEmit -p . && npm --prefix dashboard run typecheck",
+    "test": "node test/test.mjs",
     "test:core": "cd core && ./build.sh test",
-    "pack": "node cli/pack.mjs",
-    "typecheck": "tsc --noEmit -p . && tsc --noEmit -p dashboard",
-    "build": "node scripts/build-dashboard.mjs"
+    "pack": "node cli/pack.mjs"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "5.20261108.1",
@@ -25,12 +23,5 @@
     "hyparquet-writer": "^0.18.0",
     "typescript": "7.0.2",
     "wrangler": "4.177.0"
-  },
-  "cloudflare": {
-    "bindings": {
-      "DASHBOARD_TOKEN": {
-        "description": "Password for the dashboard: any long random string, e.g. the output of `openssl rand -base64 24`. You type it once on the dashboard; it is kept in that browser's localStorage."
-      }
-    }
   }
 }

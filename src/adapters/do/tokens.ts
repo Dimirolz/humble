@@ -1,4 +1,4 @@
-// Read-only tokens of one install (v0.5): one row per token in the SQLite of a dedicated
+// Read-only tokens of one install: one row per token in the SQLite of a dedicated
 // object (`~install`, a SiteLogDO instance that never becomes a site log: `~` is not a hostname character).
 // Only SHA-256 hashes are stored; the token itself is shown once, at creation. Revoked rows stay (revoked_at)
 // so `list` can show them. Platform-neutral over a tiny SQL surface, so a Node/Rust host can reuse the schema.

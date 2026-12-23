@@ -7,7 +7,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const cli = dirname(fileURLToPath(import.meta.url)), root = join(cli, "..");
-execFileSync(process.execPath, [join(root, "scripts/build-dashboard.mjs"), "--prefix", "/_a"], { cwd: root, stdio: "inherit" });
+execFileSync(process.execPath, [join(root, "scripts/build-dashboard.mjs")], { cwd: root, stdio: "inherit" });
 const rt = join(cli, "runtime");
 rmSync(rt, { recursive: true, force: true });
 mkdirSync(join(rt, "core"), { recursive: true });

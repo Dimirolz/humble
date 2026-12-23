@@ -1,9 +1,9 @@
-// The dashboard API v1 (dashboard-solid/CONTRACT.md): one call per screen of the dashboard,
+// The dashboard API v1 (docs/API.md): one call per screen of the dashboard,
 // planned as /api/query queries (src/core/serve.ts) and assembled into the contract's shapes. The Worker parses
 // and validates (a bad request is a 400 before any DO request); the site's DO runs the plan through the same
 // serveQueries path as /api/query (block cache, etags), so the two can never disagree.
 //
-// Semantics (CONTRACT.md):
+// Semantics (docs/API.md):
 //   - periods are local days in the site's time zone: today = local midnight to now, 24 hourly buckets;
 //     7d / 30d = the last N local days including today, daily buckets; every bucket is sent, zeros included;
 //   - the previous range has the same length and ends where the current one starts; its totals stop at the
@@ -23,11 +23,11 @@ export const DIMS = ["path", "entry_page", "exit_page", "ref_host", "utm_source"
 /** lists the `list` call serves on top of DIMS: fetched when a tab is opened, not on the first screen */
 export const MORE_DIMS = ["channel", "host", "utm_medium", "utm_campaign", "utm_term", "utm_content", "city", "browser_version", "os_version"] as const;
 export type Dim = (typeof DIMS)[number] | Exclude<(typeof MORE_DIMS)[number], "channel">;
-/** v0.5 (M8, list only): the URLs of outbound-link clicks and file downloads, from the custom events the tracker
+/** the URLs of outbound-link clicks and file downloads, from the custom events the tracker
  *  sends with data-outbound / data-files (props {"url": ...}; grouped by the raw props on the core's scan path) */
 export const LINK_DIMS = { outbound: "Outbound Link: Click", download: "File Download" } as const;
 export type LinkDim = keyof typeof LINK_DIMS;
-/** v0.6 (list only): AI agents from the DO's side tables, never the event log: the agents, the pages
+/** AI agents from the DO's side tables, never the event log: the agents, the pages
  *  they read and the custom events they sent (`agent` narrows the last two to one agent). Only a path filter applies. */
 export const AGENT_DIMS = ["agent", "agent_page", "agent_event"] as const;
 export type AgentDim = (typeof AGENT_DIMS)[number];

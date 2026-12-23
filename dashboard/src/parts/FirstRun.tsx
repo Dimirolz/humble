@@ -3,7 +3,7 @@ import type { Adapter, Realtime } from "../data/contract.ts";
 import { ignored, onSite, countAgain } from "./IgnoreToggle.tsx";
 import "./FirstRun.css";
 
-// The first run (v0.5): a site with no views yet shows the snippet, a copy button, a live
+// The first run: a site with no views yet shows the snippet, a copy button, a live
 // "waiting for the first view…" line and how to connect an agent. While it waits it asks realtime every 5 s
 // (only on this screen, only while the tab is visible; 30 s after 15 minutes), then flips to "counted" and
 // hands over to the normal overview.

@@ -1,9 +1,8 @@
-//! Varints and bit-packing (the integer encodings of part format v3, as in the Zig core's enc.zig).
+//! Varints and bit-packing.
 //! Every decoder is total: arbitrary bytes give an error or values, never a panic.
 //!
-//! Bit-unpacking is specialized per width with const generics (`unpack_w::<W>`), the Rust spelling
-//! of Zig's `inline 1...32` switch (from spikes/kernels-rust-zigstyle): a group of 8 values of
-//! width W is exactly W bytes, so every byte offset and shift in a group is a constant.
+//! Bit-unpacking is specialized per width with const generics (`unpack_w::<W>`), so a
+//! group of 8 values of width W is exactly W bytes and every byte offset and shift in it is a constant.
 use crate::{Error, Result};
 use alloc::vec::Vec;
 
@@ -25,7 +24,7 @@ pub fn put_str(b: &mut Vec<u8>, s: &[u8]) {
     b.extend_from_slice(s);
 }
 
-/// Go's binary.Uvarint: at most 10 bytes, the 10th at most 1.
+/// LEB128, as in protobuf and Go's encoding/binary: at most 10 bytes, the 10th at most 1.
 #[inline]
 pub fn uvarint(b: &[u8], pos: &mut usize) -> Result<u64> {
     let mut x: u64 = 0;

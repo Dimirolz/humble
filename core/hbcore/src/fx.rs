@@ -290,7 +290,7 @@ fn decode_block_at<'a>(skip: Option<usize>, b: &'a [u8], at: &mut usize) -> Resu
 // The precomputed blocks above cost more than the raw columns (path x anything has about as many
 // pairs as events). What ships instead is the same block computed on demand, for the
 // one filter set a view uses: `query::fx_block` scans a day's visitor-disjoint shards where the data
-// lives (the site's Durable Object), and the browser caches the result per (day segments, filters, k).
+// lives (the site's Durable Object), and the host caches the result per (day segments, filters, k).
 // Payload: uvarint 2 | uvarint k | own PM | for every FX dimension: uvarint n, n x (str key, PM).
 
 const SET_VERSION: u64 = 2;

@@ -1,11 +1,10 @@
 {
-  "name": "humble-dashboard-design",
+  "name": "humble-dashboard",
   "private": true,
   "type": "module",
   "scripts": {
     "build": "tsc --noEmit && vite build",
-    "typecheck": "tsc --noEmit",
-    "fixtures": "node fixtures/gen-1m.mjs && node fixtures/capture-real.mjs"
+    "typecheck": "tsc --noEmit"
   },
   "dependencies": {
     "solid-js": "1.9"

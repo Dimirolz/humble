@@ -1,5 +1,5 @@
 //! hbwasm: hbcore as a plain Wasm module (wasm32-unknown-unknown, no wasm-bindgen, no std, no
-//! imports), behind the Zig core's ABI so the TS adapter is unchanged:
+//! imports). The ABI (src/core/wasm.ts is the caller):
 //!
 //!   p = hb_alloc(n)        a request buffer of n bytes (0 if out of memory); the host writes it
 //!   status = hb_call(op, p, n)   0 ok, 1 error ({"error":"Name"} in the reply)
@@ -31,7 +31,7 @@ struct Bump {
     end: Cell<usize>,
     /// start of the newest block, so realloc/dealloc of it work in place
     last: Cell<usize>,
-    /// v0.2: freed blocks by power-of-two size class (the next pointer lives in the block), so a call
+    /// freed blocks by power-of-two size class (the next pointer lives in the block), so a call
     /// that decodes day after day reuses memory instead of growing; hb_reset drops the lists.
     free: [Cell<usize>; 33],
 }

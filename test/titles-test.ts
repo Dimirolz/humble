@@ -1,8 +1,8 @@
 // Page titles in the object (src/adapters/do/sitelog.ts) over node:sqlite: a title changed twice in one batch, a failed
 // write and the visit that repairs it, the etag, lists and agent lists, two sites, more titles than memory keeps,
 // and an install made before the index on `titles`, including a first wake that fails half-way.
-// How many rows a wake reads is measured in workerd: scripts/wake-test.mjs.
-//   node --experimental-transform-types scripts/titles-test.ts     exit 0 = all checks pass
+// How many rows a wake reads is measured in workerd: test/wake-test.mjs.
+//   node --experimental-transform-types test/titles-test.ts     exit 0 = all checks pass
 import { readFileSync } from "node:fs";
 import { Core } from "../src/core/wasm.ts";
 import { defaultConfig } from "../src/core/interfaces.ts";

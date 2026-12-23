@@ -1,12 +1,12 @@
 // The key form of a private dashboard, in a real Chrome: installs with the CLI (--local) in a throwaway folder, then
 // opens the dashboard without a key, with a wrong key, with the owner key, with the pasted owner link, by the owner
 // link, with a read token, after that token is revoked, and as a public dashboard. Phone size. Exit 1 on any failure.
-//   CHROME=/path/to/chrome node scripts/key-form-test.mjs WORKDIR [PORT] [CLI] [SHOTS_DIR]
+//   CHROME=/path/to/chrome node test/key-form-test.mjs WORKDIR [PORT] [CLI] [SHOTS_DIR]
 import { spawnSync } from "node:child_process";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { goto, launch, phone, sleep, until } from "../dashboard-solid/bench/cdp.mjs";
+import { goto, launch, phone, sleep, until } from "./chrome.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const [work, port = "8833", cliArg, shots] = process.argv.slice(2);

@@ -1,7 +1,7 @@
-// Annotations (v0.5 N4): the REST routes, the rules (scope, visibility, own notes, caps), the
+// Annotations: the REST routes, the rules (scope, visibility, own notes, caps), the
 // overview rider and its etag, and the MCP tools, against a fresh test-mode Worker with PUBLIC_DASHBOARD=true
 // (so the no-key column is the public dashboard). SITES a.test,b.test; owner key test-token. Exit 1 on any failure.
-//   node scripts/notes-test.mjs http://127.0.0.1:PORT/_a [owner-token]
+//   node test/notes-test.mjs http://127.0.0.1:PORT/_a [owner-token]
 const [base, owner = "test-token"] = process.argv.slice(2);
 let fail = 0, n = 0;
 const ok = (c, what, extra) => { n++; if (!c) { fail++; console.log("FAIL", what, extra === undefined ? "" : JSON.stringify(extra).slice(0, 400)); } };
@@ -18,7 +18,7 @@ const mcp = async (tok, name, args) => {
   const r = await call("POST", "/api/mcp", { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }, tok);
   return { err: r.j?.result?.isError, v: r.j?.result?.structuredContent, raw: r.t };
 };
-const NOW = Date.UTC(2026, 10, 12, 12) * 1000; // 2026-11-12 16:00 in Tbilisi
+const NOW = Date.UTC(2026, 10, 12, 12) * 1000; // 2026-11-12 16:00 in Dubai
 const q = `?now=${NOW}`;
 
 // tokens: read, annotate (named "claude"), and a second annotate token

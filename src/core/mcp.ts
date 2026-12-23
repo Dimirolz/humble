@@ -1,15 +1,15 @@
-// The agent door (v0.5): a minimal MCP server (streamable HTTP, JSON answers, stateless) over
-// the same v1 plans the dashboard uses. Platform-neutral: a host supplies an AgentBackend (the Cloudflare one
-// forwards to the site's Durable Object; a Node/Rust host would run the plans in-process) and an auth check.
+// The agent door: a minimal MCP server (streamable HTTP, JSON answers, stateless) over
+// the same v1 plans the dashboard uses. The host supplies an AgentBackend
+// (src/adapters/cloudflare/agent.ts forwards to the site's Durable Object) and an auth check.
 //
-// Rules for answers (docs/INSTALL-CONTRACT.md "Agents"):
+// Rules for answers (docs/INSTALL.md "Agents"):
 //   - small, named JSON: no positional arrays, top lists capped (default 10), derived rates computed here;
 //   - every answer names the site, the time zone and the resolved local dates (no "7d" left for the agent to guess);
 //   - overview always carries the comparison period and the change;
 //   - errors are {code, message, hint, valid_values?}: a tool error (isError) for bad arguments, JSON-RPC
 //     errors only for protocol faults;
 //   - initialize, tools/list and ping need no data and no token check against storage.
-import { DIMS, LIST_DIMS as ALL_LIST_DIMS, AGENT_DIMS, FILTER_DIMS, LINK_DIMS, PERIODS as V1_PERIODS, MAX_DAYS, V1Error, readQuery, addDays, localDate, localMidnight,
+import { LIST_DIMS as ALL_LIST_DIMS, AGENT_DIMS, FILTER_DIMS, LINK_DIMS, PERIODS as V1_PERIODS, MAX_DAYS, V1Error, readQuery, addDays, localDate, localMidnight,
   type Dim, type ListDim, type Filter, type ListPage, type Overview, type Period, type Realtime, type Totals, type V1Query } from "./v1.ts";
 import { CHANNELS } from "./channels.ts";
 import type { Query } from "./engine.ts";
@@ -44,7 +44,7 @@ export interface AgentBackend {
   overview(site: string, q: V1Query, nowUs: number): Promise<Overview & { dropped?: { today: Drops; period: Drops }; annotations?: Note[]; agents?: AgentsOut | null }>;
   list(site: string, q: V1Query, dim: ListDim, limit: number, search: string, channel: string | null, nowUs: number, ext?: { agent: string | null }): Promise<ListPage>;
   realtime(site: string, nowUs: number): Promise<Realtime>;
-  /** annotations (N4, src/core/notes.ts) of one site, as the caller's key may use them */
+  /** annotations (src/core/notes.ts) of one site, as the caller's key may use them */
   notes?(site: string): NoteBackend;
   /** raw core queries (export_day, query) answered in one storage request */
   query(site: string, qs: Query[]): Promise<any[][]>;
@@ -327,7 +327,7 @@ async function agentsTool(site: string, a: Args, b: AgentBackend, now: number) {
 /** the lists of humble-day/1: every dimension a filter can use (channel is derived; see the list tool) */
 const DAY_DIMS: readonly Dim[] = FILTER_DIMS;
 
-/** humble-day/1: one local day, aggregated (the raw-event NDJSON export is GET /api/v1/export?day=, docs/INSTALL-CONTRACT.md) */
+/** humble-day/1: one local day, aggregated (the raw-event NDJSON export is GET /api/v1/export?day=, docs/INSTALL.md) */
 async function exportDay(site: string, a: Args, b: AgentBackend, now: number) {
   const today = localDate(now, b.tz);
   const date = a.date ?? addDays(today, -1);

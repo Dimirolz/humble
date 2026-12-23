@@ -1,5 +1,5 @@
-//! The raw event and its encoding. Byte-compatible with go-columnar-v3's log record (store/event.go:
-//! appendEvent with kind 1 and an LSN), so the Go oracle can decode the very bytes the Worker stored.
+//! The raw event and its encoding: the bytes of one log record. src/core/export.ts decodes them too, so
+//! a change here needs a change there.
 use crate::enc;
 use crate::{Error, Result};
 use alloc::vec::Vec;
@@ -75,7 +75,7 @@ pub fn validate(e: &Event) -> bool {
 
 pub fn encode(b: &mut Vec<u8>, e: &Event) {
     b.push(1); // kindEvent
-    enc::put_uvarint(b, 1); // LSN: the raw log's row id is the real position; v3 needs a nonzero one
+    enc::put_uvarint(b, 1); // LSN: the raw log's row id is the real position, so this is a constant
     enc::put_str(b, e.site);
     b.push(e.typ);
     enc::put_varint(b, e.ts);
@@ -116,7 +116,7 @@ pub fn decode(b: &[u8]) -> Result<Event<'_>> {
         if b.len() - p < 16 {
             return Err(Error::BadEncoding);
         }
-        p += 16; // a stable id (v3 records may carry one) is ignored
+        p += 16; // an optional stable id is ignored
     }
     let n = enc::uvarint(b, &mut p)?;
     if n > 1024 {

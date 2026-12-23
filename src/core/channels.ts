@@ -1,6 +1,6 @@
 // Channels: the one mapping table from a hit's referrer host and utm_medium to a channel. The API
-// (src/core/v1.ts, in the DO) builds the `channel` list from it; the dashboard only shows names. Any other adapter
-// (browser compute, the Rust self-host) must use this same table.
+// (src/core/v1.ts, in the DO) builds the `channel` list from it; the dashboard only shows names. Nothing else
+// may keep a copy of it.
 //
 // Rules, per hit:
 //   1. a non-empty utm_medium decides: MEDIUM below, else Referral (somebody tagged a link);

@@ -1,10 +1,9 @@
-// The core's host interfaces. A deploy target implements Storage (and maybe Clock); everything
-// else (ingest, compaction, queries, HTTP handlers) is shared.
+// What the engine needs from its host: Storage (src/adapters/do/storage.ts) and a clock.
 //
-// v0.2 storage model (LSM): the raw log (D1) turns into immutable HBD2 segment objects (R2), keyed by
-// content hash. The manifest is one small state row (log position, version, days with pending work)
-// plus one row per (site, day) listing that day's segments with their chunk directories. Every commit is
-// an atomic compare-and-swap on the state version that also writes the touched day rows.
+// Storage model (LSM): the raw log turns into immutable segment objects keyed by content hash. The
+// manifest is one small state row (log position, version, days with pending work) plus one row per
+// (site, day) listing that day's segments with their chunk directories. Every commit is an atomic
+// compare-and-swap on the state version that also writes the touched day rows.
 
 /** An opaque, JSON-serializable position in the raw log (a row id, a map of per-day table ids, a byte offset). */
 export type LogPos = unknown;
@@ -12,7 +11,7 @@ export type LogPos = unknown;
 export interface LogRecord {
   site: string;
   day: number; // UTC day of the event
-  data: Uint8Array; // the core's event encoding (go-columnar-v3 log record layout)
+  data: Uint8Array; // the core's event encoding (core/hbcore/src/event.rs)
   id?: number; // log row id where the target has one (lets readers fetch only newer tail records)
 }
 
@@ -34,24 +33,10 @@ export interface Seg {
   rollupOnly?: boolean; // the day rollup: summed rollups of a closed day's sealed shards, no columns
 }
 
-/** v0.1 day entry (HBD1 blob + HBR2 rollup in D1 `blobs`), only during the one-shot migration. */
-export interface LegacyDayEntry {
-  blob: string;
-  size: number;
-  offs: number[];
-  rollup: string;
-  rsize: number;
-  roffs: number[];
-  n: number;
-  visitors: number;
-  sessions: number;
-}
-
 export interface DayRow {
   site: string;
   day: number;
   segs: Seg[];
-  legacy?: LegacyDayEntry;
   ver?: number; // state version of the commit that last wrote this row (set by storage; clients diff on it)
 }
 
@@ -100,19 +85,8 @@ export interface Storage {
   /** Atomic: state version expected -> expected+1 with this body, and the day rows written, or nothing. */
   commit(expected: number, state: State, days: DayRow[]): Promise<boolean>;
 
-  /** v0.1 manifest and blobs (D1), for the one-shot migration; null when there is none. */
-  legacyManifest?(): Promise<{ logPos: LogPos; sites: Record<string, { days: Record<string, LegacyDayEntry> }> } | null>;
-  getLegacyBlob?(key: string): Promise<Uint8Array | null>;
-  deleteLegacyBlobs?(keys: string[]): Promise<void>;
-
-  /**
-   * Filter-set blocks computed where the objects live (DO mode: inside the site's object), instead of
-   * pulling the columns to the caller (src/core/fx.ts). null = a segment is gone.
-   */
   /** daily housekeeping of host-side caches (the DO's block cache), given every day row */
   maintain?(rows: DayRow[]): Promise<void>;
-  fxCompute?(site: string, items: import("./fx.ts").FxItem[]): Promise<Uint8Array[] | null>;
-  fxServe?(site: string, items: import("./fx.ts").FxWireItem[]): Promise<Uint8Array[] | null>;
 
   /** The salt of a UTC day, created on first use. Null if absent and !create. */
   getSalt(day: number, create: boolean): Promise<Uint8Array | null>;
@@ -135,8 +109,6 @@ export interface Config {
   mergeEvents: number; // M: the most events one merge, split or seal step outputs (bounds CPU per run)
   mergeFanout: number; // merge a run of small segments of an open day once there are this many
   codec: number; // chunk codec for new segments (1 = LZ4)
-  lazyCompactEvery: number; // 0: off; N: an ingest triggers one compaction step with probability 1/N
-  compactOnQuery: boolean; // run one compaction step before answering /api/query
   saltGraceDays: number; // keep a day's salt this many days after it (late events)
   testMode: boolean; // honour X-Test-* headers (clock, IP, geo) and the bulk endpoint
   keepParams?: string[]; // URL hygiene: query parameters kept in the stored path (URL_PARAMS); all others dropped
@@ -155,8 +127,6 @@ export const defaultConfig: Config = {
   mergeEvents: 8000,
   mergeFanout: 4,
   codec: 1,
-  lazyCompactEvery: 0,
-  compactOnQuery: false,
   saltGraceDays: 2,
   testMode: false,
 };

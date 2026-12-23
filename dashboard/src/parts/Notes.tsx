@@ -2,7 +2,7 @@ import { For, Show, createSignal } from "solid-js";
 import type { Granularity, Note, NoteEdit, Point } from "../data/contract.ts";
 import { bucketLabel, dateLabel } from "../format.ts";
 
-/** Annotations (N4) on the chart: a quiet lane of markers under the bars, and a card for the picked bucket.
+/** Annotations on the chart: a quiet lane of markers under the bars, and a card for the picked bucket.
  *  Owner notes are small dots; agent notes are small diamonds (the agent glyph), same colour: no extra noise. */
 
 /** bucket index of each note: hour buckets by its time (no time: midnight), day by date, week/month: the bucket it falls in */

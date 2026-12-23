@@ -1,7 +1,6 @@
-// The serverless core's orchestration: pure logic over Storage, Clock and the Wasm core. Every
-// JS-hosted target (Cloudflare, Vercel, Netlify, Deno, the browser) runs this file unchanged.
+// The orchestration: pure logic over Storage, Clock and the Wasm core (no Cloudflare types here).
 //
-// v0.2 compaction is an LSM with one bounded step per run (`tick`), so CPU per Worker invocation stays
+// Compaction is an LSM with one bounded step per run (`tick`), so CPU per Worker invocation stays
 // flat at any traffic:
 //   L0     the log becomes one small part per (site, day) when N events wait or the oldest is T old;
 //   merge  an open day's run of small parts (contiguous in log order) becomes one bigger segment (<= M);
@@ -34,7 +33,7 @@ export async function objectKey(site: string, day: number, bytes: Uint8Array): P
 }
 
 /** events ingested within this margin of a run may still be in flight to the log */
-/** Replaced objects stay readable this long: a browser that loaded the manifest just before a merge still finishes its sync. */
+/** Replaced objects stay readable this long, so a read that took its snapshot just before a merge still finishes. */
 export const TRASH_GRACE_US = 15 * 60_000_000;
 const GC_EVERY_US = DAY_US;
 const DRAIN_MARGIN_US = 60_000_000;
@@ -166,7 +165,7 @@ export class Engine {
   }
 
   /**
-   * One bounded unit of compaction work: a one-shot v0.1 migration step, an L0 part (if N events or T
+   * One bounded unit of compaction work: an L0 part (if N events or T
    * time are due), or one merge/split/seal step of a day. `now` overrides the clock (test replays).
    */
   async tick(nowUs = this.clock.nowUs()): Promise<StepStats> {
@@ -175,14 +174,10 @@ export class Engine {
     let s = await this.state();
     if (s.body.trash?.some(([, t]) => nowUs - t >= TRASH_GRACE_US)) s = await this.emptyTrash(s, nowUs);
     let r: StepStats;
-    if (s.version === 0 && this.st.legacyManifest && (await this.st.legacyManifest())) r = await this.migrateStart(s);
-    else if (s.body.work.some((w) => w.startsWith("legacy\u0000"))) r = await this.migrateDay(s);
-    else {
-      const pending = await this.st.logPending(s.body.logPos);
-      if (pending >= this.cfg.partEvents || (pending > 0 && nowUs - s.body.lastPartUs >= this.cfg.partAgeUs)) r = await this.l0(s, nowUs);
-      // an empty log means everything ingested before now (minus in-flight margin) is in segments
-      else r = await this.dayStep(s, pending === 0 ? Math.max(s.body.drainedUs, nowUs - DRAIN_MARGIN_US) : s.body.drainedUs, nowUs);
-    }
+    const pending = await this.st.logPending(s.body.logPos);
+    if (pending >= this.cfg.partEvents || (pending > 0 && nowUs - s.body.lastPartUs >= this.cfg.partAgeUs)) r = await this.l0(s, nowUs);
+    // an empty log means everything ingested before now (minus in-flight margin) is in segments
+    else r = await this.dayStep(s, pending === 0 ? Math.max(s.body.drainedUs, nowUs - DRAIN_MARGIN_US) : s.body.drainedUs, nowUs);
     r.coreMs = this.core.coreMs - cm0;
     r.wallMs = Date.now() - t0;
     return r;
@@ -317,125 +312,6 @@ export class Engine {
     return st;
   }
 
-  // ---------------------------------------------------------------- pre-v0.5 data upgrade (one shot)
-
-  /**
-   * One-off upgrade of a day's stored events through the v0.5 URL hygiene (core op `rewrite`, which calls the
-   * ingest's own path rule): every non-rollup segment of the day is decoded, each event's path is cleaned and
-   * its host lowercased (visitor id, time and all other fields unchanged), optionally events whose `drop.dim`
-   * equals `drop.value` are left out, and the day becomes one unsealed part (same seq and level) back on the
-   * work list, so the compactor seals, splits and rolls it up as usual. A day the rule does not change is not
-   * touched (idempotent). The log must be drained first (compactAll force): tail events are not rewritten.
-   */
-  async rewriteDay(site: string, day: number, o: RewriteOpts, nowUs = this.clock.nowUs()): Promise<RewriteDay> {
-    for (let attempt = 0; attempt < 5; attempt++) {
-      const s = await this.state();
-      const row = await this.st.getDay(site, day);
-      const out: RewriteDay = { day, n: 0, changed: 0, dropped: 0, segsIn: 0, segsOut: 0, written: false };
-      if (!row || row.legacy) return out;
-      const shards = row.segs.filter((g) => !g.rollupOnly);
-      out.segsIn = row.segs.length;
-      if (!shards.length) return out;
-      const recs: Uint8Array[] = [];
-      for (const g of shards) {
-        const obj = await this.st.getObject(g.k);
-        if (!obj) throw new Error(`rewrite: object ${g.k} missing`);
-        recs.push(this.core.call(OP.events, {}, [obj[0]]).bufs[0]);
-      }
-      const all = concat(recs);
-      const r = this.core.call(OP.rewrite, { keep: this.cfg.keepParams ?? [], drop_dim: o.drop?.dim ?? null, drop_value: o.drop?.value ?? null }, [all]);
-      Object.assign(out, { n: r.json.n, changed: r.json.changed, dropped: r.json.dropped });
-      const want = shards.reduce((a, g) => a + g.n, 0);
-      if (r.json.n !== want) throw new Error(`rewrite: day ${day} decoded ${r.json.n} events, manifest says ${want}`);
-      if ((!out.changed && !out.dropped) || o.dry) return out;
-      const segs: Seg[] = [];
-      if (r.json.n > r.json.dropped) {
-        const level = Math.max(...shards.map((g) => g.level));
-        const seq = Math.min(...shards.map((g) => g.seq));
-        const p = this.core.call(OP.part, { site, day, level, codec: this.cfg.codec }, [r.bufs[0]]);
-        segs.push(...(await this.putSegs(site, day, p, [p.json], seq)));
-        if (segs[0].n !== r.json.n - r.json.dropped) throw new Error(`rewrite: day ${day} lost events`);
-      }
-      out.segsOut = segs.length;
-      const live = new Set(segs.map((g) => g.k));
-      const k = workKey(site, day);
-      const next: State = {
-        ...s.body,
-        work: s.body.work.includes(k) || !segs.length ? s.body.work : [...s.body.work, k],
-        trash: [...(s.body.trash ?? []), ...row.segs.filter((g) => !live.has(g.k)).map((g) => [g.k, nowUs] as [string, number])],
-      };
-      this.hit("before-commit");
-      if (await this.st.commit(s.version, next, [{ site, day, segs }])) {
-        this.hit("after-commit");
-        out.written = true;
-        return out;
-      }
-    }
-    throw new Error(`rewrite: day ${day}: manifest conflicts`);
-  }
-
-  /** The whole site: drain the log, rewrite every stored day (drop only on `drop.days`), then compact. */
-  async rewriteSite(site: string, o: RewriteOpts & { dropDays?: number[] }, nowUs = this.clock.nowUs()) {
-    // the log drained first (also on a dry run: the usual compaction, no data change), so every event is in a part
-    const pre = await this.compactAll(10_000, nowUs, true);
-    const days: RewriteDay[] = [];
-    for (const row of await this.st.getDays(site, -1e9, 1e9)) {
-      const drop = o.drop && (!o.dropDays || o.dropDays.includes(row.day)) ? o.drop : undefined;
-      days.push(await this.rewriteDay(site, row.day, { dry: o.dry, drop }, nowUs));
-    }
-    const post = o.dry ? [] : await this.compactAll(10_000, nowUs, true);
-    const sum = (f: keyof RewriteDay) => days.reduce((a, d) => a + (d[f] as number), 0);
-    return { site, dry: !!o.dry, days: days.filter((d) => d.changed || d.dropped), events: sum("n"), changed: sum("changed"), dropped: sum("dropped"), daysWritten: days.filter((d) => d.written).length, compactRuns: { before: pre.length, after: post.length } };
-  }
-
-  // ---------------------------------------------------------------- v0.1 migration (one shot)
-
-  /** Creates the v0.2 state from the v0.1 manifest: same log position, one legacy row per day. */
-  private async migrateStart(s: Versioned<State>): Promise<StepStats> {
-    const lm = (await this.st.legacyManifest!())!;
-    const rows: DayRow[] = [];
-    const work: string[] = [];
-    for (const [site, { days }] of Object.entries(lm.sites)) {
-      for (const [d, e] of Object.entries(days)) {
-        rows.push({ site, day: +d, segs: [], legacy: e });
-        work.push("legacy\u0000" + workKey(site, +d));
-      }
-    }
-    const next: State = { ...s.body, logPos: lm.logPos, work };
-    if (!(await this.st.commit(0, next, rows))) return { ...this.empty("conflict"), more: true };
-    return { ...this.empty("migrate"), outputs: rows.length, more: true };
-  }
-
-  /** Converts one v0.1 day (HBD1 blob in D1) into sealed HBD2 shards in R2. */
-  private async migrateDay(s: Versioned<State>): Promise<StepStats> {
-    const w = s.body.work.find((x) => x.startsWith("legacy\u0000"))!;
-    const { site, day } = fromWork(w.slice(7));
-    const st = { ...this.empty("migrate"), site, day };
-    const row = await this.st.getDay(site, day);
-    const next: State = { ...s.body, work: s.body.work.filter((x) => x !== w) };
-    if (!row?.legacy) {
-      await this.st.commit(s.version, next, []);
-      return { ...st, more: true };
-    }
-    const blob = await this.st.getLegacyBlob!(row.legacy.blob);
-    if (!blob) throw new Error(`legacy blob ${row.legacy.blob} missing`);
-    const S = Math.max(1, Math.ceil(row.legacy.n / this.cfg.mergeEvents));
-    const r = this.core.call(OP.merge, { site, day, level: 2, seal: true, ranges: shardRanges(S), codec: this.cfg.codec }, [blob]);
-    const outs = await this.putSegs(site, day, r, r.json.segs, 0);
-    st.inputs = 1;
-    st.events = row.legacy.n;
-    st.outputs = outs.length;
-    st.outEvents = outs.reduce((a, g) => a + g.n, 0);
-    st.bytesIn = blob.length;
-    st.bytesOut = outs.reduce((a, g) => a + g.len, 0);
-    if (st.outEvents !== st.events) throw new Error("migration lost events");
-    const segs = [...outs, ...row.segs].sort((a, b) => a.seq - b.seq || a.lo - b.lo);
-    if (!next.work.includes(workKey(site, day))) next.work.push(workKey(site, day));
-    if (!(await this.st.commit(s.version, next, [{ site, day, segs }]))) return { ...st, action: "conflict", more: true };
-    await this.st.deleteLegacyBlobs?.([row.legacy.blob, row.legacy.rollup]);
-    return { ...st, more: true };
-  }
-
   // ---------------------------------------------------------------- maintenance
 
   /** Deletes trashed objects past the grace period (unless a later commit made the same key live again). */
@@ -505,7 +381,6 @@ export function shardRanges(S: number): [number, number][] {
 
 /** The next step for one day, or null. Pure: the scheduler's whole policy (tests drive it directly). */
 export function planDay(row: DayRow, closed: boolean, cfg: Pick<Config, "mergeEvents" | "mergeFanout">): Action | null {
-  if (row.legacy) return null;
   const segs = row.segs.filter((g) => !g.rollupOnly).sort((a, b) => a.seq - b.seq);
   if (!segs.length) return null;
   const M = cfg.mergeEvents;
@@ -594,18 +469,13 @@ export interface QueryStats {
   mergeDays: number;
 }
 
-/**
- * Read side of the core, usable by any host that can read the manifest, chunks and the log tail: the
- * Worker (from D1/R2) and the browser (over HTTP, with immutable chunks cached).
- */
+/** Read side of the core: day rows, chunks and the log tail of one site (storageSource below). */
 export interface ReadSource {
   days(site: string, from: number, to: number): Promise<{ rows: DayRow[]; logPos: LogPos }>;
   tail(site: string, since: LogPos): Promise<LogRecord[]>;
   /** stored bytes of these physical chunks of a segment, in the order given */
   chunks(seg: Seg, phys: number[]): Promise<Uint8Array[]>;
-  /** many segments' chunks at once (one network round trip in the browser) */
-  chunksMany?(reqs: { seg: Seg; phys: number[] }[]): Promise<Uint8Array[][]>;
-  /** filter-set blocks (src/core/fx.ts); without it, filtered days are scanned from columns */
+  /** filter-set blocks (src/core/fx.ts); without them, filtered days are scanned from columns */
   fx?(site: string, items: FxItem[]): Promise<Uint8Array[]>;
   /** fx also answers open days (parts + tail); needs log record ids */
   fxOpen?: boolean;
@@ -637,8 +507,8 @@ export function sliceRuns(offs: number[], phys: number[], runs: { start: number;
   return phys.map((p) => at.get(p)!);
 }
 
-/** A ReadSource over a Storage; with a core it also computes filter-set blocks locally (Node, Worker). */
-export function storageSource(st: Storage, core?: Core, codec = 1): ReadSource {
+/** A ReadSource over a Storage. */
+export function storageSource(st: Storage): ReadSource {
   let last: { logPos: LogPos; tail: LogRecord[] } | null = null;
   const src: ReadSource = {
     reads: 0,
@@ -659,15 +529,6 @@ export function storageSource(st: Storage, core?: Core, codec = 1): ReadSource {
       return sliceRuns(seg.offs, phys, runs, got);
     },
   };
-  if (core) {
-    src.fxOpen = true;
-    src.fx = async (site, items) => {
-      const { fxBlocks } = await import("./fx.ts");
-      const r = st.fxCompute ? await st.fxCompute(site, items) : await fxBlocks(core, st, site, items, codec);
-      if (!r) throw Object.assign(new Error("fx: a segment is gone"), { status: 404 });
-      return r;
-    };
-  }
   return src;
 }
 
@@ -727,7 +588,7 @@ export async function runQueries(core: Core, src: ReadSource, qs: Query[], opts:
     const segs = byDay.get(p.day) ?? [];
     p.segs.forEach((ps, i) => { if (ps.chunks.length) reqs.push({ seg: segs[i], phys: ps.chunks }); });
   }
-  const got = src.chunksMany ? await src.chunksMany(reqs) : await Promise.all(reqs.map((x) => src.chunks(x.seg, x.phys)));
+  const got = await Promise.all(reqs.map((x) => src.chunks(x.seg, x.phys)));
   for (const g of got) for (const b of g) st.bytes += b.length;
   st.chunks += got.reduce((a, g) => a + g.length, 0);
   const blocks = await fxP;
@@ -752,17 +613,4 @@ export async function runQueries(core: Core, src: ReadSource, qs: Query[], opts:
     st.mergeDays += x.stats.merge_days;
   }
   return { results, stats: st };
-}
-
-export interface RewriteOpts {
-  dry?: boolean; // report only
-  drop?: { dim: string; value: string }; // leave out events whose dimension equals the value (test hits)
-}
-export interface RewriteDay { day: number; n: number; changed: number; dropped: number; segsIn: number; segsOut: number; written: boolean }
-
-function concat(bs: Uint8Array[]): Uint8Array {
-  const out = new Uint8Array(bs.reduce((a, b) => a + b.length, 0));
-  let o = 0;
-  for (const b of bs) { out.set(b, o); o += b.length; }
-  return out;
 }

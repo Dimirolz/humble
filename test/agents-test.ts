@@ -1,9 +1,9 @@
-// v0.6 AI agents on the DO's logic over node:sqlite: agent hits go to the side tables and never
+// AI agents on the DO's logic over node:sqlite: agent hits go to the side tables and never
 // to the event log; the overview's `agents` block (period, previous, top agents, top pages, a path filter, other
 // filters -> null); list dims agent / agent_page / agent_event with `agent` and search; visitors per UTC day;
 // 15-minute slots in a :45 zone; rows written coalesced; kept across a wake; the bulk replay's classification;
 // the API v1 parser and the MCP tools on top.
-//   node --experimental-transform-types scripts/agents-test.ts     exit 0 = all checks pass
+//   node --experimental-transform-types test/agents-test.ts     exit 0 = all checks pass
 import { readFileSync } from "node:fs";
 import { Core } from "../src/core/wasm.ts";
 import { defaultConfig } from "../src/core/interfaces.ts";

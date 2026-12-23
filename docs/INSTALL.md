@@ -1,18 +1,14 @@
-# The install contract (v0.5)
+# How an install works
 
-What a user and their agent can count on, on **every** platform humble runs on: Cloudflare now, Vercel and Netlify
-next, a self-hosted Rust server later. One page, so that each adapter implements the same experience. Parts marked
-**[platform]** differ per platform; everything else is identical. Implemented for Cloudflare in `cli/humble.mjs`
-(installer), `src/core/mcp.ts` (MCP, platform-neutral), `src/adapters/cloudflare/agent.ts` (keys and routes on CF),
-`dashboard-solid/src/parts/FirstRun.tsx` (first run); merged API of v0.5 (periods, sites, channels,
-lists, titles, bot counters, link lists, raw export).
+The reference behind the README: what the installer does, the config file, the keys, the URLs and what an agent can
+rely on. The code: `cli/humble.mjs` (installer), `src/core/mcp.ts` (MCP), `src/adapters/cloudflare/agent.ts` (keys),
+`dashboard/src/parts/FirstRun.tsx` (the first-run screen).
 
 ## Shape
 - humble runs in the **owner's own account**. There are no user accounts and no humble-hosted service.
-- **One install counts many sites.** The sites share one Worker/server, one owner key and one MCP endpoint.
-- The **dashboard lives at `<site>/_a/`**, same origin as the blog. **[platform]** where the platform cannot serve
-  the blog's own domain, at `<install-host>/_a/?site=<site>` instead (Cloudflare: `<name>.<account>.workers.dev`
-  when the domain is not a zone on the account).
+- **One install counts many sites.** The sites share one Worker, one owner key and one MCP endpoint.
+- The **dashboard lives at `<site>/_a/`**, same origin as the blog. When the blog's domain is
+  not a zone on the Cloudflare account, it is at `<install-host>/_a/?site=<site>` instead (`<name>.<account>.workers.dev`).
 - **Access is a key, not a login.** There are no passwords, sessions or cookies.
 
 ## 1. Commands
@@ -37,10 +33,9 @@ npx humble-analytics status | link | snippet [host] [--patch FILE]... | token li
   `--local` and `--dry-run` need no account and do not check; `--dry-run` only builds and leaves `humble.json` alone.
 - **Idempotent:** every command can be re-run. Keys, the agent token and the patched file are kept. A re-run
   upgrades the deployed code and re-applies the config.
-- **[platform]** what `init` runs underneath. Cloudflare: `wrangler login` (wrangler's own OAuth in the browser, or
-  `CLOUDFLARE_API_TOKEN`), a zone lookup (Zone:Read), `wrangler deploy --secrets-file`. Vercel and Netlify would use
-  their CLIs' logins and deploys. Self-host would write a systemd unit or a single binary plus a reverse-proxy line.
-- **[platform]** route questions. Cloudflare decides by itself: a zone route `<site>/_a/*` when the domain is a
+- What `init` runs underneath: `wrangler login` (wrangler's own OAuth in the browser, or
+  `CLOUDFLARE_API_TOKEN`), a zone lookup (Zone:Read), `wrangler deploy --secrets-file`.
+- The route is chosen by itself: a zone route `<site>/_a/*` when the domain is a
   zone on the account, else workers.dev (`--route` overrides it).
 
 ## 2. Config file
@@ -50,19 +45,19 @@ npx humble-analytics status | link | snippet [host] [--patch FILE]... | token li
   "sites": [{ "site": "blog.example.com", "route": "zone", "zone": "example.com", "patched_file": "src/layouts/Base.astro", "outbound": true }],
   "cloudflare": { "account_id": "…", "workers_dev": "https://humble.acct.workers.dev" } }
 ```
-- Shared keys: `version`, `platform`, `name`, `tz` (IANA; all days are local days in it), `public` (dashboard
+- Keys: `version`, `platform`, `name`, `tz` (IANA; all days are local days in it), `public` (dashboard
   readable without a key), `sites[].site`, `sites[].patched_file` (and `sites[].patched_files` when several files were patched; `--deploy` re-patches them all), `sites[].outbound` / `sites[].files` (the snippet's
   opt-ins). The order of `sites` is the dashboard switcher's order; the first is the default.
-- **[platform]** `sites[].route` and the platform block (`cloudflare: {account_id, workers_dev}`).
+- `sites[].route` (`zone` or `workers-dev`) and `cloudflare: {account_id, workers_dev}` are filled in by the installer.
 - `.humble/` holds what must not be committed and ignores itself: `keys.json` (mode 600), `workers.json` (the Workers
   deployed from here), the generated deploy folder, logs and the local trial's data.
 
 ## 3. Keys
 | key | form | can | where |
 |---|---|---|---|
-| owner key | `hb_owner_<32 base64url>` | everything: dashboard, tokens, admin endpoints | `.humble/keys.json` `owner`; **[platform]** stored as a secret (CF: `DASHBOARD_TOKEN`) |
+| owner key | `hb_owner_<32 base64url>` | everything: dashboard, tokens, admin endpoints | `.humble/keys.json` `owner`; stored on Cloudflare as the secret `DASHBOARD_TOKEN` |
 | read token | `hb_ro_<id8>_<32 alnum>` | the dashboard API v1 aggregates (config, sites, overview, list, realtime) and the MCP tools, read-only; no raw data (not `export`), no admin | `npx humble-analytics token create` (`--scope read` is the default there); any number, each revocable |
-| annotate token | `hb_an_<id8>_<32 alnum>` (scope `annotate`) | a read token that also writes annotations: `private` only, and changes only its own (v0.5 N4) | **the installer's agent token** (`.humble/keys.json` `read`, named `agent`); more with `npx humble-analytics token create --scope annotate --name <agent>`; the name labels its notes |
+| annotate token | `hb_an_<id8>_<32 alnum>` (scope `annotate`) | a read token that also writes annotations: `private` only, and changes only its own | **the installer's agent token** (`.humble/keys.json` `read`, named `agent`); more with `npx humble-analytics token create --scope annotate --name <agent>`; the name labels its notes |
 | raw token | `hb_ro_<id8>_<32 alnum>` (scope `raw`) | what a read token can, plus the raw day files `api/v1/raw/…` and the MCP `raw_export` (per-visit rows: the owner grants it) | `npx humble-analytics token create --scope raw`; not in `keys.json`; made on demand, revocable |
 | annotate + raw | `hb_an_<id8>_<32 alnum>` (scope `annotate,raw`) | both grants | `npx humble-analytics token create --scope annotate,raw` |
 
@@ -71,13 +66,12 @@ the owner key, and they combine. The scope is stored on the server (`tokens.scop
 `annotate,raw`); the prefix is a hint (`hb_an_` = may write). The installer's agent token is `annotate`
 (`AGENT_SCOPE` in cli/humble.mjs; set to `"read"` for an aggregates-only agent; a re-run rotates a live token whose
 scope differs). The keys.json field and the init JSON field keep the name `read` / `mcp.read_token`. Only the owner key manages tokens, publishes notes, edits others' notes, and reads
-`/api/v1/export` and the v0.3 raw endpoints.
+`/api/v1/export` and `/api/query`.
 
 - Read tokens are stored as SHA-256 hashes, created through `POST /_a/api/tokens` (the token is shown once),
   listed through `GET` (ids, names, created, last_used, revoked; never the secret), and revoked through
   `DELETE /_a/api/tokens/<id>`. A revoked token stops working within 60 s on every instance (at once on the instance that revoked it).
-- **[platform]** where the hashes live. Cloudflare: the SQLite of a dedicated Durable Object (`~install`).
-  Self-host: the server's SQLite. Vercel/Netlify: their KV or blob store.
+- The hashes live in the SQLite of a dedicated Durable Object (`~install`).
 - A key travels as `Authorization: Bearer <key>`, or as `?key=` for URL-only MCP clients, or in the dashboard
   link's `#token=` fragment (a fragment never reaches a server log; the dashboard moves it to localStorage).
 
@@ -88,9 +82,9 @@ scope differs). The keys.json field and the init JSON field keep the name `read`
 | `<base>script.js` | the tracker (0.7 KB gz) | none |
 | `<base>links.js` | outbound/download clicks, loaded by the tracker only with `data-outbound` / `data-files` (0.5 KB gz) | none |
 | `<base>api/event` | ingest (POST from the tracker) | none |
-| `<base>api/v1/config\|sites\|overview\|list\|realtime` | the dashboard API, aggregates only (dashboard-solid/CONTRACT.md) | owner or any token (none if `public`) |
+| `<base>api/v1/config\|sites\|overview\|list\|realtime` | the dashboard API, aggregates only (docs/API.md) | owner or any token (none if `public`) |
 | `<base>api/v1/export?day=` | one local day's raw events, NDJSON (section 8) | owner only, also when `public` |
-| `<base>api/v1/annotations[/<id>]` | timeline notes: GET list; POST/PATCH/DELETE (dashboard-solid/CONTRACT.md "Annotations") | GET: any key (none if `public`: public notes); writes: owner or the annotate scope |
+| `<base>api/v1/annotations[/<id>]` | timeline notes: GET list; POST/PATCH/DELETE (docs/API.md "Annotations") | GET: any key (none if `public`: public notes); writes: owner or the annotate scope |
 | `<base>api/v1/raw/<site>/<YYYY-MM-DD>.parquet\|.ndjson.gz\|.ndjson` | one local day's events with visit ids and channels, for DuckDB/pandas (`humble-raw/1`; HEAD and Range work) | owner or the raw scope, also when `public` |
 | `<base>api/mcp` | MCP (section 7) | any token or owner for tools (`annotate` needs the annotate scope, `raw_export` the raw scope); none for initialize / tools/list |
 | `<base>api/auth` | `{role, sites, tz}` for the key sent | the key |
@@ -112,7 +106,6 @@ scope differs). The keys.json field and the init JSON field keep the name `read`
   "Don't count this browser" sets it when it is served from the site's own domain).
 - `init --patch FILE` (or interactively, the best `</head>` file found) inserts it. A re-run reports `present`,
   or replaces an older humble line for the same site (`updated`, e.g. after moving from the local trial to live).
-- The same snippet on every platform. Only the `src` host differs **[platform]**.
 
 ## 6. First-run screen
 A dashboard whose site has never logged a view (the overview's `config.no_data_yet`; no filters set) shows, in the
@@ -145,7 +138,6 @@ The installer prints the same three things and then waits for the first view its
 - An agent that installs humble follows `llms.txt` (`<base>llms.txt`; `agent/llms.txt` in the repo). The skill
   (`agent/skill/SKILL.md`) gives the reading rules: compare before concluding, the small-numbers caveat, per-day
   visitors, bots.
-- **The same on every platform.** Only `<base>` differs.
 
 ## 8. Data export format
 - **One day, aggregated** (MCP `export_day`; format `humble-day/1`):
@@ -160,16 +152,3 @@ The installer prints the same three things and then waits for the first view its
   then the non-empty ones of `path`, `host`, `ref_host`, `ref_path`, `country`, `city`, `os`, `os_version`, `browser`,
   `browser_version`, `device`, `utm_medium`, `utm_source`, `utm_campaign`, `utm_content`, `utm_term`, `event_name`,
   `props` (a JSON string). Page titles are not in it (they are a side table, see the API).
-- Both are the same on every platform, so a user can move between adapters by re-importing raw days.
-
-## Platform differences (summary)
-| | Cloudflare (now) | Vercel / Netlify (next) | Rust self-host (later) |
-|---|---|---|---|
-| login | `wrangler login` / API token | `vercel login` / `netlify login` | none (your server) |
-| deploy | `wrangler deploy` (Worker + one SQLite DO per site) | their deploy; storage in their KV/Blob/Postgres | a binary + unit; reverse proxy `/_a/*` |
-| same-origin `/_a/` | zone route if the domain is a zone on the account, else workers.dev | rewrites in the blog's own project (same origin by default) | proxy rule in the blog's server |
-| owner key | Worker secret `DASHBOARD_TOKEN` | project env var | config file / env |
-| read-token store | `~install` DO SQLite | KV / DB table | SQLite |
-| annotations | table `notes` in the site's DO SQLite | a KV key per site or a DB table | SQLite table (same schema) |
-| compute | in the site's DO | in the function (or the browser compute build) | in-process |
-| local trial | `wrangler dev` (`--local`) | `vercel dev` / `netlify dev` | the binary itself |

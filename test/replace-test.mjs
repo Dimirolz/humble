@@ -1,6 +1,6 @@
 // The installer never replaces a Worker it did not deploy. Runs the real cli/humble.mjs against a stand-in for wrangler
 // (the answers of `wrangler deployments list` 4.158 and 4.177) and for the network; no Cloudflare account, no real wrangler.
-//   node scripts/replace-test.mjs WORKDIR
+//   node test/replace-test.mjs WORKDIR
 import { spawnSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";

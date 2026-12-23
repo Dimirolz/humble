@@ -1,6 +1,6 @@
 // Runs the test suites that need nothing but Node (and, for `key-form`, a Chrome). Each suite that talks to a Worker
-// gets its own fresh `wrangler dev` (local, test mode) on its own port. Build first: npm run build:prod.
-//   node scripts/test.mjs [suite ...]     no names: all of them; exit 1 if any fails
+// gets its own fresh `wrangler dev` (local, test mode) on its own port. Build first: npm run build.
+//   node test/test.mjs [suite ...]     no names: all of them; exit 1 if any fails
 //   CHROME=/path/to/chrome                without it `key-form` is skipped
 import { spawn, spawnSync } from "node:child_process";
 import { mkdtempSync, openSync, readFileSync, rmSync } from "node:fs";
@@ -14,18 +14,20 @@ const nowUs = () => String(Date.now() * 1000);
 const node = (...args) => ({ args });
 const worker = (port, isPublic, args) => ({ port, isPublic, args });
 const SUITES = {
-  traffic: node("scripts/traffic-test.ts"),
-  agents: node("--experimental-transform-types", "scripts/agents-test.ts"),
-  side: node("scripts/side-test.ts"),
-  titles: node("--experimental-transform-types", "scripts/titles-test.ts"),
-  wake: node("scripts/wake-test.mjs", join(work, "wake"), "8848"),
-  channels: node("scripts/channels-check.ts"),
-  notes: worker(8841, true, (u) => ["scripts/notes-test.mjs", u]),
-  agent: worker(8842, false, (u) => ["scripts/agent-test.mjs", u, "test-token"]),
-  bots: worker(8843, true, (u) => ["scripts/bots-http.mjs", u, "a.test", nowUs()]),
-  replace: node("scripts/replace-test.mjs", join(work, "replace")),
-  installer: node("scripts/installer-test.mjs", join(work, "installer"), "8844"),
-  "key-form": { ...node("scripts/key-form-test.mjs", join(work, "key-form"), "8845"), skip: !process.env.CHROME && "set CHROME to run it" },
+  traffic: node("test/traffic-test.ts"),
+  agents: node("--experimental-transform-types", "test/agents-test.ts"),
+  side: node("test/side-test.ts"),
+  titles: node("--experimental-transform-types", "test/titles-test.ts"),
+  wake: node("test/wake-test.mjs", join(work, "wake"), "8848"),
+  channels: node("test/channels-check.ts"),
+  notes: worker(8841, true, (u) => ["test/notes-test.mjs", u]),
+  agent: worker(8842, false, (u) => ["test/agent-test.mjs", u, "test-token"]),
+  bots: worker(8843, true, (u) => ["test/bots-http.mjs", u, "a.test", nowUs()]),
+  "access-public": worker(8846, true, (u) => ["test/access-matrix.mjs", u, "--public", "true", "--site", "a.test", "--test-mode"]),
+  "access-private": worker(8847, false, (u) => ["test/access-matrix.mjs", u, "--public", "false", "--site", "a.test", "--test-mode"]),
+  replace: node("test/replace-test.mjs", join(work, "replace")),
+  installer: node("test/installer-test.mjs", join(work, "installer"), "8844"),
+  "key-form": { ...node("test/key-form-test.mjs", join(work, "key-form"), "8845"), skip: !process.env.CHROME && "set CHROME to run it" },
 };
 const env = { ...process.env, WRANGLER_SEND_METRICS: "false" };
 
@@ -35,7 +37,7 @@ async function run(name) {
   let dev, args = s.args;
   if (s.port) {
     const url = `http://127.0.0.1:${s.port}/_a`, out = openSync(join(work, name + ".worker.log"), "w");
-    const vars = { FLUSH_MS: 100, TEST_MODE: 1, SITES: "a.test,b.test", TZ: "Asia/Tbilisi", DASHBOARD_TOKEN: "test-token", PUBLIC_DASHBOARD: s.isPublic };
+    const vars = { FLUSH_MS: 100, TEST_MODE: 1, SITES: "a.test,b.test", TZ: "Asia/Dubai", DASHBOARD_TOKEN: "test-token", PUBLIC_DASHBOARD: s.isPublic };
     dev = spawn(process.execPath, [join(root, "node_modules/wrangler/bin/wrangler.js"), "dev", "--local", "--port", s.port, "--ip", "127.0.0.1", "--persist-to", join(work, name + ".state"),
       ...Object.entries(vars).flatMap(([k, v]) => ["--var", `${k}:${v}`])].map(String), { cwd: root, env, detached: true, stdio: ["ignore", out, out] });
     let up = false;

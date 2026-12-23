@@ -2,7 +2,7 @@
 // fresh blog folder (throwaway CLAUDE_CONFIG_DIR, --agent none), then checks with the token from the init JSON:
 // it may write private notes and edit only its own, cannot publish, cannot read raw, is kept on a re-run, and a
 // read-scope token left in keys.json (an install from before the switch) is rotated and revoked. Exit 1 on any failure.
-//   node scripts/installer-test.mjs WORKDIR [PORT] [CLI]   (CLI default: cli/humble.mjs next to this script)
+//   node test/installer-test.mjs WORKDIR [PORT] [CLI]   (CLI default: cli/humble.mjs next to this script)
 import { spawnSync } from "node:child_process";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";

@@ -1,4 +1,4 @@
-// Annotations storage (v0.5 N4): one SQLite table in the site's object, written only on edit.
+// Annotations storage: one SQLite table in the site's object, written only on edit.
 // The version (a counter bumped by every change) joins the overview etag, so an edited note is never answered
 // `same`. Platform-neutral over the tiny Sql surface of tokens.ts: a Node/Rust host can reuse the schema.
 import type { Sql } from "./tokens.ts";

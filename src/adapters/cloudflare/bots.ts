@@ -1,8 +1,7 @@
-// Bot filtering v2, the Cloudflare part. The portable rules live in the core (UA needles,
+// Bot filtering, the Cloudflare part. The general rules live in the core (UA needles,
 // no "Mozilla/" prefix, and the tracker-only signal: a hit without the screen class `s` was not sent by the
-// script in a browser); every adapter gets them. This file adds what only Cloudflare knows for free: the
-// network (request.cf.asn). Self-host would read the ASN from an IP->ASN table (iptoasn.com, ~9 MB gz);
-// Vercel and Netlify give no ASN, so there only the core rules apply. See napkin/BOTS.md.
+// script in a browser). This file adds what only Cloudflare knows for free: the
+// network (request.cf.asn).
 //
 // Drops happen in the Worker, before any DO request, so a bot costs 1 Worker request and nothing else. The
 // counts per reason are batched in the isolate and ride on the site's next accepted event (0 extra requests);
@@ -54,7 +53,7 @@ export const HOSTING_ASNS = new Set([
   46562, // Performive
 ]);
 /** relays real people use (iCloud Private Relay, WARP, Google): never a bot by network alone. They must stay out of
- *  CLOUD_ASNS and HOSTING_ASNS (scripts/side-test.ts checks it), so asnBot needs no runtime check. */
+ *  CLOUD_ASNS and HOSTING_ASNS (test/side-test.ts checks it), so asnBot needs no runtime check. */
 export const NEVER_ASNS = new Set([13335, 36183, 20940, 16625, 54113, 714, 6185, 15169]);
 
 export function asnMode(v: string | undefined): AsnMode {

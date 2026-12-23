@@ -1,9 +1,9 @@
-//! hbcore: the humble serverless core (ingest, day column blobs, rollups, query engine) as a
-//! `no_std` + `alloc` library. It is a Rust port of the Zig core with byte-identical formats and
-//! replies: HBD1 day blobs, HBR2 rollups, v3 event records and the JSON of every op.
+//! hbcore: the humble core (ingest, day column blobs, rollups, query engine) as a
+//! `no_std` + `alloc` library. Formats: HBD1 day blobs, HBD2 segments, HBR2 rollups,
+//! event records and the JSON of every op.
 //!
 //! The whole surface is [`api::call`]: one `call(op, request) -> response`, the same for every host
-//! (Wasm in Workers and browsers through the `hbwasm` shim, the native CLI, wazero in Go).
+//! (Wasm through the `hbwasm` shim, native in the unit tests).
 #![no_std]
 #![forbid(unsafe_code)]
 
@@ -23,7 +23,7 @@ pub mod rollup;
 pub mod seg;
 pub mod sha256;
 
-/// Every error the core reports; `name()` is the string the host sees (the Zig error names).
+/// Every error the core reports; `name()` is the string the host sees.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error {
     BadEncoding,

@@ -20,7 +20,7 @@ import { planOverview, planList, realtimeOf, configOf, combinedEtag, localDate, 
 import { exportEvents, eventJson, decodeEvent } from "../../core/export.ts";
 import { rawSnapshot, rawEvents, rawFile, type RawFormat } from "../../core/raw.ts";
 import { Core, OP, CoreError } from "../../core/wasm.ts";
-import { Engine, type Facts, type StepStats, type RewriteOpts } from "../../core/engine.ts";
+import { Engine, type Facts, type StepStats } from "../../core/engine.ts";
 import type { Config, LogRecord, State } from "../../core/interfaces.ts";
 import { DAY_US } from "../../core/interfaces.ts";
 import { TRASH_GRACE_US } from "../../core/engine.ts";
@@ -34,7 +34,7 @@ import { ranges, rangeOf, agentPath, AGENT_DIMS, V1Error, type Range, type Range
 
 /** bot hits the Worker dropped: [15-minute slot (UTC), reason, count] (src/adapters/cloudflare/bots.ts) */
 export type Drop = [slot: number, reason: string, n: number];
-/** a drop reason: ua, nojs or asn, with a listed bot's id after a slash (v0.6, src/core/traffic.ts namedReason) */
+/** a drop reason: ua, nojs or asn, with a listed bot's id after a slash (src/core/traffic.ts namedReason) */
 const DROP_REASON_RE = /^(ua|nojs|asn)(\/[a-z0-9][a-z0-9._-]{0,63})?$/;
 /** an agent id: a list id or a signal id (src/core/traffic.ts), so the side tables hold a bounded set of names */
 const AGENT_ID_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/;
@@ -44,7 +44,7 @@ const DROP_MEM_SLOTS = 40 * 96;
 export const AGENT_PARSE_UA = "Mozilla/5.0 (agent) Chrome/1.0";
 /** an agent hit as the Worker hands it over (src/core/traffic.ts classified it) */
 export interface AgentIn { agent: string; via: AgentHit["via"] }
-/** the agents block of the overview and the agent lists (API v1, CONTRACT.md "AI agents") */
+/** the agents block of the overview and the agent lists (API v1, docs/API.md "AI agents") */
 export interface AgentRow { key: string; name: string; hits: number; events: number; visitors: number | null }
 export interface AgentPage { key: string; hits: number; agents: number; title?: string }
 export interface AgentsSum { hits: number; events: number; visitors: number | null }
@@ -169,7 +169,7 @@ export class SiteLog {
     this.notesStore?.reset();
   }
 
-  // ---------------------------------------------------------------- annotations (N4, src/adapters/do/notes.ts)
+  // ---------------------------------------------------------------- annotations (src/adapters/do/notes.ts)
   private notesStore: NoteStore | null = null;
   get notes(): NoteStore {
     return (this.notesStore ??= new NoteStore(this.st.sql));
@@ -255,7 +255,7 @@ export class SiteLog {
     const mem = this.dropMem();
     // older than the in-memory window (or before it, on a replayed clock): SQLite. Rows written since the load
     // are both in memory and in SQLite, so the SQL part stops where the window starts.
-    // a named reason ("ua/gptbot", v0.6) counts in its base reason too, and once in total
+    // a named reason ("ua/gptbot") counts in its base reason too, and once in total
     const add = (reason: string, n: number) => {
       const i = reason.indexOf("/");
       if (i > 0) out[reason.slice(0, i)] = (out[reason.slice(0, i)] ?? 0) + n;
@@ -270,7 +270,7 @@ export class SiteLog {
     }
     return out;
   }
-  // ---------------------------------------------------------------- AI agents (v0.6)
+  // ---------------------------------------------------------------- AI agents
   // Agent hits never enter the event log (src/core/traffic.ts). Their counters are side rows like the drops:
   // kept in memory and written with the next group commit, or alone at most once per W ms (rows written per W
   // stay bounded whatever the agent traffic).
@@ -607,7 +607,7 @@ export class SiteLog {
     return step;
   }
 
-  /** blocks before rollups (the block cache makes them the cheap path); off: the plan before the block cache */
+  /** blocks before rollups (the block cache makes them the cheap path); off: rollups first */
   prefer = true;
   /** filter-set blocks at all (off: rollups and scans only) */
   fxOn = true;
@@ -649,7 +649,7 @@ export class SiteLog {
    * request; with `have` = the etag of the answer the client holds, an unchanged overview is {same: true}.
    */
   async v1(site: string, req: V1Req, tz: string, nowUs: number, aud: Audience = "key"): Promise<any> {
-    // v0.5: path rows carry titles (the titles version joins the etag), and the overview carries the bot
+    // path rows carry titles (the titles version joins the etag), and the overview carries the bot
     // hits the Worker dropped (outside the etag, like realtime)
     if (req.kind === "realtime") {
       const r = await this.query(site, [], { rt: { now: nowUs } });
@@ -689,10 +689,10 @@ export class SiteLog {
     const r = await this.query(site, plan.queries, { rt: req.rt ? { now: nowUs } : undefined, combined: { hashOf: combinedEtag, haveAll: have } });
     const today = localMidnight(localDate(nowUs, tz), tz);
     const dropped = { today: this.droppedIn(today, nowUs + 1), period: this.droppedIn(plan.r.fromUs, Math.min(plan.r.toUs, nowUs + 1)) };
-    // v0.6: AI agents (side tables, outside the etag like dropped); only a path filter applies to them
+    // AI agents (side tables, outside the etag like dropped); only a path filter applies to them
     const ap = agentPath(req.q);
     const agents = ap === undefined ? null : this.agentsBlock(plan.r, nowUs, ap);
-    // no_data_yet (v0.5 first run): nothing was ever logged for this site; free, the log head is in memory
+    // no_data_yet (the first-run screen): nothing was ever logged for this site; free, the log head is in memory
     const head = { etag: r.etag + suffix, config: { ...configOf(site, tz, nowUs), ...(this.st.lastId() ? {} : { no_data_yet: true as const }) }, ...(r.rt ? { realtime: this.titledRt(realtimeOf(r.rt)) } : {}), dropped, agents, stats: r.stats };
     if (r.etag === have) return { ...head, same: true };
     // the channel list's second pass (referrers of hits without utm_medium), only when the range has utm_medium;
@@ -773,7 +773,7 @@ export class SiteLog {
   }
 
   /**
-   * Replays tracker requests (cforacle bulk items with their own ts) as if each came alone, in arrival
+   * Replays tracker requests (test items with their own ts) as if each came alone, in arrival
    * order. Arrival time = max(ts seen so far): the generator delivers some events late, a real Worker
    * would stamp them at arrival. Returns the number accepted.
    */
@@ -784,7 +784,7 @@ export class SiteLog {
       await this.runUntil(t);
       this.maybeHibernate(t);
       this.vnow = t;
-      // v0.6: the Worker's classification (src/core/traffic.ts): an agent goes to the side tables, never to the log
+      // the Worker's classification (src/core/traffic.ts): an agent goes to the side tables, never to the log
       const ag = classifyAgent({ ua: it.ua, body: it.body, signature: (it as { sig?: string }).sig ?? null });
       if (ag) {
         const a = await this.agentIngest(it, { agent: ag.name, via: ag.via }, it.ts);
@@ -826,19 +826,6 @@ export class SiteLog {
     this.state = null;
     await this.schedule();
     return { ...runs[runs.length - 1], runs: runs.length > 1 ? runs.length : undefined };
-  }
-
-  /**
-   * One-off upgrade of pre-v0.5 data (POST /api/admin/rewrite, owner key): every stored day through the v0.5 URL
-   * hygiene (Engine.rewriteSite). The pending ingest batch is flushed first so the drain sees it. Idempotent.
-   */
-  async rewrite(o: RewriteOpts & { dropDays?: number[] }) {
-    if (this.pending) this.advance(Math.max(this.now(), this.pending.at));
-    this.state = null;
-    const r = await this.eng.rewriteSite(this.site, o, this.now() * 1000);
-    this.state = null;
-    await this.schedule();
-    return r;
   }
 
   /** A crash or restart of the object: the pending batch is gone and its requests fail. Returns how many. */

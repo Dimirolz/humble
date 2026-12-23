@@ -3,7 +3,7 @@ import type { Agents as AgentsT, AgentPage, Query } from "../data/contract.ts";
 import { delta, fmtFull, fmtN } from "../format.ts";
 
 /**
- * AI agents (v0.6): a quiet block under the lists. One line with the period's page views by agents (and the change),
+ * AI agents: a quiet block under the lists. One line with the period's page views by agents (and the change),
  * then two word tabs: the agents, and the pages they read. Tapping an agent narrows the pages to it (one `list` call;
  * the old rows stay until the new ones land, like a lazy tab); tapping a page filters the dashboard by it.
  * The numbers come with the overview (no extra request on the first screen); none of them is in the human totals.

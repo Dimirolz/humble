@@ -3,7 +3,7 @@ import type { Adapter, Dim, ListPage, Query } from "../data/contract.ts";
 import { Rows } from "./Rows.tsx";
 import { csv, download, fmtFull } from "../format.ts";
 
-// rows per sheet; ?sheetmax=N raises it (benches render the full 1,850-row Pages list)
+// rows per sheet; ?sheetmax=N raises it
 const LIMIT = +(new URLSearchParams(location.search).get("sheetmax") || 200);
 const EXPORT_MAX = 1000; // the API's list limit
 

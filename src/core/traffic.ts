@@ -1,8 +1,8 @@
-// Three traffic classes (v0.6): bots, AI agents, humans. Platform-neutral: every adapter's ingest
+// Three traffic classes: bots, AI agents, humans. The ingest
 // asks `classify` before the core sees the hit, so an agent never reaches the event log (human numbers never
-// include agents; the core and the Go oracle are unchanged).
+// include agents).
 //
-// The rules, in order (napkin/AGENTS.md):
+// The rules, in order:
 //   1. no JS signal (no screen class `s`, which only the tracker sends): not an agent. The core's rules decide
 //      (a bot: `ua` or `nojs`), and a listed name rides on the drop counter (ua/gptbot, nojs/chatgpt-user).
 //   2. a named agent: the User-Agent matches a listed AI product or automated browser (AgentCake's lists,

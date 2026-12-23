@@ -1,28 +1,20 @@
-// DO log mode (STORAGE=do): one SQLite-backed Durable Object per site is the single writer. It holds
-// the raw log (group-commit rows), the manifest and the salts, and runs compaction from its alarm.
-// Segment objects live in R2 (OBJECTS=r2, variant A) or in the DO's own SQLite (OBJECTS=do, variant B,
-// no R2 and so no payment method on the account). No D1. The Worker:
+// One SQLite-backed Durable Object per site is the single writer. It holds the raw log (group-commit
+// rows), the compacted segments, the manifest and the salts, and runs compaction from its alarm. The Worker:
 //   POST /api/event   rejects bots and unknown sites with its own core call (no DO request for them),
 //                     then one RPC `ingest` to the site's DO, which answers once the event is durable;
-//   read endpoints    one RPC `session` per HTTP request (an RpcTarget: every call on it belongs to the
-//                     same billed request), the shared handlers run in the Worker over it;
-//   /api/o/<key>      variant A: R2 range stream (+ edge cache), no DO; variant B: one DO request.
+//   read endpoints    one RPC per HTTP request and site: the query runs where the data lives.
 import { parseOverview, parseList, parseExport, configOf, isDate, localDate, V1Error, type V1Req } from "../../core/v1.ts";
-import { DurableObject, RpcTarget } from "cloudflare:workers";
+import { DurableObject } from "cloudflare:workers";
 import wasm from "../../../core/hbcore.wasm";
 import { Core, OP, CoreError } from "../../core/wasm.ts";
-import { Engine, type Facts, type RewriteOpts } from "../../core/engine.ts";
-import { EVENT_DIMS } from "../../core/export.ts";
-import { handle, OBJECT_HEADERS, CACHE_PUT, parseRange, parseQueryBody, queryBySite, BadRequest, clientError, denied, privatize, PUBLIC_PATHS, type Platform } from "../../core/http.ts";
+import type { Facts } from "../../core/engine.ts";
+import { parseRange, parseQueryBody, queryBySite, BadRequest, clientError, denied, privatize, PUBLIC_PATHS } from "../../core/http.ts";
 import type { Query } from "../../core/engine.ts";
 import type { ServeOpts } from "../../core/serve.ts";
-import type { Storage, LogRecord, State, DayRow, Versioned, LogPos } from "../../core/interfaces.ts";
-import { systemClock, type Config } from "../../core/interfaces.ts";
+import type { Config } from "../../core/interfaces.ts";
 import { SiteLog, AGENT_PARSE_UA, type Drop, type AgentIn } from "../do/sitelog.ts";
 import { classifyAgent, namedReason } from "../../core/traffic.ts";
 import { asnBot, asnMode, drops, DROP_REASON } from "./bots.ts";
-import { fxBlocks, serveFx, type FxItem, type FxWireItem } from "../../core/fx.ts";
-import { D1Storage } from "./d1.ts";
 import type { Env } from "./worker.ts";
 import { TokenStore, type TokenScope } from "../do/tokens.ts";
 import { NoteError, type Audience, type Writer } from "../../core/notes.ts";
@@ -33,42 +25,6 @@ import { can } from "../../core/scopes.ts";
 
 let corePromise: Promise<Core> | null = null;
 const loadCore = () => (corePromise ??= Core.load(wasm as WebAssembly.Module));
-
-/** The read side of one site's DO, for the duration of one Worker request (one billed DO request). */
-export class ReadSession extends RpcTarget {
-  #sl: SiteLog;
-  constructor(sl: SiteLog) {
-    super();
-    this.#sl = sl;
-  }
-  getState() {
-    return this.#sl.st.getState();
-  }
-  getDays(site: string | null, from: number, to: number, since?: number) {
-    return this.#sl.st.getDays(site, from, to, since);
-  }
-  getDay(site: string, day: number) {
-    return this.#sl.st.getDay(site, day);
-  }
-  snapshot(site: string, from: number, to: number, since?: number, after?: number) {
-    return this.#sl.st.snapshot(site, from, to, since, after);
-  }
-  getObject(key: string, ranges?: [number, number][]) {
-    return this.#sl.st.getObject(key, ranges);
-  }
-  /** filter-set blocks, computed in the object over its own storage (POST /api/fx) */
-  fxServe(site: string, items: FxWireItem[]) {
-    const sl = this.#sl;
-    const c0 = sl.core.coreMs;
-    return serveFx(sl.core, sl.st, site, items, sl.cfg.codec).finally(() => (sl.acct.fx_core_ms += sl.core.coreMs - c0));
-  }
-  fxCompute(site: string, items: FxItem[]) {
-    return fxBlocks(this.#sl.core, this.#sl.st, site, items, this.#sl.cfg.codec);
-  }
-  meter() {
-    return { ...this.#sl.st.meter };
-  }
-}
 
 export class SiteLogDO extends DurableObject<Env> {
   #sl: SiteLog | null = null;
@@ -96,7 +52,6 @@ export class SiteLogDO extends DurableObject<Env> {
     const s = (known ?? site)!;
     if (site && site !== s) throw new Error(`object of ${s} asked for ${site}`);
     const sl = new SiteLog(core, sql as any, s, doConfig(env), {
-      r2: env.OBJECTS === "do" ? undefined : env.BLOBS,
       chunk: 1_000_000,
       walRowEvents: 2000,
       walRowBytes: 1_000_000,
@@ -184,23 +139,6 @@ export class SiteLogDO extends DurableObject<Env> {
     }
   }
 
-  async session(site: string) {
-    const sl = await this.#log(site);
-    sl.acct.requests++;
-    sl.acct.read_requests++;
-    return new ReadSession(sl);
-  }
-
-  /** POST /api/admin/rewrite: the one-off upgrade of pre-v0.5 data (SiteLog.rewrite) */
-  async rewrite(site: string, o: RewriteOpts & { dropDays?: number[] }) {
-    const sl = await this.#log(site);
-    sl.acct.requests++;
-    sl.acct.other_requests++;
-    const c0 = sl.core.coreMs;
-    const r = await sl.rewrite(o);
-    return { r, meter: { ...sl.st.meter, core_ms: sl.core.coreMs - c0 } };
-  }
-
   async compact(site: string, nowUs: number | undefined, steps: number, force: boolean, maintenance: boolean) {
     const sl = await this.#log(site);
     sl.acct.requests++;
@@ -284,84 +222,6 @@ export class SiteLogDO extends DurableObject<Env> {
     console.log(JSON.stringify({ alarm: st.action, events: st.events, core_ms: Math.round((sl.core.coreMs - c0) * 100) / 100, next: sl.alarmAt }));
   }
 
-  // ---------------------------------------------------------------- migration from v0.2 (D1)
-
-  /**
-   * One bounded migration step from the v0.2 D1 database (read-only there): salts, then the manifest
-   * (state + this site's day rows), then, for variant B, the objects one by one, then the uncompacted D1
-   * log tail of this site as WAL events. Compaction is paused until the last step. Idempotent.
-   */
-  async migrate(site: string, budgetMs = 5) {
-    const sl = await this.#log(site);
-    sl.acct.requests++;
-    sl.acct.other_requests++;
-    const st = sl.st;
-    if (!this.env.DB) throw new Error("no D1 binding");
-    const d1 = new D1Storage(this.env.DB, { trim: (this.env.LOG_TRIM as any) === "drop" ? "drop" : "delete", chunk: 1_000_000, r2: this.env.BLOBS, dropGraceDays: 2 });
-    const phase = st.getMeta("migrating") ?? (st.getMeta("migrated") ? "done" : "start");
-    if (phase === "done") return { done: true, phase };
-    const t0 = Date.now();
-    if (phase === "start") {
-      if ((await st.getState()) || st.lastId() > 0) {
-        // events arrived before the migration started: allowed (they stay in the WAL), but no state yet
-        if (await st.getState()) throw new Error("this object already has a manifest; migrate into an empty object");
-      }
-      st.setMeta("migrating", "manifest");
-      return { done: false, phase: "manifest" };
-    }
-    if (phase === "manifest") {
-      const s = await d1.getState();
-      const days = await d1.getDays(site, -1e9, 1e9);
-      const salts = await this.env.DB.prepare("SELECT day, salt FROM salts").all<{ day: number; salt: ArrayBuffer }>();
-      const body: State = s ? { ...s.body, logPos: 0, work: s.body.work.filter((w) => w.startsWith(site + "\u0000") || w.startsWith("legacy\u0000" + site + "\u0000")), trash: (s.body.trash ?? []).filter(([k]) => k.startsWith(encodeURIComponent(site) + "/")) } : { v: 2, logPos: 0, seq: 1, lastPartUs: 0, drainedUs: 0, work: [] };
-      if (this.env.OBJECTS === "do") body.trash = []; // trashed R2/D1 objects are not copied
-      const keys = days.flatMap((d) => d.segs.map((g) => g.k));
-      this.ctx.storage.transactionSync(() => {
-        for (const r of salts.results) st.importSalt(r.day, new Uint8Array(r.salt));
-        for (const d of days) st.importDay(d, d.ver ?? 1);
-        st.importState(s?.version ?? 1, body);
-        st.setMeta("migrate_keys", JSON.stringify(keys));
-        st.setMeta("migrate_logpos", JSON.stringify(s?.body.logPos ?? null));
-        st.setMeta("migrating", this.env.OBJECTS === "do" ? "objects" : "tail");
-      });
-      return { done: false, phase: "manifest", days: days.length, objects: keys.length };
-    }
-    if (phase === "objects") {
-      const keys = JSON.parse(st.getMeta("migrate_keys") ?? "[]") as string[];
-      let i = 0;
-      while (i < keys.length && Date.now() - t0 < budgetMs * 20) {
-        if (!st.hasObject(keys[i])) {
-          const b = await d1.getObject(keys[i]);
-          if (!b) throw new Error("v0.2 object missing: " + keys[i]);
-          await st.putObject(keys[i], b[0]);
-        }
-        i++;
-      }
-      const left = keys.slice(i);
-      st.setMeta("migrate_keys", JSON.stringify(left));
-      if (!left.length) st.setMeta("migrating", "tail");
-      return { done: false, phase: "objects", copied: i, left: left.length };
-    }
-    if (phase === "tail") {
-      let pos = JSON.parse(st.getMeta("migrate_logpos") ?? "null") as LogPos;
-      const recs: LogRecord[] = [];
-      for (;;) {
-        const r = await d1.readLog(pos, 5000);
-        for (const x of r.recs) if (x.site === site) recs.push({ site, day: x.day, data: x.data });
-        pos = r.pos;
-        if (r.recs.length < 5000) break;
-      }
-      this.ctx.storage.transactionSync(() => {
-        for (let i = 0; i < recs.length; i += 2000) st.flushBatch(recs.slice(i, i + 2000));
-        st.setMeta("migrating", null);
-        st.setMeta("migrated", new Date().toISOString());
-        st.setMeta("migrate_keys", null);
-      });
-      await sl.schedule();
-      return { done: true, phase: "tail", tail: recs.length };
-    }
-    throw new Error("bad migration phase " + phase);
-  }
 }
 
 /** a comma-separated var as a list (empty: none) */
@@ -372,7 +232,7 @@ export function doConfig(env: Env): Config {
   const num = (v: string | undefined, d: number) => (v && Number.isFinite(+v) ? +v : d);
   return {
     sites: sites.length ? sites : null,
-    ownerToken: env.DASHBOARD_TOKEN ?? env.OWNER_TOKEN ?? "",
+    ownerToken: env.DASHBOARD_TOKEN ?? "",
     tz: env.TZ || "UTC",
     publicDashboard: /^(true|1)$/i.test(env.PUBLIC_DASHBOARD ?? ""),
     partEvents: num(env.PART_EVENTS, 2000),
@@ -380,92 +240,10 @@ export function doConfig(env: Env): Config {
     mergeEvents: num(env.MERGE_EVENTS, 8000),
     mergeFanout: 4,
     codec: num(env.CODEC, 1),
-    lazyCompactEvery: 0,
-    compactOnQuery: false,
     saltGraceDays: 2,
     testMode: env.TEST_MODE === "1",
     keepParams: listVar(env.URL_PARAMS),
   };
-}
-
-const NO_WRITES = () => {
-  throw new Error("the Worker does not write in DO mode");
-};
-
-/**
- * Storage for the Worker's read handlers: manifest and tail from the site's DO (one session per site per
- * HTTP request), objects from R2 directly (variant A) or from the DO (variant B).
- */
-class DoReadStorage implements Storage {
-  meter = { do_sessions: 0, r2_b: 0 };
-  #env: Env;
-  #site: string;
-  #sessions = new Map<string, Promise<ReadSession>>();
-  constructor(env: Env, site: string) {
-    this.#env = env;
-    this.#site = site;
-    if (env.OBJECTS === "do") {
-      this.fxServe = async (s, items) => (await this.s(s)).fxServe(s, items);
-      this.fxCompute = async (s, items) => (await this.s(s)).fxCompute(s, items);
-    }
-  }
-  s(site = this.#site): Promise<ReadSession> {
-    let p = this.#sessions.get(site);
-    if (!p) {
-      this.meter.do_sessions++;
-      const ns = this.#env.SITELOG!;
-      p = ns.get(ns.idFromName(site)).session(site) as unknown as Promise<ReadSession>;
-      this.#sessions.set(site, p);
-    }
-    return p;
-  }
-  dispose() {
-    for (const p of this.#sessions.values()) p.then((s: any) => s[(Symbol as any).dispose]?.()).catch(() => {});
-  }
-  appendEvents = NO_WRITES;
-  readLog = NO_WRITES;
-  logPending = NO_WRITES;
-  trimLog = NO_WRITES;
-  putObject = NO_WRITES;
-  deleteObjects = NO_WRITES;
-  listObjects = NO_WRITES;
-  commit = NO_WRITES;
-  getSalt = NO_WRITES;
-  dropSaltsBefore = NO_WRITES;
-  async getState(): Promise<Versioned<State> | null> {
-    return (await this.s()).getState();
-  }
-  async getDays(site: string | null, from: number, to: number, since?: number): Promise<DayRow[]> {
-    return (await this.s(site ?? this.#site)).getDays(site, from, to, since);
-  }
-  async getDay(site: string, day: number) {
-    return (await this.s(site)).getDay(site, day);
-  }
-  async snapshot(site: string, from: number, to: number, since?: number, after?: number) {
-    return (await this.s(site)).snapshot(site, from, to, since, after);
-  }
-  // variant B: filter-set blocks are computed inside the object over its own SQLite (variant A: the
-  // Worker computes them from R2 range reads, the generic path)
-  fxServe?: (site: string, items: FxWireItem[]) => Promise<Uint8Array[] | null>;
-  fxCompute?: (site: string, items: FxItem[]) => Promise<Uint8Array[] | null>;
-  async getObject(key: string, ranges?: [number, number][]) {
-    if (this.#env.OBJECTS !== "do" && this.#env.BLOBS) {
-      const r2 = this.#env.BLOBS;
-      if (!ranges) {
-        this.meter.r2_b++;
-        const o = await r2.get(key);
-        return o ? [new Uint8Array(await o.arrayBuffer())] : null;
-      }
-      const out = await Promise.all(ranges.map(async ([offset, length]) => {
-        if (!length) return new Uint8Array(0);
-        this.meter.r2_b++;
-        const o = await r2.get(key, { range: { offset, length } });
-        return o ? new Uint8Array(await o.arrayBuffer()) : null;
-      }));
-      return out.some((x) => !x) ? null : (out as Uint8Array[]);
-    }
-    return (await this.s(decodeURIComponent(key.slice(0, key.indexOf("/"))))).getObject(key, ranges);
-  }
 }
 
 /** The site a request is about: ?site=, the first query's site, or the only configured site. */
@@ -476,7 +254,6 @@ async function siteOf(req: Request, url: URL, cfg: Config): Promise<string> {
   }
   const q = url.searchParams.get("site");
   if (q) return q;
-  if (url.pathname.startsWith("/api/o/")) return decodeURIComponent(decodeURIComponent(url.pathname.slice(7)).split("/")[0]);
   if (url.pathname === "/api/query" && req.method === "POST") {
     try {
       const b = (await req.clone().json()) as { site?: string; queries?: { site?: string }[] };
@@ -484,7 +261,7 @@ async function siteOf(req: Request, url: URL, cfg: Config): Promise<string> {
       if (b.queries?.[0]?.site) return b.queries[0].site;
     } catch {}
   }
-  if ((url.pathname === "/api/fx" || url.pathname === "/api/read" || url.pathname.startsWith("/api/v1/")) && req.method === "POST") {
+  if (url.pathname.startsWith("/api/v1/") && req.method === "POST") {
     try {
       const b = (await req.clone().json()) as { site?: string };
       if (typeof b.site === "string") return b.site;
@@ -509,7 +286,7 @@ function siteOfBody(body: string, sites: string[] | null): string {
 const cors = { "access-control-allow-origin": "*", "access-control-allow-headers": "authorization, content-type, range", "access-control-expose-headers": "content-range, x-meter" };
 const json = (v: unknown, status = 200, h: Record<string, string> = {}) => new Response(JSON.stringify(v), { status, headers: { "content-type": "application/json", ...cors, ...h } });
 
-/** DO mode request handling (null: not an API path; the caller serves assets). Token-gated answers are `private`. */
+/** API request handling (null: not an API path; the caller serves assets). Token-gated answers are `private`. */
 export async function handleDo(req: Request, orig: Request, env: Env, ctx: ExecutionContext): Promise<Response | null> {
   return privatize(await routeDo(req, orig, env, ctx), new URL(req.url).pathname);
 }
@@ -521,7 +298,7 @@ async function routeDo(req: Request, orig: Request, env: Env, ctx: ExecutionCont
   const cfg = doConfig(env);
   const core = await loadCore();
   core.coreMs = 0;
-  const ns = env.SITELOG!;
+  const ns = env.SITELOG;
   const stub = (site: string) => ns.get(ns.idFromName(site));
 
   if (path === "/api/event" && req.method === "POST") {
@@ -538,7 +315,7 @@ async function routeDo(req: Request, orig: Request, env: Env, ctx: ExecutionCont
       city = h.get("x-test-city") ?? city;
     }
     const facts: Facts = { body, ua: req.headers.get("user-agent") ?? "", ip, country, city };
-    // v0.6: an AI agent (a named agentic browser or AI product, a Web Bot Auth signer, the tracker's automation
+    // an AI agent (a named agentic browser or AI product, a Web Bot Auth signer, the tracker's automation
     // signals) goes to the side tables, never into the event log; it skips the bot rules (agents often run in clouds)
     const ag = classifyAgent({ ua: facts.ua, body, signature: req.headers.get("signature-agent") });
     if (ag) {
@@ -587,16 +364,15 @@ async function routeDo(req: Request, orig: Request, env: Env, ctx: ExecutionCont
       return json({ ok: false, reason: "unavailable" }, 202);
     }
   }
-  if (path === "/api/health") return json({ ok: true, mode: "do", objects: env.OBJECTS === "do" ? "do" : "r2", core: core.call(OP.info, {}).json, testMode: cfg.testMode });
+  if (path === "/api/health") return json({ ok: true, core: core.call(OP.info, {}).json, testMode: cfg.testMode });
 
   const agent = await handleAgent(req, url, env, cfg); // MCP, tokens, /api/auth (src/adapters/cloudflare/agent.ts)
   if (agent) return agent;
-  // annotations (N4, src/adapters/cloudflare/notes.ts): their own key check (annotate tokens write, public reads see public notes)
+  // annotations (src/adapters/cloudflare/notes.ts): their own key check (annotate tokens write, public reads see public notes)
   const notes = await handleNotes(req, url, env, cfg, () => siteOf(req, url, cfg), cfg.testMode && url.searchParams.has("now") ? +url.searchParams.get("now")! : Date.now() * 1000);
   if (notes) return notes;
   // the access rule (src/core/http.ts `denied`): public = the v1 aggregates only; checked before any object,
-  // cache or storage access. A read token (v0.5) opens the v1 aggregates too, nothing raw.
-  const isObject = path.startsWith("/api/o/");
+  // cache or storage access. A read token opens the v1 aggregates too, nothing raw.
   const no = denied(req, path, cfg);
   const raw = RAW_PATH.exec(path);
   if (no) {
@@ -622,21 +398,6 @@ async function routeDo(req: Request, orig: Request, env: Env, ctx: ExecutionCont
       for (const [k, v] of Object.entries(x.meter)) meter[k] = (meter[k] ?? 0) + (v as number);
     }
     return json({ ...last, more }, 200, { "x-meter": JSON.stringify(meter) });
-  }
-  if (path === "/api/migrate" && req.method === "POST") return json(await stub(site).migrate(site));
-  // One-off upgrade tool for sites with pre-v0.5 data: rewrites every stored day of ?site=
-  // through the v0.5 URL hygiene (paths: trailing slash merged, non-kept query cut; host lowercased); visitor
-  // ids, times and every other field stay. Owner key only (not in PUBLIC_PATHS, so `denied` above asked for it).
-  // ?dry=1 reports what would change. Idempotent: days the rule does not change are not written.
-  // Optional removal of test hits: drop_dim=utm_source&drop_value=X&drop_day=YYYY-MM-DD (UTC day; required with drop).
-  if (path === "/api/admin/rewrite" && req.method === "POST") {
-    const dd = url.searchParams.get("drop_dim"), dv = url.searchParams.get("drop_value"), dday = url.searchParams.getAll("drop_day");
-    if ((dd === null) !== (dv === null)) return json({ error: "drop_dim and drop_value go together" }, 400);
-    if (dd !== null && (!EVENT_DIMS.includes(dd as any) || !dv || !dday.length || !dday.every((d) => /^\d{4}-\d{2}-\d{2}$/.test(d) && !isNaN(Date.parse(d)))))
-      return json({ error: "drop needs drop_dim (an event dimension), a non-empty drop_value and drop_day=YYYY-MM-DD (UTC)" }, 400);
-    const o = { dry: url.searchParams.get("dry") === "1", ...(dd !== null ? { drop: { dim: dd, value: dv! }, dropDays: dday.map((d) => Date.parse(d) / 86_400_000) } : {}) };
-    const x = (await stub(site).rewrite(site, o)) as { r: any; meter: Record<string, number> };
-    return json(x.r, 200, { "x-meter": JSON.stringify(x.meter) });
   }
   if (cfg.testMode && path.startsWith("/api/test/")) {
     if (path === "/api/test/bulk" && req.method === "POST") {
@@ -680,7 +441,7 @@ async function routeDo(req: Request, orig: Request, env: Env, ctx: ExecutionCont
 
   // queries are computed in the site's object (the Worker stays light: parse, forward, answer)
   try {
-    // the dashboard API v1 (src/core/v1.ts, dashboard-solid/CONTRACT.md): validated here, computed in the DO
+    // the dashboard API v1 (src/core/v1.ts, docs/API.md): validated here, computed in the DO
     if (path.startsWith("/api/v1/")) {
       const nocache = { "cache-control": "no-store" };
       const clock = (v: number | null) => v ?? Date.now() * 1000;
@@ -702,7 +463,7 @@ async function routeDo(req: Request, orig: Request, env: Env, ctx: ExecutionCont
         if (e instanceof V1Error || e instanceof SyntaxError) return json({ error: (e as Error).message }, 400);
         throw e;
       }
-      // the overview carries the period's annotations: all of them for any key, public ones without (N4)
+      // the overview carries the period's annotations: all of them for any key, public ones without
       const role = r.kind === "overview" ? await roleOf(req, env, cfg) : null;
       const x = (await (stub(site) as any).v1(site, r, cfg.tz, clock(r.now), role ? "key" : "public")) as any;
       if (x.config && can(role, "annotate")) Object.assign(x.config, { can_annotate: true }, role === "owner" ? { can_publish: true } : {});
@@ -741,46 +502,7 @@ async function routeDo(req: Request, orig: Request, env: Env, ctx: ExecutionCont
     throw e;
   }
 
-  const st = new DoReadStorage(env, site);
-  try {
-    if (isObject && (req.method === "GET" || req.method === "HEAD") && env.OBJECTS === "do") {
-      let key: string;
-      try {
-        key = decodeURIComponent(path.slice(7));
-      } catch {
-        return json({ error: "bad key" }, 400);
-      }
-      const range = req.headers.get("range");
-      if (!range) {
-        const whole = await st.getObject(key);
-        return whole ? new Response(whole[0] as BodyInit, { headers: { ...OBJECT_HEADERS } }) : json({ error: "no such object" }, 404);
-      }
-      // the dashboard's coalesced runs always carry both ends; open ranges read the whole object
-      const m = /^bytes=(\d{1,15})-(\d{1,15})$/.exec(range);
-      if (!m) {
-        const whole = await st.getObject(key);
-        if (!whole) return json({ error: "no such object" }, 404);
-        const r = parseRange(range, whole[0].length);
-        if (!r) return new Response(null, { status: 416, headers: { ...cors, "content-range": `bytes */${whole[0].length}` } });
-        return new Response(whole[0].subarray(r[0], r[0] + r[1]) as BodyInit, { status: 206, headers: { ...OBJECT_HEADERS, "content-range": `bytes ${r[0]}-${r[0] + r[1] - 1}/${whole[0].length}` } });
-      }
-      const a = +m[1], b = +m[2];
-      const got = await st.getObject(key, [[a, b - a + 1]]);
-      if (!got) return json({ error: "no such object or range" }, 404);
-      return new Response(got[0] as BodyInit, { status: 206, headers: { ...OBJECT_HEADERS, "content-range": `bytes ${a}-${a + got[0].length - 1}/*`, "x-meter": JSON.stringify({ do_requests: 1 }) } });
-    }
-    const eng = new Engine(core, st, systemClock, cfg);
-    const p: Platform = {
-      engine: eng,
-      facts: () => ({ ip: "", country: "", city: "" }),
-      defer: (x) => ctx.waitUntil(x),
-      meter: () => ({ do_requests: st.meter.do_sessions, r2_b: st.meter.r2_b }),
-      serveObject: env.OBJECTS === "do" ? undefined : (r, key, headers) => serveR2(env, ctx, r, key, headers, st),
-    };
-    return await handle(req, p);
-  } finally {
-    st.dispose();
-  }
+  return json({ error: "not found" }, 404);
 }
 
 /**
@@ -807,33 +529,4 @@ async function rawDay(req: Request, url: URL, m: RegExpExecArray, site: string, 
     return new Response(x.bytes.subarray(r[0], r[0] + r[1]) as BodyInit, { status: 206, headers: { ...h, "content-range": `bytes ${r[0]}-${r[0] + r[1] - 1}/${size}` } });
   }
   return new Response(x.bytes as BodyInit, { headers: h });
-}
-
-/** variant A: a range of an R2 object, streamed (the v0.2 path without D1) */
-async function serveR2(env: Env, ctx: ExecutionContext, req: Request, key: string, headers: Record<string, string>, st: DoReadStorage): Promise<Response> {
-  const useCache = env.EDGE_CACHE !== "0" && typeof caches !== "undefined";
-  const ckey = new URL(req.url);
-  ckey.search = "";
-  if (useCache) {
-    const hit = await caches.default.match(new Request(ckey, { headers: req.headers.has("range") ? { range: req.headers.get("range")! } : {} }));
-    if (hit) return hit;
-  }
-  st.meter.r2_b++;
-  const o = await env.BLOBS!.get(key, { range: req.headers });
-  if (!o) return new Response("no such object", { status: 404, headers });
-  const h: Record<string, string> = { ...headers, etag: o.httpEtag };
-  const r = (o as any).range as { offset?: number; length?: number; suffix?: number } | undefined;
-  if (useCache) ctx.waitUntil((async () => {
-    const full = await env.BLOBS!.get(key);
-    if (full) await caches.default.put(ckey.href, new Response(full.body, { headers: { ...headers, ...CACHE_PUT, "content-length": String(full.size), etag: full.httpEtag } }));
-  })());
-  if (req.headers.has("range") && r) {
-    const off = r.offset ?? (r.suffix !== undefined ? o.size - r.suffix : 0);
-    const len = r.length ?? o.size - off;
-    h["content-range"] = `bytes ${off}-${off + len - 1}/${o.size}`;
-    h["content-length"] = String(len);
-    return new Response(o.body, { status: 206, headers: h });
-  }
-  h["content-length"] = String(o.size);
-  return new Response(o.body, { headers: h });
 }

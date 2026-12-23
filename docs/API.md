@@ -1,8 +1,7 @@
-# Data contract: what the dashboard needs from the DO API
+# The dashboard API (v1)
 
-The types are in `src/data/contract.ts`; components only see `Adapter`. Implemented by the site's DO in
-v0.4 (`src/core/v1.ts` on the server, `src/data/adapter.ts` here); the fixture adapter of
-spikes/dashboard-design (`public/fake/api.js`, sets `window.humbleFixture`) still plugs in unchanged.
+What the dashboard asks and what the Worker answers. Server: `src/core/v1.ts` (routes in
+`src/adapters/cloudflare/do.ts`); client: `dashboard/src/data/adapter.ts`; the types: `dashboard/src/data/contract.ts`.
 
 ## Calls (one per view of the screen)
 
@@ -22,7 +21,7 @@ Each answer is one Worker request + one DO request (a bad request is a 400 from 
 **One request per screen change.** On CF Free each call costs a Worker request plus a DO request out of the
 same ~100k/day budget that ingest uses. So:
 - `overview` returns tiles, both series and all ten top-10 lists at once;
-- the overview's `config` adds `no_data_yet: true` while the site has never logged a view (v0.5 first-run screen; free:
+- the overview's `config` adds `no_data_yet: true` while the site has never logged a view (the first-run screen; free:
   the DO's log head); `GET /api/v1/config` never carries it;
 - the overview also carries `config` and, with `rt: true`, the first `realtime` numbers: a cold load is one
   request (index.html starts it before the JS has loaded);
@@ -39,7 +38,7 @@ open, each later view fetches its list in parallel with the overview (two reques
 
 Examples (token as `Authorization: Bearer`; `site` may be omitted for the default site):
 ```sh
-curl -s $W/api/v1/sites                                    # {"sites":[{"host":"dimailin.com","default":true}],"tz":"Asia/Tbilisi"}
+curl -s $W/api/v1/sites                                    # {"sites":[{"host":"blog.example.com","default":true}],"tz":"Europe/Berlin"}
 curl -s $W/api/v1/overview -d '{"period":"12mo","filters":[]}'          # month buckets
 curl -s $W/api/v1/overview -d '{"from":"2026-01-01","to":"2026-03-31","granularity":"week","filters":[]}'
 curl -s $W/api/v1/list -d '{"period":"30d","dim":"channel","filters":[]}'                    # Direct, Search, ...
@@ -59,15 +58,15 @@ interface Query { period: Period; from?: string; to?: string;   // custom: local
   granularity?: Granularity; filters: { dim: Dim; value: string }[] }   // AND; one value per dim
 interface Totals { visitors; pageviews; sessions; bounces; duration_us; events }   // sums only
 interface Point extends Totals { t: "YYYY-MM-DDTHH" | "YYYY-MM-DD" }      // bucket start, site time zone
-interface Row { key; visitors; pageviews; events; dim?; title? }  // dim: a channel's part (ref_host | utm_medium); title: path-like dims (v0.5)
+interface Row { key; visitors; pageviews; events; dim?; title? }  // dim: a channel's part (ref_host | utm_medium); title: path-like dims
 interface ListPage { rows: Row[]; total: number }    // total = distinct keys (for "Show all 1,718")
 interface Overview {
   range: { period; from; to; prevFrom; prevTo: "YYYY-MM-DD"; days; granularity; partial: boolean; tz };
   totals: Totals; prev: Totals;                      // prev = the comparison period
   series: Point[]; prevSeries: Point[];              // every bucket, zeros included, aligned 1:1
   lists: Record<OvDim, ListPage>;                    // top 10 per dimension (the ten + host + channel)
-  dropped?: { today: Drops; period: Drops };         // v0.5: hits the Worker dropped as bots (CF adapter)
-  agents?: Agents | null;                            // v0.6: AI agents (side tables); null = a filter agents cannot follow
+  dropped?: { today: Drops; period: Drops };         // hits the Worker dropped as bots (CF adapter)
+  agents?: Agents | null;                            // AI agents (side tables); null = a filter agents cannot follow
 }
 type Drops = { total: number; ua?: number; nojs?: number; asn?: number; [named: `${"ua" | "nojs"}/${string}`]: number }
 interface AgentSum { hits; events; visitors: number | null }       // visitors: null under a path filter
@@ -108,31 +107,30 @@ interface Agents extends AgentSum { prev: AgentSum; top: AgentRow[]; agents_tota
   filtered value, plus co-occurring values for other dimensions).
 - **`list` search**: a case-insensitive substring match on the key, applied before `limit` (≤ 200 in the UI);
   `total` counts the matches.
-- **Errors**: any non-2xx is shown as "Could not load the data" with a Retry button. Answer 4xx for a bad query
-  (not 500; see the probe).
+- **Errors**: any non-2xx is shown as "Could not load the data" with a Retry button. Answer 4xx for a bad query.
 
-## v0.5 additions
+## Titles, bots, agents, links
 - **Titles**: rows of `path`, `entry_page`, `exit_page` and realtime `pages` carry `title` (the page's last
   `document.title`, from the DO's side table `titles`) when one is known. The overview's etag gets a `.t<ver>`
   suffix while titles exist, so a title change alone is not `same`.
 - **`dropped`**: bot drop counters by reason (`ua` bot user agent, `nojs` no screen class, `asn` cloud/hosting
   network), for today and for the period. It rides outside the etag, on `same` answers too.
-- **AI agents (v0.6)**: `agents` in the overview: the period's agent page views, events and
+- **AI agents**: `agents` in the overview: the period's agent page views, events and
   visitors, the previous period (clipped like `prev`), the top 5 agents and the top 5 pages they read; under a path
   filter cut to that page (visitors null); under any other filter `null`. Outside the etag, like `dropped` (a `same`
   answer carries it too; the adapter puts it on the cached overview). `list` takes `dim: "agent" | "agent_page" |
   "agent_event"` with an optional `agent` (an id: that agent's pages/events) and a path filter only (other filters:
-  400). The human numbers never include agents (napkin/AGENTS.md). The dashboard shows them in the "AI agents" block
-  under the lists (`src/parts/Agents.tsx`): tapping an agent loads its pages (one list request); tapping a page filters
+  400). The human numbers never include agents. The dashboard shows them in the "AI agents" block
+  under the lists (`dashboard/src/parts/Agents.tsx`): tapping an agent loads its pages (one list request); tapping a page filters
   the dashboard by it.
 - **Link lists**: `list` also takes `dim: "outbound" | "download"` (custom events "Outbound Link: Click" /
-  "File Download", key = the `url` prop, ordered by events). Not in the overview; no filter on them yet (M6).
+  "File Download", key = the `url` prop, ordered by events). Not in the overview; no filter on them.
   The dashboard shows them as the Events card's "Outbound" / "Downloads" tabs, only when the period's event list has
   that event; a row opens the URL (http/https only) instead of filtering.
 - **First run**: the overview's `config.no_data_yet`; the adapter keeps it on the overview it caches (`Overview.no_data_yet`),
   so each site in the switcher has its own first-run state.
 
-## Annotations (v0.5 N4)
+## Annotations
 Dated notes on the timeline ("post X published", "hit HN", "newsletter sent"), by the owner or the owner's agent.
 - **Read**: the overview carries the period's notes as `annotations: Note[]` (oldest first) in the same answer: no
   extra request. `Note = {id, date (local), time? (HH:MM local), text (≤ 280), url?, author ("owner" or the token's
@@ -152,7 +150,7 @@ Dated notes on the timeline ("post X published", "hit HN", "newsletter sent"), b
   below moves); with `can_annotate`, a bucket without notes turns the legend row into "+ Add a note on <day>". After
   an edit the answer goes on screen at once and the kept copy is patched; no overview request.
 
-## Who may call what (v0.4.1 rule, v0.5 routes)
+## Who may call what
 Token scopes (src/core/scopes.ts): every token reads; `annotate` and `raw` are grants on top, and combine
 (`annotate,raw` has both columns' rights).
 
@@ -166,7 +164,7 @@ Token scopes (src/core/scopes.ts): every token reads; `annotate` and `raw` are g
 | `POST /api/mcp` tools/call (read tools, incl. `query`) | tool error `unauthorized` | same | 200 | 200 | 200 | 200 |
 | `POST /api/mcp` tools/call `annotate` | tool error `unauthorized` | same | tool error `read_only` | 200 | tool error `read_only` | 200 (as an agent) |
 | `POST /api/mcp` tools/call `raw_export` | tool error `unauthorized` | same | tool error `forbidden_scope` | tool error `forbidden_scope` | 200 | 200 |
-| raw: `/api/o/*`, manifest, bundle, read, fx, query, `/api/config`, `/api/realtime`, admin, `/api/tokens` | 401 | 401 | 401 | 401 | 401 | 200 |
+| `POST /api/query`, `/api/realtime`, `POST /api/compact`, `/api/tokens` | 401 | 401 | 401 | 401 | 401 | 200 |
 | `POST /api/event`, `GET /api/health` | open | open | open | open | open | open |
 
 ## Size
@@ -193,6 +191,4 @@ block cache in DO SQLite, per-query etags), so v1 and `/api/query` cannot disagr
   pass: ref_host filtered to `utm_medium = ""` (a hit with a medium is counted by its medium, not its referrer);
 - week/month buckets are summed from the daily series in TS (`bucketOffsets`).
 
-The combined etag = hash of the query etags and `V1_VERSION`. Differential: `scripts/v1-ref.mjs` (an
-independent reference from this document) against Go v3, in Node (`do-diff --v1`), the Worker
-(`scripts/v1-http.mjs`, also vs `/api/query`) and Chrome through this adapter (`scripts/v1-browser.mjs`).
+The combined etag = hash of the query etags and `V1_VERSION`.

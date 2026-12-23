@@ -1,10 +1,10 @@
-// Token scopes (v0.5). Platform-neutral.
+// Token scopes.
 // Every token reads: the v1 aggregates and the MCP read tools. On top of read, the owner key may grant:
 //   annotate: write private annotations, change only its own (src/core/notes.ts);
 //   raw:      the per-day raw event files (/api/v1/raw/...) and the MCP raw_export.
 // A token's scope is one string, stored and shown as is: "read", "annotate", "raw" or "annotate,raw" (grants in
 // this order). So `annotate` and `raw` both imply read; neither implies the other. Only the owner key manages
-// tokens, publishes notes, changes others' notes, or reads /api/v1/export and the v0.3 raw endpoints.
+// tokens, publishes notes, changes others' notes, or reads /api/v1/export and /api/query.
 export const GRANTS = ["annotate", "raw"] as const;
 export type Grant = (typeof GRANTS)[number];
 export type Scope = "read" | "annotate" | "raw" | "annotate,raw";

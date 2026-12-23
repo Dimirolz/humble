@@ -1,10 +1,10 @@
-//! The query engine: one query shape (go-columnar-v3's store.Query), two paths.
+//! The query engine: one query shape, two paths.
 //!  - rollup path: whole days for a group by a dimension (filters only on that dimension), totals with
 //!    one eq filter, and totals/time buckets with no filter on any piece of a day that is a prefix or a
 //!    suffix on the 15-minute grid (local days of real zones are);
 //!  - scan path: arbitrary AND filters over the day's columns, for everything else;
 //!  - merge: a day with uncompacted (tail) events is rebuilt in memory, then scanned.
-//! Semantics as in v3: rows are events with from <= ts < to matching all filters; pageviews/events count
+//! Semantics: rows are events with from <= ts < to matching all filters; pageviews/events count
 //! matching rows; visitors = distinct visitors with a matching pageview; sessions = distinct sessions
 //! with a matching pageview, bounces/duration over those (whole-session values). Visitor ids rotate
 //! daily, so per-day partial results add up exactly.
@@ -111,7 +111,7 @@ fn parse_dim(name: &[u8]) -> Option<DimRef> {
     match name {
         b"entry_page" => Some(DimRef::Entry),
         b"exit_page" => Some(DimRef::Exit),
-        // the raw props string (scan path only: no rollup table, no filter-set block); `prop:<key>` (M6) is not built
+        // the raw props string (scan path only: no rollup table, no filter-set block); `prop:<key>` is not built
         _ => event::dim_index(name).map(DimRef::Row),
     }
 }
@@ -1059,8 +1059,7 @@ pub fn bucket_key(b: i64) -> Vec<u8> {
 }
 
 pub fn finish(c: &Compiled, mut acc: Acc) -> Vec<Row> {
-    // Unselected metrics are zeroed before ordering, and a group with nothing left is dropped (v3 never
-    // computes them, so such a key has no row there).
+    // Unselected metrics are zeroed before ordering, and a group with nothing left is dropped.
     for m in acc.by_bucket.values_mut().chain(acc.by_key.values_mut()) {
         mask(c.metrics, m);
     }

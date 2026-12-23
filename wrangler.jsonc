@@ -1,42 +1,29 @@
-// humble v0.3 on Cloudflare (production on blog.example.com/_a/): the DO log, variant B. One Worker (tracker,
-// ingest, API) and one SQLite-backed Durable Object per site that holds the log (group-commit WAL), the
-// compacted parts (1 MB chunk rows) and the manifest; compaction runs from the object's alarm. No R2 (no
-// card needed), no cron, no D1 in the data path. Other modes: wrangler.do.jsonc (variant A, parts in R2),
-// wrangler.d1.jsonc (v0.2, D1 + R2 + cron). Build the assets with `npm run build:prod` (files under public/_a/).
+// The Worker as it runs in development and in the tests (`npm run dev`). The installer (cli/humble.mjs) writes its
+// own copy of this file with your sites, so you only need this one to work on the code.
+//
+// One Worker (tracker, ingest, API) and one SQLite-backed Durable Object per site that holds the log, the compacted
+// segments and the manifest; compaction runs from the object's alarm. No R2, no D1, no cron: all of it fits the
+// Workers Free plan. Build the assets first: `npm run build` (files under public/_a/).
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "humble",
   "main": "src/adapters/cloudflare/worker.ts",
   "compatibility_date": "2026-11-01",
-  // dashboard, tracker and wasm are static assets under /_a/ (build:prod): served without invoking the Worker.
-  // Only the API reaches the Worker: /_a/api/* on the zone route, /api/* on workers.dev.
+  // the dashboard and the tracker are static assets, served without invoking the Worker; only the API reaches it
   "assets": { "directory": "./public", "binding": "ASSETS", "run_worker_first": ["/_a/api/*", "/api/*"] },
   "durable_objects": { "bindings": [{ "name": "SITELOG", "class_name": "SiteLogDO" }] },
-  // new_sqlite_classes: SQLite storage backend (the only one on Workers Free)
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["SiteLogDO"] }],
-  // No D1 binding. The one-shot import of v0.2 data (POST /api/migrate?site=) runs with a temporary config that
-  // binds DB to a converted copy; the v0.1 database `humble` stays untouched as a backup.
-  // first-party route on the blog's apex (not on subdomains): <script defer src="/_a/script.js" data-site="blog.example.com">
-  "routes": [{ "pattern": "blog.example.com/_a/*", "zone_name": "blog.example.com" }],
+  // on a domain of your own: "routes": [{ "pattern": "blog.example.com/_a/*", "zone_name": "example.com" }]
   "workers_dev": true,
   "preview_urls": false,
-  // no cron in DO mode; the empty list removes v0.1/v0.2 schedules on deploy
-  "triggers": { "crons": [] },
   "vars": {
-    "STORAGE": "do",
-    "OBJECTS": "do",           // variant B: parts in the object's SQLite
-    "FLUSH_MS": "1000",        // W: at most one group commit (one row written) per W ms per site
-    "SITES": "blog.example.com",   // allow-list of data-site values; reads for other sites get 400
-    "TZ": "Europe/Berlin",
-    "PUBLIC_DASHBOARD": "true", // the dashboard and its v1 aggregates open to anyone; raw data needs the token
-    "PREFIX": "/_a",
-    "PART_EVENTS": "2000",
-    "PART_AGE_MIN": "15",
-    "MERGE_EVENTS": "8000"
-    // v0.5 (optional): "BOT_ASN": "cloud" (default; hyperscaler ASNs dropped) | "strict" (+ hosting/VPN ASNs) | "off";
-    // "URL_PARAMS": "page,q" keeps these query params in paths (default: none; utm_* never)
+    "SITES": "blog.example.com", // comma-separated allow-list of data-site values
+    "TZ": "UTC",                 // the time zone of the dashboard's days
+    "PUBLIC_DASHBOARD": "false", // "true": the dashboard's aggregates need no key; raw data always does
+    "PREFIX": "/_a"
+    // more: src/adapters/cloudflare/worker.ts, `Env`
   },
-  // secret, not a var: DASHBOARD_TOKEN guards everything but ingest, health and (if PUBLIC_DASHBOARD) the v1 aggregates
+  // secret, not a var: DASHBOARD_TOKEN, the owner key (locally: .dev.vars)
   "rules": [{ "type": "CompiledWasm", "globs": ["**/*.wasm"], "fallthrough": true }],
   "observability": { "enabled": true }
 }

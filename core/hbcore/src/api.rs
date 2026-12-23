@@ -1,7 +1,7 @@
-//! The core's whole surface: one call(op, request) -> response, the same for every host (Wasm in
-//! Workers and browsers, wazero in Go, the native CLI). A message is
+//! The core's whole surface: one call(op, request) -> response, the same for every host (the
+//! Worker, Node in tests). A message is
 //!   u32 json_len | json | u32 nbuf | u32 len[nbuf] | bufs...      (little-endian)
-//! Ops: 1 ingest, 2 compact (v0.1 HBD1 day rebuild, kept for tests), 3 plan, 4 execute, 5 info,
+//! Ops: 1 ingest, 2 compact (rebuild a day as an HBD1 blob; unused by the Worker), 3 plan, 4 execute, 5 info,
 //! 6 events (segment or HBD1 blob -> framed events), 7 part (events -> HBD2 segment), 8 merge (segments
 //! -> HBD2 segments over visitor ranges, optionally sealed with rollups), 9 inflate (stored chunks ->
 //! raw chunks, for hosts that cache decompressed chunks).
@@ -76,7 +76,7 @@ pub fn write_msg(json: &[u8], bufs: &[&[u8]]) -> Vec<u8> {
     out
 }
 
-/// Runs one op; Err carries the reply too (`{"error":"Name"}`), as the Zig core does.
+/// Runs one op; Err carries the reply too (`{"error":"Name"}`).
 pub fn call(op: u32, req: &[u8]) -> core::result::Result<Vec<u8>, Vec<u8>> {
     dispatch(op, req).map_err(|e| {
         let mut b = Vec::new();
@@ -232,7 +232,7 @@ fn op_events(m: &Msg) -> Result<Vec<u8>> {
 }
 
 /// 13 rewrite: {keep?: [param...], drop_dim?, drop_value?} + [framed events] -> [framed events] through the
-/// ingest's URL hygiene (ingest::rewrite_events): the one-off upgrade of pre-v0.5 data.
+/// ingest's URL hygiene (ingest::rewrite_events): for data stored under older URL rules.
 fn op_rewrite(m: &Msg) -> Result<Vec<u8>> {
     let doc = json::parse(m.json)?;
     let [keep, ddim, dval] = doc.fields(0, ["keep", "drop_dim", "drop_value"])?;

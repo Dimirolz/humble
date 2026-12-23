@@ -1,6 +1,6 @@
 // Raw export (GET /api/v1/export?day=): one local day's events as NDJSON, decoded from the very
-// records the core stores (core/hbcore/src/event.rs `encode`: the go-columnar-v3 log record). Platform-neutral:
-// any adapter feeds it the day's segment objects (through the core's `events` op) and its log tail.
+// records the core stores (core/hbcore/src/event.rs `encode`). It is fed the day's
+// segment objects (through the core's `events` op) and its log tail.
 import { Core, OP, unframe } from "./wasm.ts";
 import type { DayRow, LogRecord, Storage } from "./interfaces.ts";
 import { DAY_US } from "./interfaces.ts";
@@ -52,7 +52,7 @@ export function decodeEvent(b: Uint8Array): RawEvent {
   str(); // site
   const type = b[p++];
   const z = uv();
-  const ts = z % 2 === 0 ? z / 2 : -(z + 1) / 2; // zigzag (Go binary.PutVarint)
+  const ts = z % 2 === 0 ? z / 2 : -(z + 1) / 2; // zigzag
   if (p + 17 > b.length) throw bad();
   const visitor = hex(b.subarray(p, p + 16));
   const has = b[p + 16];

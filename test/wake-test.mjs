@@ -1,7 +1,7 @@
 // What a wake of the object costs, in the rows workerd's SQLite really reads (they are billed): it must not grow with the
 // number of page titles a site has collected. Two sites with the same number of visits, one with 20 pages and one with
 // 4,000; the Worker is restarted before each measurement, so the first request wakes the object.
-//   node scripts/wake-test.mjs WORKDIR [PORT]     exit 1 on any failure
+//   node test/wake-test.mjs WORKDIR [PORT]     exit 1 on any failure
 import { spawn } from "node:child_process";
 import { mkdirSync, openSync, rmSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -19,7 +19,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let dev;
 async function start(virtual) {
   const out = openSync(join(work, "worker.log"), "a");
-  const vars = { FLUSH_MS: 100, TEST_MODE: 1, VIRTUAL_TIME: virtual ? 1 : 0, SITES: Object.keys(SITES).join(","), TZ: "UTC", DASHBOARD_TOKEN: "test-token", PUBLIC_DASHBOARD: true, STORAGE: "do", OBJECTS: "do" };
+  const vars = { FLUSH_MS: 100, TEST_MODE: 1, VIRTUAL_TIME: virtual ? 1 : 0, SITES: Object.keys(SITES).join(","), TZ: "UTC", DASHBOARD_TOKEN: "test-token", PUBLIC_DASHBOARD: true };
   dev = spawn(process.execPath, [join(root, "node_modules/wrangler/bin/wrangler.js"), "dev", "--local", "--port", port, "--ip", "127.0.0.1", "--persist-to", join(work, "state"), ...Object.entries(vars).flatMap(([k, v]) => ["--var", `${k}:${v}`])],
     { cwd: root, env: { ...process.env, WRANGLER_SEND_METRICS: "false" }, detached: true, stdio: ["ignore", out, out] });
   for (let i = 0; i < 240; i++) { if (await fetch(url + "/health").then((r) => r.ok, () => false)) return; await sleep(250); }

@@ -1,8 +1,8 @@
-// v0.5 ingest checks on the DO's logic over node:sqlite: page titles (side table, written only
+// Ingest checks on the DO's logic over node:sqlite: page titles (side table, written only
 // on change, in the v1 rows and the etag), bot drop counters (batched rows, 15-minute slots, the overview's
 // `dropped` rider, kept across a wake), the core's bot reasons (Bot, NoJs), URL hygiene with an allow-list,
 // the outbound/download link lists, and the Cloudflare ASN rule and isolate batch (bots.ts).
-//   node scripts/side-test.ts [--wasm core.wasm]     exit 0 = all checks pass
+//   node test/side-test.ts [--wasm core.wasm]     exit 0 = all checks pass
 import { readFileSync } from "node:fs";
 import { Core, OP, CoreError } from "../src/core/wasm.ts";
 import { defaultConfig } from "../src/core/interfaces.ts";

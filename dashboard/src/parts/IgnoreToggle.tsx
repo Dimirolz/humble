@@ -10,9 +10,9 @@ export { ignored };
 export const onSite = (site?: string) => !site || bare(location.hostname) === bare(site);
 export const countAgain = () => { try { localStorage.removeItem(KEY); } catch {} setIgnored(read()); };
 
-/** "Don't count this browser" (M5): sets localStorage.humble_ignore, which the tracker checks before sending.
+/** "Don't count this browser": sets localStorage.humble_ignore, which the tracker checks before sending.
  *  localStorage is per origin, so it works where the dashboard is served from the site's own address
- *  (dimailin.com/_a/); elsewhere (workers.dev) it says how to set it on the site. */
+ *  (blog.example.com/_a/); elsewhere (workers.dev) it says how to set it on the site. */
 export function IgnoreToggle(p: { site?: string }) {
   const on = ignored, setOn = setIgnored;
   const here = () => onSite(p.site);

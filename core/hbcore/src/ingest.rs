@@ -215,10 +215,10 @@ pub fn is_bot(ua: &[u8]) -> bool {
     BOT_NEEDLES.iter().any(|nd| find(&buf[..n], nd).is_some())
 }
 
-/// URL hygiene (M11) for the stored path: percent-decoded, trailing slashes merged ("/post/" = "/post";
+/// URL hygiene for the stored path: percent-decoded, trailing slashes merged ("/post/" = "/post";
 /// "/" stays), then the allow-listed query parameters in their order of appearance, raw ("?page=2").
 /// Every other query parameter is dropped (utm_* go to their own dimensions). The host is lowercased by
-/// the caller. The oracle applies the same rule (oracle/hygiene.go).
+/// the caller.
 pub fn clean_path<'a>(path: &'a [u8], query: &'a [u8], keep: &[&[u8]]) -> Cow<'a, [u8]> {
     tidy_path(url_decode(path), query, keep)
 }
@@ -265,8 +265,8 @@ pub fn tidy_path<'a>(mut p: Cow<'a, [u8]>, query: &'a [u8], keep: &[&[u8]]) -> C
     }
 }
 
-/// The hygiene rule applied to a path as it is already stored (pre-v0.5 data: decoded, no query, no
-/// fragment; v0.5 data: `tidy_path`'s output, so this is idempotent). Not decoded again: a stored "%"
+/// The hygiene rule applied to a path as it is already stored (decoded, no query, no
+/// fragment, or `tidy_path`'s output, so this is idempotent). Not decoded again: a stored "%"
 /// is literal. A stored "?" starts the kept query parameters, which `keep` filters again.
 pub fn clean_stored<'a>(stored: &'a [u8], keep: &[&[u8]]) -> Cow<'a, [u8]> {
     let qi = stored.iter().position(|&c| c == b'?').unwrap_or(stored.len());
@@ -275,7 +275,7 @@ pub fn clean_stored<'a>(stored: &'a [u8], keep: &[&[u8]]) -> Cow<'a, [u8]> {
     tidy_path(Cow::Borrowed(path), query, keep)
 }
 
-/// One-off upgrade of stored events (pre-v0.5 data) through the ingest hygiene: the page path through
+/// Stored events put through the current ingest hygiene (for data stored under older rules): the page path through
 /// `clean_stored`, the host lowercased; visitor id, time, type and every other field unchanged. Events
 /// whose `drop` dimension equals the value are left out (removing test hits). Appends the framed
 /// records (u32 LE length + record) to `out`. Returns (changed, dropped).
@@ -305,7 +305,7 @@ pub fn rewrite_events(evs: &[Event], keep: &[&[u8]], drop: Option<(usize, &[u8])
     (changed, dropped)
 }
 
-/// The page title (N7): whitespace trimmed and runs collapsed to one space, at most 300 bytes (on a
+/// The page title: whitespace trimmed and runs collapsed to one space, at most 300 bytes (on a
 /// UTF-8 boundary). Empty: none.
 pub fn clean_title(t: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(t.len().min(300));
@@ -332,7 +332,7 @@ pub fn clean_title(t: &[u8]) -> Vec<u8> {
 }
 
 /// Visitor id: SHA-256(daily salt | site | 0 | IP | 0 | UA) truncated to 16 bytes. The salt lives in
-/// D1, rotates at UTC midnight and is deleted after its day (plus the late-arrival window), so ids
+/// the site's storage, rotates at UTC midnight and is deleted after its day (plus the late-arrival window), so ids
 /// cannot be linked across days and cannot be recomputed from a stored IP: neither the IP nor the
 /// full UA is ever stored.
 pub fn visitor_id(salt: &[u8; 16], ip: &[u8], ua: &[u8], site: &[u8]) -> [u8; 16] {
@@ -570,7 +570,7 @@ mod v05 {
 
     #[test]
     fn stored_rewrite() {
-        // pre-v0.5 stored paths (decoded, no query) -> what v0.5 ingest stores for the same URL
+        // paths stored under older rules (decoded, no query) -> what ingest stores for the same URL
         assert_eq!(&*clean_stored(b"/orbterm/", &[]), b"/orbterm");
         assert_eq!(&*clean_stored(b"/", &[]), b"/");
         assert_eq!(&*clean_stored(b"//", &[]), b"/");
@@ -592,7 +592,7 @@ mod v05 {
         let mut a = Event { site: b"a.com", ts: 1_744_415_111_454_299, user: [7; 16], ..Event::default() };
         a.strs[dim::PATH] = b"/orbterm/";
         a.strs[dim::HOST] = b"A.com";
-        a.strs[dim::CITY] = b"Tbilisi";
+        a.strs[dim::CITY] = b"Batumi";
         let mut b = a;
         b.strs[dim::PATH] = b"/";
         b.strs[dim::HOST] = b"a.com";
@@ -608,7 +608,7 @@ mod v05 {
         assert_eq!(evs.len(), 3);
         assert_eq!(evs[0].strs[dim::PATH], b"/orbterm");
         assert_eq!(evs[0].strs[dim::HOST], b"a.com");
-        assert_eq!((evs[0].ts, evs[0].user, evs[0].strs[dim::CITY]), (a.ts, a.user, &b"Tbilisi"[..]));
+        assert_eq!((evs[0].ts, evs[0].user, evs[0].strs[dim::CITY]), (a.ts, a.user, &b"Batumi"[..]));
         assert_eq!((evs[2].typ, evs[2].strs[dim::EVENT_NAME]), (event::TYPE_CUSTOM, &b"x"[..]));
         // idempotent: a second pass changes nothing and gives the same bytes
         let mut again = Vec::new();

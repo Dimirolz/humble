@@ -1,5 +1,5 @@
 // The traffic classes (src/core/traffic.ts): which class and name each kind of visitor gets.
-//   node scripts/traffic-test.ts   (exit 1 on a failure; prints a JSON summary)
+//   node test/traffic-test.ts   (exit 1 on a failure; prints a JSON summary)
 import { classifyAgent, nameOf, namedReason, signerOf, labelOf } from "../src/core/traffic.ts";
 
 const CH = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36";

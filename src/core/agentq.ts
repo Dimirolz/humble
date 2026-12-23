@@ -3,7 +3,7 @@
 //     a compact, validated JSON shape, run where the data lives (one storage request; two when a channel is named);
 //   - `raw_export`: the escape hatch, download URLs of the raw day files (src/core/raw.ts) and a ready DuckDB script.
 // Platform-neutral like mcp.ts: the host supplies an AgentBackend.
-import { FILTER_DIMS, MAX_DAYS, addDays, bucketOffsets, dayDiff, ranges, type Dim } from "./v1.ts";
+import { FILTER_DIMS, MAX_DAYS, addDays, bucketOffsets, dayDiff, ranges } from "./v1.ts";
 import { CHANNELS, channelOfHost, channelOfMedium, type Channel } from "./channels.ts";
 import type { Query } from "./engine.ts";
 import { duckSnippet, duckUrls, rawPath, RAW_FORMATS, type RawFormat } from "./raw.ts";

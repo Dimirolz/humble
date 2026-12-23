@@ -1,10 +1,10 @@
 import type { Adapter, Dim, ListPage, Overview, Query, Realtime, Config, Note, NoteEdit, AgentPage } from "./contract.ts";
 
-/** The adapter in use: the fixture one when a fixture script set it (spikes/dashboard-design), else the HTTP API. */
+/** The adapter in use: the fixture one when a fixture script set it, else the HTTP API. */
 export function adapter(): Adapter & { peek?(q: Query): Overview | null; setSite?(s: string): void } {
   const fx = (window as unknown as { humbleFixture?: Adapter }).humbleFixture;
   const a = fx ?? http(new URL("./api/v1/", location.href).href);
-  (window as unknown as { humbleApi: Adapter }).humbleApi = a; // the differential drives it (scripts/v1-browser.mjs)
+  (window as unknown as { humbleApi: Adapter }).humbleApi = a; // for browser tests
   return a;
 }
 
@@ -21,11 +21,11 @@ const KEY = "humble-token";
 /** no key, or one that does not work (HTTP 401): the dashboard shows the key form instead of an error */
 export class NeedKey extends Error {}
 
-const STORE = "humble-ov2:"; // v2: the v0.5 overview (channel and host lists); v0.4 copies are left to expire
+const STORE = "humble-ov2:"; // v2: bump it when the shape of a kept overview changes
 const MAX_KEPT = 24;
 
 /**
- * HTTP adapter for the API v1 (CONTRACT.md; src/core/v1.ts on the server). Each overview is kept in localStorage
+ * HTTP adapter for the API v1 (docs/API.md; src/core/v1.ts on the server). Each overview is kept in localStorage
  * with its etag; the next request for the same view sends the etag, and the server answers {same: true} when
  * nothing it reads changed (one small request on a warm load). The overview also carries the config and the
  * first realtime numbers, so a cold load is one request; index.html starts that request before the JS runs.

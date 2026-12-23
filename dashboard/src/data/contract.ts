@@ -1,5 +1,5 @@
 // The data contract the dashboard needs. Plain JSON, one call per view of the screen, so it can be wired to the
-// real API (the DO computes everything; the browser only renders) without touching components. See CONTRACT.md.
+// real API (the DO computes everything; the browser only renders) without touching components. See docs/API.md.
 
 /** The overview's lists (top 10 each, on the first screen). */
 export type OvDim =
@@ -59,9 +59,9 @@ export interface Overview {
   series: Point[];      // every bucket of the range, zeros included
   prevSeries: Point[];  // aligned 1:1 with series (bucket i of prev = bucket i of current, shifted)
   lists: Record<OvDim, ListPage>; // top 10 per dimension
-  /** the period's annotations (N4), oldest first; without a key only the public ones */
+  /** the period's annotations, oldest first; without a key only the public ones */
   annotations?: Note[];
-  /** v0.6: AI agents, counted apart from every number above (never in totals or lists); null: a filter they cannot follow */
+  /** AI agents, counted apart from every number above (never in totals or lists); null: a filter they cannot follow */
   agents?: Agents | null;
 }
 

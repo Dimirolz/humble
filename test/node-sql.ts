@@ -1,5 +1,5 @@
 // Node test host for the DO storage: node:sqlite behind the Sql interface, nested transactions via
-// savepoints (like ctx.storage.transactionSync), and an in-memory R2 bucket for variant A. Rows read
+// savepoints (like ctx.storage.transactionSync). Rows read
 // here are the rows a statement returns (node:sqlite has no scan counter); the cost numbers come from
 // workerd's cursors, not from this file.
 import { DatabaseSync, type StatementSync } from "node:sqlite";
@@ -37,31 +37,5 @@ export class NodeSql implements Sql {
     } finally {
       this.depth--;
     }
-  }
-}
-
-/** Just enough of R2Bucket for DoStorage (put, ranged get, delete, list) plus operation counters. */
-export class MemR2 {
-  objs = new Map<string, { b: Uint8Array; t: Date }>();
-  ops = { a: 0, b: 0 };
-  async put(key: string, bytes: Uint8Array) {
-    this.ops.a++;
-    this.objs.set(key, { b: bytes.slice(), t: new Date() });
-    return {} as any;
-  }
-  async get(key: string, o?: { range?: { offset: number; length: number } }) {
-    this.ops.b++;
-    const x = this.objs.get(key);
-    if (!x) return null;
-    const b = o?.range ? x.b.subarray(o.range.offset, o.range.offset + o.range.length) : x.b;
-    return { arrayBuffer: async () => b.slice().buffer, size: x.b.length } as any;
-  }
-  async delete(keys: string | string[]) {
-    for (const k of Array.isArray(keys) ? keys : [keys]) this.objs.delete(k);
-  }
-  async list(o: { prefix?: string }) {
-    this.ops.a++;
-    const objects = [...this.objs].filter(([k]) => k.startsWith(o.prefix ?? "")).map(([key, x]) => ({ key, uploaded: x.t }));
-    return { objects, truncated: false } as any;
   }
 }

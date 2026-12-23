@@ -564,7 +564,7 @@ mod tests {
     use super::*;
     use crate::event::{Event, DAY_US, GAP_US, TYPE_PAGEVIEW};
 
-    /// A pageview exactly one gap after the previous one continues the session (v3: `> gapUS` cuts).
+    /// A pageview exactly one gap after the previous one continues the session (only a longer one cuts).
     #[test]
     fn session_gap_is_exclusive() {
         let day = 20_000;

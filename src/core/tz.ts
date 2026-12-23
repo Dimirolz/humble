@@ -1,4 +1,4 @@
-// Time zone offset spans from Intl (Workers and browsers both have full ICU), so the Zig core needs
+// Time zone offset spans from Intl (Workers have full ICU), so the core needs
 // no tz rules: the host hands it [{end, off}] covering [from, to).
 const fmts = new Map<string, Intl.DateTimeFormat>();
 

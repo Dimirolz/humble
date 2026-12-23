@@ -1,8 +1,8 @@
-// Bot filtering v2 through a test-mode Worker: bot UAs, hits without the screen class,
+// Bot filtering through a test-mode Worker: bot UAs, hits without the screen class,
 // cloud / hosting / relay ASNs (X-Test-ASN stands in for request.cf.asn), then accepted events that carry
 // the isolate's drop batch to the DO; the overview's `dropped` rider must count exactly what was dropped.
 // Run it last on a Worker (it adds events to SITE).
-//   node scripts/bots-http.mjs URL SITE NOW_US [BOT_ASN mode the Worker runs with: cloud]
+//   node test/bots-http.mjs URL SITE NOW_US [BOT_ASN mode the Worker runs with: cloud]
 const [url, site, nowArg, mode = "cloud"] = process.argv.slice(2);
 const now = +nowArg;
 const H = { authorization: "Bearer test-token" };
@@ -15,7 +15,7 @@ const post = async (ua, body, asn = 0) => {
 const page = { d: site, u: `https://${site}/bots-check/`, s: "desktop" };
 const want = { ua: 0, nojs: 0, asn: 0 };
 const got = [];
-// v0.6: listed bots get a named counter (ua/<id>); a hit that ran the tracker from an agent is an AI agent instead
+// listed bots get a named counter (ua/<id>); a hit that ran the tracker from an agent is an AI agent instead
 const NAMED = { "ua/googlebot": 1, "ua/gptbot": 1, "ua/python-httpx": 1, "ua/chatgpt-user": 1 };
 for (const [ua, body] of [["Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)", page], ["Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; GPTBot/1.2; +https://openai.com/gptbot)", page],
   ["python-httpx/0.27", page], ["Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko); compatible; ChatGPT-User/1.0", { d: site, u: page.u }], ["Mozilla/5.0 (X11; Linux x86_64) Gecko/20100101 SomeUnlistedBot/1.0", page]]) {

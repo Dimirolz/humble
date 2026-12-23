@@ -14,6 +14,6 @@
       git clone https://github.com/tartini-ai/agent-traffic-analytics /tmp/agentcake
       git -C /tmp/agentcake checkout <commit>
       node scripts/agent-lists.mjs /tmp/agentcake     # rewrites src/core/agentlist.ts and the notices here
-      node scripts/traffic-test.ts && node --experimental-transform-types scripts/agents-test.ts
+      node test/traffic-test.ts && node --experimental-transform-types test/agents-test.ts
 
   then update the commit above, and say in the change how many names were added or dropped (the generator prints it).

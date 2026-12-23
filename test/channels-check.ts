@@ -1,6 +1,5 @@
-// Fixed cases for the channel table (src/core/channels.ts). The v1 differential cannot see a wrong table entry:
-// the reference (scripts/v1-ref.mjs) uses the same table. Run by `do-diff --v1` (so by the mutants) and alone:
-//   node scripts/channels-check.ts
+// Fixed cases for the channel table (src/core/channels.ts).
+//   node test/channels-check.ts
 import { channelOfHost, channelOfMedium, channelRows } from "../src/core/channels.ts";
 
 const HOSTS: [string, string][] = [
