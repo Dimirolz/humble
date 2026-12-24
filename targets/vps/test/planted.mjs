@@ -5,6 +5,7 @@
 //   node targets/vps/test/planted.mjs private        the same for private.mjs
 //   node targets/vps/test/planted.mjs stateless      the same for core/app/tests/stateless.rs
 //   node targets/vps/test/planted.mjs parallel       the same for core/app/tests/parallel.rs
+//   node targets/vps/test/planted.mjs memory         the same for the tests in src/alloc.rs
 import { execFileSync, spawnSync } from "node:child_process";
 import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -52,19 +53,27 @@ const PRIVATE = [
   ["the key in a log line", "targets/vps/src/host.rs", "        let trusted = cfg.trusted(peer);", "        let trusted = cfg.trusted(peer);\n        eprintln!(\"{:?}\", req.header(\"authorization\"));"],
   ["the address in the stored view", "targets/vps/src/log.rs", "    o.extend_from_slice(&r.data);", "    o.extend_from_slice(&r.data);\n    o.extend_from_slice(b\"203.0.113.77\");"],
 ];
+const MEMORY = [
+  ["none", "targets/vps/src/alloc.rs", "", ""],
+  ["a block given back stays in the list", "targets/vps/src/alloc.rs", "heap.free(self.pop(i), size_of_list(i), ALIGN)", "heap.free(self.first[i].get(), size_of_list(i), ALIGN)"],
+  ["used memory handed out as zeroed", "targets/vps/src/alloc.rs", "if !p.is_null() && !is_big(l) {", "if false {"],
+  ["the blocks of some lists too small", "targets/vps/src/alloc.rs", "(i - 64) % 4 + 5)", "(i - 64) % 4 + 4)"],
+  ["a block that shrinks keeps half", "targets/vps/src/alloc.rs", "l.size().min(size));", "l.size().min(size) / 2);"],
+  ["a thread that ends gives back blocks it still has", "targets/vps/src/alloc.rs", "            self.give_back(i, self.len[i].get());", "            let p = self.first[i].get();\n            self.give_back(i, self.len[i].get());\n            if !p.is_null() { unsafe { heap().free(p, size_of_list(i), ALIGN) } }"],
+];
 const [file, ...rest] = process.argv.slice(2);
 const here = dirname(fileURLToPath(import.meta.url)), dir = mkdtempSync(join(tmpdir(), "humble-planted-"));
 for (const d of ["core", "targets/vps"]) cpSync(join(here, "../../..", d), join(dir, d), { recursive: true, filter: (p) => !/\/target(\/|$)/.test(p) });
 
 let ok = true;
-for (const [name, f, from, to] of { crash: CRASH, stateless: STATELESS, parallel: PARALLEL, private: PRIVATE }[file] ?? BUGS) {
+for (const [name, f, from, to] of { crash: CRASH, stateless: STATELESS, parallel: PARALLEL, private: PRIVATE, memory: MEMORY }[file] ?? BUGS) {
   const p = join(dir, f), src = readFileSync(p, "utf8");
   if (src.split(from).length < 2) throw new Error(`${name}: the text to change is not in ${f}`);
   writeFileSync(p, src.replace(from, () => to));
   const core = file === "stateless" || file === "parallel";
-  if (!core) execFileSync("cargo", ["build", "-q", ...(file === "crash" ? ["--features", "faults"] : [])], { cwd: join(dir, "targets/vps"), stdio: ["ignore", "ignore", "inherit"] });
-  const [cmd, args, cwd] = core ? ["cargo", ["test", "-q", "-p", "hbapp", "--test", file], join(dir, "core")] : [process.execPath, file === "crash" ? [join(here, "crash.mjs"), "power", "full", ...rest] : file === "private" ? [join(here, "private.mjs"), ...rest] : [join(here, "diff.mjs"), "--replay", file, "--quiet", ...rest]];
-  const r = spawnSync(cmd, args, { cwd, env: { ...process.env, HUMBLE_BIN: join(dir, "targets/vps/target/debug/humble") }, encoding: "utf8" });
+  if (!core && file !== "memory") execFileSync("cargo", ["build", "-q", ...(file === "crash" ? ["--features", "faults"] : [])], { cwd: join(dir, "targets/vps"), stdio: ["ignore", "ignore", "inherit"] });
+  const [cmd, args, cwd] = file === "memory" ? ["cargo", ["test", "-q", "alloc::"], join(dir, "targets/vps")] : core ? ["cargo", ["test", "-q", "-p", "hbapp", "--test", file], join(dir, "core")] : [process.execPath, file === "crash" ? [join(here, "crash.mjs"), "power", "full", ...rest] : file === "private" ? [join(here, "private.mjs"), ...rest] : [join(here, "diff.mjs"), "--replay", file, "--quiet", ...rest]];
+  const r = spawnSync(cmd, args, { cwd, env: { ...process.env, HUMBLE_BIN: join(dir, "targets/vps/target/debug/humble") }, encoding: "utf8", timeout: file === "memory" ? 120_000 : undefined });
   writeFileSync(p, src);
   const good = (r.status === 0) === (name === "none");
   ok &&= good;

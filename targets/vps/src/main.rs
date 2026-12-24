@@ -1,4 +1,5 @@
 //! humble for a server: one program with the collector, the storage, the dashboard and the agents' API. See docs/VPS.md.
+mod alloc;
 mod backup;
 mod config;
 mod files;
@@ -17,7 +18,7 @@ mod time {
 }
 
 #[global_allocator]
-static ALLOC: mimalloc::MiMalloc = mimalloc::MiMalloc;
+static ALLOC: alloc::Cached = alloc::Cached;
 
 use config::Config;
 use hbapp::keys::{self, Keys};
@@ -131,8 +132,6 @@ fn main() -> ExitCode {
 // ----------------------------------------------------------------------------------------------- serve
 
 fn serve_all(a: &Args) -> Result<(), String> {
-    // memory nobody uses goes back to the system at once, not after a second: half the peak
-    mimalloc::option_set(mimalloc::sys::mi_option_purge_delay, 0);
     let data = a.data();
     let cfg = Config::load(&data)?;
     // two servers over one directory would write over each other

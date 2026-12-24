@@ -34,7 +34,6 @@ jobs:
           grep -qx "version = \"${v%%-*}\"" targets/vps/Cargo.toml
       - run: npm ci
       - run: npm run build && node targets/vps/gen.mjs
-      - run: sudo apt-get update && sudo apt-get install -y musl-tools # mimalloc is in C
       - run: cargo build --release --locked --target "$ARCH-unknown-linux-musl"
         working-directory: targets/vps
       - run: mkdir out && cp "targets/vps/target/$ARCH-unknown-linux-musl/release/humble" "$HUMBLE_BIN"

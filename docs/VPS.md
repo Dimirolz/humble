@@ -17,8 +17,7 @@ sha256sum -c --ignore-missing SHA256SUMS && mv $file humble && chmod +x humble
 It must say `OK`. That is one static file of about 5 MB, for Intel and AMD (`x86_64`) or ARM (`aarch64`). GitHub builds
 it from the source of its version ([how](../.github/workflows/release.yml)).
 
-**Or build it yourself**, on a Linux computer with Node 22.19+, [Rust](https://rustup.rs) and a C compiler for musl
-(`apt install musl-tools`), because the memory allocator is in C:
+**Or build it yourself**, on any computer with Node 22.19+ and [Rust](https://rustup.rs):
 
 ```sh
 git clone https://github.com/Dimirolz/humble && cd humble
@@ -26,7 +25,7 @@ npm ci && npm run build && node targets/vps/gen.mjs
 cd targets/vps && cargo build --release --target x86_64-unknown-linux-musl
 ```
 
-For an ARM server do it on an ARM computer, with `aarch64` instead of `x86_64`. Copy the result to the server:
+For an ARM server write `aarch64` instead of `x86_64`. Copy the result to the server:
 `scp target/x86_64-unknown-linux-musl/release/humble root@blog.example.com:`.
 
 ## 2. Set it up
