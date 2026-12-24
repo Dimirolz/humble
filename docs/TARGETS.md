@@ -32,9 +32,9 @@ memories, one operation at a time in random order, errors and stopped instances.
 2 round trips for a page view and 3 for the dashboard (4 with an agent's token; one more for a day's first view).
 
 What only one process can do belongs to its target: the VPS keeps the log's tail in memory, writes all waiting views with one
-fsync, and counts equal bot hits as one record. It also lends a question the cores nobody else is using, and never more:
-`Gate` in `targets/vps/src/host.rs` hands out as many passes as there are cores, and a page view being worked on counts as
-one in use. A view that waits for the disk holds neither a core nor a thread.
+fsync, and counts equal bot hits as one record. It also runs a question on the cores that are free: `Gate` in
+`targets/vps/src/host.rs` is a semaphore with one permit per core, and a page view being processed counts as a core in
+use. A view that waits for the disk holds neither a core nor a thread.
 
 ## A Postgres target for stateless functions
 Not built. It would need:
@@ -49,7 +49,7 @@ What would be hard:
   the oldest open transaction.
 - **A page view costs a read and a write in the database.** Nothing groups the views of separate instances. The database
   never sleeps while a blog has readers, which matters where it is billed by the hour.
-- **The tail travels.** Every dashboard request reads up to 2,000 log records and the month's tables again.
+- **The log's tail is read again.** Every dashboard request reads up to 2,000 log records and the month's tables again.
 - **Deleting a salt for good.** Postgres keeps old rows until a vacuum, and backups keep them longer. The promise that
   old visitor ids cannot be linked again depends on the backup's retention.
 - **Cron on free plans may run once a day.** Then a request has to do the compaction steps too.

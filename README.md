@@ -28,18 +28,19 @@ To look around first without Cloudflare, add `--local` to the last line.
 **If your web server publishes the blog's folder as it is, run the last line in the folder above it.** Otherwise the keys
 in `.humble/` would be public.
 
-Have a server? humble also runs there as one 4 MB program, without Cloudflare: see [docs/VPS.md](docs/VPS.md).
+Have a server? humble also runs there as one 5 MB program, without Cloudflare: see [docs/VPS.md](docs/VPS.md).
 
 ## Under the hood
 
-The engine is written from scratch in Rust, without a line of `unsafe`. On a server there is no database underneath:
-the program and a folder of files are all there is.
+The engine is written from scratch in Rust and has no `unsafe` code. The server around it has some in one file, its
+[memory allocator](targets/vps/src/alloc.rs). On a server there is no database underneath, only the program and a folder
+of files.
 
 | One CPU core, a million invented events | |
 | --- | --- |
 | Memory, idle / under full load with the dashboard open | 5 MB / under 40 MB |
-| Page views taken in | about 7,500 a second, each safely on disk before the reply |
-| The 30-day dashboard | 0.2 s the first time, then 40 ms |
+| Page views taken in | about 9,000 a second (20,000 on three cores), each safely on disk before the reply |
+| The 30-day dashboard | under 0.1 s the first time, then about 15 ms |
 | On disk | about 20 bytes a view on a busy site; the browser's message about it takes 140 |
 
 - A view first goes to the end of a log. Later the log is packed into columns: all pages together, all countries
@@ -54,12 +55,13 @@ the program and a folder of files are all there is.
 
 | | humble, 1 core | DuckDB, 1 core | DuckDB, 4 cores |
 | --- | --- | --- | --- |
-| Dashboard, 30 days | 0.2 s | 1.4 s | 0.6 s |
-| Dashboard, 12 months | 0.8 s | 24 s | 5 s |
+| Dashboard, 30 days | 0.13 s | 1.4 s | 0.6 s |
+| Dashboard, 12 months | 0.6 s | 24 s | 5 s |
 | Memory | 0.1 GB | 0.7 GB | 0.7 GB |
 
-Not a fair fight: DuckDB can answer any question, humble only knows website visits and does half the work in advance. With
-100,000 events a year they are about even. [How it works, and how to run this yourself](docs/ENGINE.md).
+With four cores humble needs 0.3 s for the 12 months. With 100,000 events a year both need less than 0.2 s for either
+question. The comparison favours humble: DuckDB can answer any question, humble only knows website visits and does part of
+the work in advance. [How it works, and how to run this yourself](docs/ENGINE.md).
 
 ## More
 

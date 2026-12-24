@@ -1,7 +1,9 @@
 # The engine, and its numbers
 
-A short tour for the curious. The code is in [`core/`](../core/README.md); the server around it in `targets/vps/`.
-Neither has a line of `unsafe`; the few libraries they use, and the thin border to Wasm for Cloudflare, do.
+How the engine and the server around it work, and what was measured. The engine is in [`core/`](../core/README.md), the
+server in `targets/vps/`. The engine (`core/hbcore`, `core/app`) has no `unsafe` code, and the compiler enforces that. The
+server has it in one file, its memory allocator (`targets/vps/src/alloc.rs`). The layer between the engine and Wasm for
+Cloudflare (`core/wasm`) and the libraries also use it.
 
 ## How it works
 
@@ -9,15 +11,14 @@ Neither has a line of `unsafe`; the few libraries they use, and the thin border 
 write together, so 200 visitors at once share one `fsync`. The reply is sent only after it. On Cloudflare the log is a
 table of the site's Durable Object, and everything after it works the same way.
 
-**A view costs about 0.1 ms of processor time**, half of it in Linux, for the network and the disk. In version 0.6.0 it
-was nearly three times as much, and most of the difference was work done again for every view:
+**A view costs about 0.1 ms of processor time**, half of it in Linux, for the network and the disk. A block of the packed
+country list is unpacked once and kept, and the list of 760 bots and agents is searched by the first two letters of its
+entries.
 
-- *The country.* The list of address blocks is packed inside the program, and a view unpacked the piece it needed. Now a
-  piece is unpacked once, when its first visitor comes, and stays.
-- *JSON between two Rust sides.* The core speaks JSON because on Cloudflare its caller is JavaScript. On a server both sides
-  are Rust, so now one simply calls the other, and once for each view instead of twice.
-- *The two-letter question.* Is this browser one of 760 known bots and agents? Going through the whole list took longer than
-  reading the view. Now each pair of letters in the browser's name asks which entries begin with it: mostly none.
+**A view that waits for the disk holds no thread.** The server runs on tokio: every connection is a task, with one worker
+thread per core. The task puts the view into the queue of its site's log and is suspended. The log's writer thread writes
+and syncs everything in the queue, then wakes the waiting tasks, and they reply. The server accepts 512 connections at once.
+From 256 on it closes each connection after its reply.
 
 **Later the log is packed into columns.** All pages of a day together, all countries together. Every different value is
 written once, and each row holds only its number, in as few bits as fit: 40 pages need 6. The browser and the country are
@@ -35,10 +36,35 @@ them added up. Three things to know about that:
 - *Time zones.* Your midnight is not UTC midnight. So the totals of a day are also stored for "until" and "from" each
   of its 96 quarter hours. Your day is the end of one UTC day plus the start of the next. All real time zones fall on a
   quarter hour.
-- *Today.* It is not finished, so it is worked out from its rows at each question. That is most of the 40 ms.
+- *Today.* It is not finished, so it is worked out from its rows at each question. That is most of the 15 ms.
 
 **A filter** ("only Germany") asks for combinations that no small table holds. Then the day is worked out from its columns
 once, and the result stays in memory, at most 16 MB for everything.
+
+**A large question is split over the free cores.** The engine cuts the work into pieces, whole days or slices of an open
+day. Each thread takes the next piece from a shared counter and adds to a sum of its own; the sums are joined at the end.
+The answer is the same to the byte with any number of threads. There are never more query threads than cores. Page views
+have priority: a view being processed counts as a core in use, and a question gets extra threads only for cores that are
+free when it starts a step.
+
+**Memory on the server.** The allocator is a cache per thread in front of the library dlmalloc:
+
+- Each thread has a list of free blocks for each of 84 sizes, up to 32 KB. A free block holds the address of the next one,
+  so the lists need no memory of their own. Taking or returning a block needs no lock.
+- When a list is empty, the thread fetches up to 64 blocks from dlmalloc under a lock. When a list is longer than two such
+  batches, it returns one. A block goes to the list of the thread that frees it. A thread that ends returns everything.
+- Rust passes the size when it frees a block, so blocks need no header.
+- Blocks of 64 KB and more are mapped directly and go back to the system when they are freed. dlmalloc can only return
+  free memory at the end of its heap, and one small block in use there prevents that.
+
+The reason for the cache is that dlmalloc needs one lock around it, and several threads then mostly wait for each other
+(medians of 5 runs, 200 connections):
+
+| | dlmalloc alone | with the cache |
+| --- | --- | --- |
+| Page views a second, 1 core | 7,800 | 8,500 |
+| Page views a second, 3 cores | 14,600 | 23,300 |
+| Memory after 40 minutes at 300 views a second and one quiet minute | 190 MB | 57 MB |
 
 **Crashes.** Files are written completely, synced, then renamed. The list of valid files is replaced as a whole. The tests
 stop the server at every single step it makes on the disk, start it again and compare with what it had confirmed: 498
@@ -48,23 +74,25 @@ program itself, not by pulling a plug.
 
 ## The numbers
 
-Measured on 23 December 2026 with version 0.6.1 on a virtual server: 4 shared cores of an AMD EPYC (Rome), 8 GB, Linux 6.12.
-The year further down is from 0.6.0; how questions are answered has not changed since. All traffic is invented. The server was held to one core; the program that asks ran on the others. Medians, rounded. The machine
-was not idle, so expect the same order of magnitude, not the same digits.
+Measured on 24 December 2026 with version 0.7.0 on a virtual server: 4 shared cores of an AMD EPYC (Rome), 8 GB, Linux 6.12.
+DuckDB's numbers are from 23 December 2026. All traffic is invented. Unless a line says otherwise, the server was held to one core; the
+program that asks ran on the others. Medians, rounded. The machine was not idle, so expect the same order of magnitude, not
+the same digits.
 
 **A million events in 60 days**, 43 pages (`bench.mjs`):
 
 | | |
 | --- | --- |
-| The program | 4.3 MB (x86_64), 3.8 MB (ARM) |
+| The program | 4.7 MB (x86_64), 4.1 MB (ARM) |
 | Start until the first answer | under 0.05 s |
-| Memory after the start / while answering | 3 to 5 MB / 14 MB |
-| Memory under full load / with the dashboard open too | 22 to 27 MB / 32 to 38 MB |
-| Dashboard, 30 days | 0.2 s the first time, then 40 ms |
-| The same for one page or one country | 0.3 to 0.4 s, then 80 ms |
-| Page views taken in, 200 connections | about 7,500 a second (6,200 to 8,700). All day long that would be more than 600 million |
-| The same with the dashboard open, asked five times a second | about 5,500 a second |
-| One view alone | confirmed after 3 ms, nearly all of it the disk |
+| Memory after the start / while answering | 5 MB / 20 MB |
+| Memory under full load / with the dashboard open too | 24 to 28 MB / 31 MB; on three cores up to 75 MB |
+| Dashboard, 30 days | under 0.1 s the first time, then about 15 ms |
+| The same for one page or one country | 0.15 s, then 30 to 40 ms |
+| Page views taken in, 200 connections | about 9,000 a second (7,300 to 11,500) |
+| The same with the dashboard open, asked five times a second | about 6,800 a second |
+| The same without the dashboard, on three cores | about 20,000 a second (13,000 to 26,000) |
+| One view alone | confirmed after 3 to 4 ms, nearly all of it the disk |
 | On disk | 18 bytes a view |
 
 **A year**, 3,000 pages, 800 linking sites, 120 countries, Berlin time (`duckdb.mjs`). Every question comes after a new view, so
@@ -72,18 +100,21 @@ no answer is simply remembered. DuckDB 2.0.1, warm, in one open process.
 
 | 11.7 million events | humble, 1 core | DuckDB, 1 core | DuckDB, 4 cores |
 | --- | --- | --- | --- |
-| 30 days | 0.18 s | 1.4 s | 0.61 s |
-| 30 days, one country | 0.20 s | 0.33 s | 0.20 s |
-| 12 months | 0.78 s | 24 s | 5.0 s |
-| Most memory | 92 MB | 740 to 1,010 MB | 750 to 820 MB |
+| 30 days | 0.13 s | 1.4 s | 0.61 s |
+| 30 days, one country | 0.15 s | 0.33 s | 0.20 s |
+| 12 months | 0.58 s | 24 s | 5.0 s |
+| Most memory | 88 MB | 740 to 1,010 MB | 750 to 820 MB |
 | On disk | 259 MB | 194 MB | |
+
+On four cores humble needs 0.13 s, 0.10 s and 0.32 s for the three questions. The first time a question is asked it takes
+longer: 12 months 1.1 s on one core and 0.5 s on four.
 
 | 100,000 events | humble, 1 core | DuckDB, 1 core | DuckDB, 4 cores |
 | --- | --- | --- | --- |
-| 30 days | 0.05 s | 0.08 s | 0.08 s |
-| 30 days, one country | 0.02 s | 0.07 s | 0.07 s |
-| 12 months | 0.15 s | 0.16 s | 0.15 s |
-| Most memory | 22 MB | 79 MB | 90 MB |
+| 30 days | 0.03 s | 0.08 s | 0.08 s |
+| 30 days, one country | 0.01 s | 0.07 s | 0.07 s |
+| 12 months | 0.10 s | 0.16 s | 0.15 s |
+| Most memory | 32 MB | 79 MB | 90 MB |
 | On disk | 6 MB | 2 MB | |
 
 - humble answers over HTTP, with all its lists. DuckDB gets the same questions in SQL, except the list of channels, which is
@@ -94,8 +125,6 @@ no answer is simply remembered. DuckDB 2.0.1, warm, in one open process.
 - Where DuckDB wins: any question nobody thought of before, and disk space. Its table holds only what the dashboard
   shows; humble also keeps page titles and the ready totals. On a small site those totals are most of the space.
 - What the browser sends about a view is 140 bytes of JSON on average. On the busy site humble keeps it in 22, with everything around it.
-- The first run of this comparison took humble 17 s for the 12 months. All answers were right, but the server
-  worked finished days out from their rows instead of adding up their totals. Now a test counts the bytes read.
 
 **On Cloudflare**, 10,000 views a day use 10% of the free plan's 100,000 requests. More in [DATA.md](DATA.md).
 
