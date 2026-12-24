@@ -1,11 +1,11 @@
 //! The program's memory: a small cache of free blocks for every thread, dlmalloc behind it, and the system for big blocks.
 //!
-//! dlmalloc has one lock, and with it alone threads mostly wait for each other. So a thread takes a block from its own
-//! list and puts it back there, without a lock. Only when a list is empty or too long does it go to dlmalloc, for many
-//! blocks at once. A block freed by another thread than the one that took it joins the list of the one that freed it.
+//! dlmalloc needs one lock around it, and with it alone the threads mostly wait for that lock. So a thread takes a block
+//! from its own list and puts it back there, without a lock. Only when a list is empty or too long does it call dlmalloc,
+//! for many blocks at once. A block goes to the list of the thread that frees it, whichever thread allocated it.
 //!
-//! dlmalloc gives back only what is free at the end of its heap, and something small always lies there. A big block is
-//! therefore a mapping of its own: it goes back to the system the moment it is freed.
+//! dlmalloc can return only free memory at the end of its heap, and one small block in use there prevents it. A big
+//! block is therefore a mapping of its own and returns to the system as soon as it is freed.
 use dlmalloc::Dlmalloc;
 use std::alloc::{GlobalAlloc, Layout};
 use std::cell::Cell;
@@ -271,8 +271,8 @@ mod tests {
         static LATE: AtTheEnd = const { AtTheEnd(Cell::new(vec![])) };
     }
 
-    /// Threads take, grow, hand over and free blocks of all kinds, and end again and again. Nobody may write into a block
-    /// of somebody else.
+    /// Threads take, grow, hand over and free blocks of all kinds, and end again and again. No block may be
+    /// overwritten by a thread that does not own it.
     #[test]
     fn many_threads_share_the_memory() {
         let (steps, rounds, most) = if cfg!(miri) { (50, 2, 5000) } else { (4000, 8, 300_000) };

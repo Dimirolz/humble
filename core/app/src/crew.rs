@@ -1,15 +1,15 @@
-//! Work that may be done by several threads at once. The core only says what the pieces are and how many threads are
-//! worth it; whether there are any is the host's business. Without them the pieces are done one after the other.
+//! Work that several threads may do at once. The core says what the pieces are and how many threads they are worth; the
+//! host provides the threads. Without any the pieces are done one after the other.
 use crate::core::{Res, E};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
 
 pub trait Crew: Sync {
-    /// How many threads could be had now, the caller's own among them. The work is cut for that many: one thread alone
-    /// would open the day anew for every slice.
+    /// How many threads are available now, including the caller's. The work is cut for that many: a single thread doing
+    /// all slices of a day would decode the day once per slice.
     fn size(&self) -> usize;
-    /// Calls `work` on this thread and, at the same time, on up to `most - 1` others; comes back when all are done.
-    /// Fewer than `most` is always right.
+    /// Calls `work` on this thread and, at the same time, on up to `most - 1` others; returns when all are done.
+    /// Fewer than `most` is always allowed.
     fn all(&self, most: usize, work: &(dyn Fn() + Sync));
 }
 /// no other threads
@@ -23,8 +23,9 @@ impl Crew for Alone {
     }
 }
 
-/// Does the pieces 0..n. Each thread takes the next free one, again and again, and adds what it finds to a sum of its
-/// own (`new`), so nobody waits for anybody. Returns the sums; who did which piece is chance, so it must not matter.
+/// Does the pieces 0..n. Each thread takes the next piece from a shared counter and adds its result to a sum of its own
+/// (`new`), so the threads do not wait for each other. Returns the sums. Which thread does which piece is not fixed, so
+/// the caller's result must not depend on it.
 pub fn split<S: Send>(crew: &dyn Crew, most: usize, n: usize, new: impl Fn() -> S + Sync, add: impl Fn(usize, &mut S) -> Res<()> + Sync) -> Res<Vec<S>> {
     let next = AtomicUsize::new(0);
     let done: Mutex<(Vec<S>, Option<(usize, E)>)> = Mutex::new((Vec::new(), None));

@@ -50,9 +50,9 @@ pub struct Host {
     gate: Gate,
 }
 
-/// At most one thread per core works on questions, however many are asked: more would only cost memory. A question that
-/// is worth several takes the cores nobody uses at that moment, and none if there are none. Page views come first: each
-/// one being worked on counts as a core in use. One that waits for the disk uses none.
+/// At most one thread per core works on queries, however many are asked: more would only cost memory. A query worth
+/// several threads takes the cores that are free at that moment, if any. Page views have priority: each one being
+/// processed counts as a core in use. One that waits for the disk does not.
 struct Gate {
     free: Arc<Semaphore>,
     views: AtomicUsize,
@@ -85,7 +85,7 @@ impl Crew for Gate {
     fn all(&self, most: usize, work: &(dyn Fn() + Sync)) {
         std::thread::scope(|s| {
             for pass in (1..most).map_while(|_| self.helper()) {
-                // no thread to be had: the others do its part
+                // if no thread can be started, the others do its part
                 let _ = std::thread::Builder::new().name("helper".into()).stack_size(1 << 20).spawn_scoped(s, move || {
                     let _pass = pass;
                     work()
