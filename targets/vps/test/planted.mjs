@@ -72,8 +72,9 @@ for (const [name, f, from, to] of { crash: CRASH, stateless: STATELESS, parallel
   writeFileSync(p, src.replace(from, () => to));
   const core = file === "stateless" || file === "parallel";
   if (!core && file !== "memory") execFileSync("cargo", ["build", "-q", ...(file === "crash" ? ["--features", "faults"] : [])], { cwd: join(dir, "targets/vps"), stdio: ["ignore", "ignore", "inherit"] });
-  const [cmd, args, cwd] = file === "memory" ? ["cargo", ["test", "-q", "alloc::"], join(dir, "targets/vps")] : core ? ["cargo", ["test", "-q", "-p", "hbapp", "--test", file], join(dir, "core")] : [process.execPath, file === "crash" ? [join(here, "crash.mjs"), "power", "full", ...rest] : file === "private" ? [join(here, "private.mjs"), ...rest] : [join(here, "diff.mjs"), "--replay", file, "--quiet", ...rest]];
-  const r = spawnSync(cmd, args, { cwd, env: { ...process.env, HUMBLE_BIN: join(dir, "targets/vps/target/debug/humble") }, encoding: "utf8", timeout: file === "memory" ? 120_000 : undefined });
+  // a mistake in the allocator may hang: `timeout` stops cargo and the test it started, a signal to cargo only cargo
+  const [cmd, args, cwd] = file === "memory" ? ["timeout", ["-k", "5", "120", "cargo", "test", "-q", "alloc::"], join(dir, "targets/vps")] : core ? ["cargo", ["test", "-q", "-p", "hbapp", "--test", file], join(dir, "core")] : [process.execPath, file === "crash" ? [join(here, "crash.mjs"), "power", "full", ...rest] : file === "private" ? [join(here, "private.mjs"), ...rest] : [join(here, "diff.mjs"), "--replay", file, "--quiet", ...rest]];
+  const r = spawnSync(cmd, args, { cwd, env: { ...process.env, HUMBLE_BIN: join(dir, "targets/vps/target/debug/humble") }, encoding: "utf8", });
   writeFileSync(p, src);
   const good = (r.status === 0) === (name === "none");
   ok &&= good;
