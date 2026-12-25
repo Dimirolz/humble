@@ -12,6 +12,8 @@ server.
 
 *Invented numbers.*
 
+See it live: [the dashboard of dimailin.com](https://dimailin.com/_a/), a small real blog.
+
 ## Install
 
 There is no npm package yet, so from a clone. You need Node 22.19+ and a Cloudflare account.
