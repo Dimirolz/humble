@@ -108,6 +108,13 @@ for (const [name, method, path, body, kind, hdr] of R) {
   if (!ok) fail++;
   rows.push({ route: "POST /api/event", kind: "open", none: `${r.status}${ok ? "" : " !!"}`, wrong: "-", owner: "-" });
 }
+// outside the API: 404 for an unknown path whatever the method, with a body or without; 405 for writing to a file
+for (const [method, path, body, want] of [["GET", "/nope", undefined, 404], ["POST", "/nope", undefined, 404], ["POST", "/nope", "x=1", 404], ["PUT", "/nope", "x", 404], ["DELETE", "/nope", undefined, 404], ["OPTIONS", "/nope", undefined, 404], ["POST", "/", "x=1", 405]]) {
+  const r = await call(method, path, body, "");
+  const ok = r.status === want;
+  if (!ok) fail++;
+  rows.push({ route: `${method} ${path}${body ? " with a body" : ""}`, kind: "open", none: `${r.status}${ok ? "" : " !!"}`, wrong: "-", owner: "-" });
+}
 // MCP: initialize answers anyone (no data); tools/call without the key is a tool error `unauthorized`, with it data
 {
   const mcp = (m, tok) => call("POST", "/api/mcp", { jsonrpc: "2.0", id: 1, method: m, params: m === "tools/call" ? { name: "sites", arguments: {} } : { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "access-matrix", version: "1" } } }, tok, { "content-type": "application/json" });

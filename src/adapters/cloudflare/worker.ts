@@ -31,14 +31,16 @@ export interface Env {
 /**
  * A request that reached the Worker but is not an API call. Assets under public/_a/ are normally served
  * before the Worker runs; this covers both layouts: the original path first, then the PREFIX-stripped one.
+ * Any other method than GET and HEAD gets 404, or 405 where there is a file. Its request is not passed on: stripping
+ * PREFIX has used up its body.
  */
 async function assetFallback(env: Env, orig: Request, req: Request): Promise<Response> {
-  const get = (r: Request) => env.ASSETS.fetch(r.method === "GET" || r.method === "HEAD" ? new Request(r.url, { method: r.method, headers: r.headers }) : r);
-  if (orig.url !== req.url) {
-    const r = await get(orig);
-    if (r.status !== 404) return r;
-  }
-  return get(req);
+  const read = req.method === "GET" || req.method === "HEAD";
+  const get = (r: Request) => env.ASSETS.fetch(read ? new Request(r.url, { method: r.method, headers: r.headers }) : new Request(r.url, { method: "HEAD" }));
+  let r = await get(orig);
+  if (r.status === 404 && orig.url !== req.url) r = await get(req);
+  if (read) return r;
+  return r.status === 404 ? new Response("not found", { status: 404, headers: { "content-type": "text/plain" } }) : new Response(null, { status: 405, headers: { allow: "GET, HEAD" } });
 }
 
 export default {
