@@ -13,10 +13,12 @@ Measured with invented traffic on a virtual server with four shared cores. [docs
 | Page views taken in a second, 3 cores | about 11,000 | **about 20,000** |
 | Memory to make a Parquet file of a day with 663,000 events | 1,070 MB | **160 MB** |
 
-- **One core gains too:** a filtered dashboard opens in half the time, 0.15 s instead of 0.29 s. Page views on one core stay about as fast as before.
-- **Its own memory allocator:** 173 lines of Rust that let the threads work almost without waiting for each other.
-- **A live dashboard to click around in:** [dimailin.com](https://dimailin.com/_a/).
-- **Fixed on Cloudflare:** a POST to an unknown path answers 404, not 500.
+- **Parallel queries.** A question is cut into whole days, and an unfinished day into slices of its visitors. Threads take the next piece from an [atomic counter](https://github.com/Dimirolz/humble/blob/v0.7.0/core/app/src/crew.rs) and add to sums of their own. The answer is the same to the byte with any number of threads. A step gets extra threads only for cores that neither page views nor other queries are using.
+- **tokio instead of a thread per connection.** One worker thread per core. A view that waits for `fsync` is a suspended task, not a blocked thread. As before, one `fsync` confirms every view in the site's queue. Queries run on separate threads, never more of them than cores.
+- **An allocator of its own:** [173 lines](https://github.com/Dimirolz/humble/blob/v0.7.0/targets/vps/src/alloc.rs) in front of dlmalloc, the only `unsafe` code in the server itself. Each thread has free lists for 84 sizes, linked through the free blocks, and takes up to 64 blocks per lock. On 3 cores that gave 23,300 page views a second, dlmalloc alone 14,600 ([measured separately](https://github.com/Dimirolz/humble/blob/v0.7.0/docs/ENGINE.md) from the table).
+- **Raw files from one buffer.** The events of a day stay encoded in [one buffer](https://github.com/Dimirolz/humble/blob/v0.7.0/core/app/src/raw.rs) and are decoded 100,000 at a time for Parquet. Before, every field of every event was a `String`.
+- **One core:** a filtered 30-day dashboard takes 0.15 s instead of 0.29 s the first time, because buffers for unpacked columns are reused from day to day and musl's allocator is gone. Page views are about as fast as before.
+- **Also:** on Cloudflare, a POST to an unknown path is a 404, not a 500; the Worker had tried to pass on a request whose body was already used up. And there is a live dashboard to click around in: [dimailin.com](https://dimailin.com/_a/).
 
 The file grew from 4.3 to 4.7 MB, and with three cores fully busy and the dashboard open it takes up to 75 MB of memory instead of about 35. To update, replace the file; your data stays as it is, and 0.6.1 can still read it.
 
@@ -30,7 +32,10 @@ The file grew from 4.3 to 4.7 MB, and with three cores fully busy and the dashbo
 | The same with the dashboard open | about 1,800 | **about 5,500** |
 | Processor time for one view | 0.3 ms | **0.1 ms** |
 
-- **How:** the program stopped doing the same work again for every view. The country list is unpacked once and kept, a view is read once instead of twice, and the list of 760 bots and agents is searched by first letters instead of from end to end.
+- **The country list** is compressed in blocks of 1,024 networks. A block is now [unpacked once and kept](https://github.com/Dimirolz/humble/blob/v0.6.1/targets/vps/src/geo.rs), at most about 6 MB for the countries. Before, it was unpacked for every view.
+- **The 760 patterns for bots and agents** are [indexed by their first two letters](https://github.com/Dimirolz/humble/blob/v0.6.1/core/app/src/traffic.rs), so a user agent is compared with a few of them, not with all.
+- **A view is parsed once.** The server calls the core directly; before, each view went through it twice, as JSON.
+- **Group commit, as before:** views that arrive during an `fsync` share the next one. New: the waiting requests read its result without taking a lock.
 - **Cloudflare gains too:** the Rust core takes in a view in 11 µs instead of 31.
 
 The dashboard itself is as fast as before. With it open under full load, memory peaks at up to 38 MB, before at about 31.
@@ -41,8 +46,9 @@ The dashboard itself is as fast as before. With it open under full load, memory 
 
 - **On Cloudflare:** it fits the free plan. 10,000 views a day use 10% of its daily requests.
 - **On a Linux server:** one file, 4.3 MB for Intel and AMD, 3.8 MB for ARM. No database, no Node, no Docker. It rests at 5 MB of memory and takes about 3,000 page views a second on one core.
-- **A year of 11.7 million events:** the 12-month dashboard in 0.8 s on one core. DuckDB needs 24 s on one core for the same answers, though it can answer any question and humble does part of this work in advance.
-- **About 1,700 simulated crashes**, one at every step on the disk, with a kill, a power cut or a full disk: no confirmed view lost or counted twice.
+- **Storage:** a view is appended to a log and confirmed after `fsync`; views that arrive meanwhile share the next one. Later the log is packed into columns: each value once, rows as bit-packed numbers, then LZ4. A finished day also keeps its totals. [How the engine works](https://github.com/Dimirolz/humble/blob/v0.6.0/docs/ENGINE.md).
+- **A year of 11.7 million events:** the 12-month dashboard in 0.8 s on one core, mostly from those totals. DuckDB needs 24 s on one core for the same answers, though it can answer any question and humble does part of this work in advance.
+- **About 1,700 simulated crashes:** the [test](https://github.com/Dimirolz/humble/blob/v0.6.0/targets/vps/test/crash.mjs) stops the server at every single step it makes on the disk, by a kill, a power cut (what was not synced is gone) or a full disk, and starts it again. No confirmed view was lost or counted twice.
 - **AI agents have a list of their own** and are never counted as readers. Your own agent can ask for the numbers over MCP.
 
 There is no npm package yet, and on Cloudflare no backup outside your account, only an export.
