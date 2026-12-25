@@ -4,32 +4,75 @@ use crate::js::{hex, J};
 use crate::site::{Data, Seg, Site, View, Want, BATCH};
 use crate::time::{add_days, iso_ms, local_midnight, spans, DAY_US};
 use crate::{channels, obj};
-use hbcore::event::{decode, dim, DIM_NAMES, GAP_US};
+use hbcore::event::{decode, dim, Event, DIM_NAMES, GAP_US};
+use std::borrow::Cow;
 use std::collections::HashMap;
+use std::ops::Range;
 
 pub const FORMATS: [(&str, &str); 3] = [("parquet", "application/vnd.apache.parquet"), ("ndjson.gz", "application/gzip"), ("ndjson", "application/x-ndjson; charset=utf-8")];
 const ROWS: usize = 100_000;
 
-struct Ev {
+/// The events of a day. A day may have a million of them, so they stay as they are stored, in one buffer, and are decoded
+/// a few at a time.
+#[derive(Default)]
+struct Events {
+    bytes: Vec<u8>,
+    rows: Vec<Row>,
+}
+struct Row {
     ts: i64,
-    custom: bool,
     visitor: [u8; 16],
-    strs: Vec<String>,
-    session: String,
+    /// when the session began
+    start: i64,
+    at: usize,
+    len: usize,
+}
+struct Ev<'a> {
+    e: Event<'a>,
+    start: i64,
+}
+impl Events {
+    fn add(&mut self, b: &[u8]) -> Res<()> {
+        let e = decode(b).map_err(|_| E::Internal("a stored event cannot be read".into()))?;
+        self.rows.push(Row { ts: e.ts, visitor: e.user, start: 0, at: self.bytes.len(), len: b.len() });
+        self.bytes.extend_from_slice(b);
+        Ok(())
+    }
+    fn len(&self) -> usize {
+        self.rows.len()
+    }
+    fn some(&self, r: Range<usize>) -> impl Iterator<Item = Ev<'_>> {
+        self.rows[r].iter().map(|r| Ev { e: decode(&self.bytes[r.at..r.at + r.len]).expect("it was decoded before"), start: r.start })
+    }
+    fn all(&self) -> impl Iterator<Item = Ev<'_>> {
+        self.some(0..self.len())
+    }
+}
+impl<'a> Ev<'a> {
+    fn text(&self, dim: usize) -> &'a str {
+        std::str::from_utf8(self.e.strs[dim]).unwrap_or_default() // decode() has checked it
+    }
+    fn kind(&self) -> &'static str {
+        if self.e.typ != 0 { "event" } else { "pageview" }
+    }
+    fn visitor(&self) -> String {
+        hex(&self.e.user)
+    }
+    fn session(&self) -> String {
+        hex(&self.e.user[..8]) + &base36(self.start / 1_000_000)
+    }
+    fn channel(&self) -> Option<&'static str> {
+        let (m, h) = (self.text(dim::UTM_MEDIUM), self.text(dim::REF_HOST));
+        if !m.is_empty() { Some(channels::of_medium(m)) } else { (!h.is_empty()).then(|| channels::of_host(h)) }
+    }
 }
 
 /// the events of a local day by time, sessions cut over the whole UTC days it touches
-async fn events(site: &Site<'_>, v: &View, day: &str, tz: &str) -> Res<Vec<Ev>> {
+async fn events(site: &Site<'_>, v: &View, day: &str, tz: &str) -> Res<Events> {
     let (from, to) = (local_midnight(day, tz), local_midnight(&add_days(day, 1), tz));
     let days = utc_days(day, tz);
     let Data { rows, .. } = site.data(v, Want { days: Some(days), ..Want::default() }).await?;
-    let mut all: Vec<Ev> = Vec::new();
-    let mut add = |b: &[u8]| -> Res<()> {
-        let e = decode(b).map_err(|_| E::Internal("a stored event cannot be read".into()))?;
-        let strs = e.strs.iter().map(|s| String::from_utf8_lossy(s).into_owned()).collect();
-        all.push(Ev { ts: e.ts, custom: e.typ != 0, visitor: e.user, strs, session: String::new() });
-        Ok(())
-    };
+    let mut all = Events::default();
     let segs: Vec<&Seg> = rows.iter().flat_map(|r| &r.segs).filter(|g| !g.rollup_only).collect();
     let mut left = &segs[..];
     while !left.is_empty() {
@@ -43,25 +86,23 @@ async fn events(site: &Site<'_>, v: &View, day: &str, tz: &str) -> Res<Vec<Ev>> 
             let mut p = 0;
             while p + 4 <= b.len() {
                 let n = u32::from_le_bytes(b[p..p + 4].try_into().unwrap()) as usize;
-                add(&b[p + 4..p + 4 + n])?;
+                all.add(&b[p + 4..p + 4 + n])?;
                 p += 4 + n;
             }
         }
         left = &left[n..];
     }
     for t in v.tail().iter().filter(|e| (days.0..days.1).contains(&e.day)) {
-        add(t.data())?;
+        all.add(t.data())?;
     }
-    all.sort_by_key(|e| (e.visitor, e.ts));
-    let mut start = 0;
-    for i in 0..all.len() {
-        if i == 0 || all[i - 1].visitor != all[i].visitor || all[i].ts - all[i - 1].ts > GAP_US {
-            start = all[i].ts;
-        }
-        all[i].session = hex(&all[i].visitor[..8]) + &base36(start / 1_000_000);
+    let rows = &mut all.rows;
+    rows.sort_by_key(|e| (e.visitor, e.ts));
+    for i in 0..rows.len() {
+        let same = i > 0 && rows[i - 1].visitor == rows[i].visitor && rows[i].ts - rows[i - 1].ts <= GAP_US;
+        rows[i].start = if same { rows[i - 1].start } else { rows[i].ts };
     }
-    all.retain(|e| (from..to).contains(&e.ts));
-    all.sort_by_key(|e| (e.ts, e.visitor));
+    rows.retain(|e| (from..to).contains(&e.ts));
+    rows.sort_by_key(|e| (e.ts, e.visitor));
     Ok(all)
 }
 /// the UTC days a local day touches, [from, to)
@@ -77,45 +118,39 @@ fn base36(mut n: i64) -> String {
     s.reverse();
     String::from_utf8(s).unwrap()
 }
-fn kind(e: &Ev) -> &'static str {
-    if e.custom { "event" } else { "pageview" }
-}
 
 /// GET /api/v1/export: one event per line
 pub async fn export(site: &Site<'_>, v: &View, day: &str, tz: &str) -> Res<(String, usize)> {
     let evs = events(site, v, day, tz).await?;
     let mut s = String::new();
-    for e in &evs {
-        let mut o = obj! {"t": iso_ms(e.ts.div_euclid(1000)), "ts": e.ts, "type": kind(e), "visitor": hex(&e.visitor)};
-        fields(&mut o, e);
+    for e in evs.all() {
+        let mut o = obj! {"t": iso_ms(e.e.ts.div_euclid(1000)), "ts": e.e.ts, "type": e.kind(), "visitor": e.visitor()};
+        fields(&mut o, &e);
         o.write(&mut s);
         s.push('\n');
     }
     Ok((s, evs.len()))
 }
 fn fields(o: &mut J, e: &Ev) {
-    for (k, v) in DIM_NAMES.iter().zip(&e.strs).filter(|x| !x.1.is_empty()) {
-        o.set(k, v);
+    for (i, k) in DIM_NAMES.iter().enumerate().filter(|x| !e.e.strs[x.0].is_empty()) {
+        o.set(k, e.text(i));
     }
-}
-fn channel(e: &Ev) -> Option<&'static str> {
-    let (m, h) = (&e.strs[dim::UTM_MEDIUM], &e.strs[dim::REF_HOST]);
-    if !m.is_empty() { Some(channels::of_medium(m)) } else { (!h.is_empty()).then(|| channels::of_host(h)) }
 }
 
 /// GET /api/v1/raw/<site>/<day>.<format>: (the file, events in it)
 pub async fn file(site: &Site<'_>, v: &View, day: &str, format: &str, tz: &str) -> Res<(Vec<u8>, usize)> {
     let evs = events(site, v, day, tz).await?;
-    let sp = evs.first().map_or(vec![], |f| spans(tz, f.ts, evs[evs.len() - 1].ts + 1));
+    let sp = evs.rows.first().map_or(vec![], |f| spans(tz, f.ts, evs.rows[evs.len() - 1].ts + 1));
     let local = |us: i64| us + sp.iter().find(|s| us < s.0).or(sp.last()).map_or(0, |s| s.1);
     if format == "parquet" {
         return Ok((parquet(&evs, &local, &obj! {"format": "humble-raw/1", "site": &site.host, "day": day, "tz": tz}.to_string()), evs.len()));
     }
     let iso = |us: i64| format!("{}{:03}", iso_ms(us.div_euclid(1000)).trim_end_matches('Z'), us.rem_euclid(1000));
     let mut s = String::new();
-    for e in &evs {
-        let mut o = obj! {"time": iso(e.ts) + "Z", "local_time": iso(local(e.ts)), "type": kind(e), "visitor": hex(&e.visitor), "session": &e.session}.with_opt("channel", channel(e));
-        fields(&mut o, e);
+    for e in evs.all() {
+        let ts = e.e.ts;
+        let mut o = obj! {"time": iso(ts) + "Z", "local_time": iso(local(ts)), "type": e.kind(), "visitor": e.visitor(), "session": e.session()}.with_opt("channel", e.channel());
+        fields(&mut o, &e);
         o.write(&mut s);
         s.push('\n');
     }
@@ -212,11 +247,12 @@ impl Thrift {
     }
 }
 
-enum Col {
+type Text<'a> = Box<dyn for<'e> Fn(&Ev<'e>) -> Option<Cow<'e, str>> + 'a>;
+enum Col<'a> {
     /// microseconds; true: UTC, false: wall clock
-    Time(bool, Vec<i64>),
+    Time(bool, &'a dyn Fn(i64) -> i64),
     /// strings; true: never null
-    Text(bool, Vec<Option<String>>),
+    Text(bool, Text<'a>),
 }
 const INT64: i64 = 2;
 const BYTES: i64 = 6;
@@ -269,24 +305,24 @@ fn page(o: &mut Vec<u8>, kind: i64, n: usize, enc: i64, raw: &[u8]) -> usize {
     t.b.len() + raw.len()
 }
 
-fn parquet(evs: &[Ev], local: &dyn Fn(i64) -> i64, meta: &str) -> Vec<u8> {
-    let text = |f: &dyn Fn(&Ev) -> String| Col::Text(true, evs.iter().map(|e| Some(f(e))).collect());
+fn parquet(evs: &Events, local: &dyn Fn(i64) -> i64, meta: &str) -> Vec<u8> {
     let mut cols: Vec<(&str, Col)> = vec![
-        ("time", Col::Time(true, evs.iter().map(|e| e.ts).collect())),
-        ("local_time", Col::Time(false, evs.iter().map(|e| local(e.ts)).collect())),
-        ("type", text(&|e| kind(e).into())),
-        ("visitor", text(&|e| hex(&e.visitor))),
-        ("session", text(&|e| e.session.clone())),
-        ("channel", Col::Text(false, evs.iter().map(|e| channel(e).map(String::from)).collect())),
+        ("time", Col::Time(true, &|ts| ts)),
+        ("local_time", Col::Time(false, local)),
+        ("type", Col::Text(true, Box::new(|e| Some(e.kind().into())))),
+        ("visitor", Col::Text(true, Box::new(|e| Some(e.visitor().into())))),
+        ("session", Col::Text(true, Box::new(|e| Some(e.session().into())))),
+        ("channel", Col::Text(false, Box::new(|e| e.channel().map(Cow::from)))),
     ];
     for (i, d) in DIM_NAMES.iter().enumerate() {
-        cols.push((d, Col::Text(false, evs.iter().map(|e| Some(e.strs[i].clone()).filter(|s| !s.is_empty())).collect())));
+        cols.push((d, Col::Text(false, Box::new(move |e| Some(e.text(i)).filter(|s| !s.is_empty()).map(Cow::from)))));
     }
     let mut o = b"PAR1".to_vec();
     let mut groups = Thrift::default();
     let starts: Vec<usize> = (0..evs.len()).step_by(ROWS).collect();
     for &a in &starts {
         let b = evs.len().min(a + ROWS);
+        let group: Vec<Ev> = evs.some(a..b).collect();
         let at = o.len();
         groups.open();
         groups.list(1, 12, cols.len());
@@ -297,15 +333,19 @@ fn parquet(evs: &[Ev], local: &dyn Fn(i64) -> i64, meta: &str) -> Vec<u8> {
             let mut size = 0;
             let mut data_at = o.len();
             match c {
-                Col::Time(_, v) => {
-                    let raw: Vec<u8> = v[a..b].iter().flat_map(|x| x.to_le_bytes()).collect();
+                Col::Time(_, f) => {
+                    let raw: Vec<u8> = group.iter().flat_map(|e| f(e.e.ts).to_le_bytes()).collect();
                     size += page(&mut o, 0, b - a, PLAIN, &raw);
                 }
-                Col::Text(required, v) => {
-                    let (mut dict, mut ids, mut at): (Vec<u8>, Vec<u32>, HashMap<&str, u32>) = (vec![], vec![], HashMap::new());
-                    for s in v[a..b].iter().flatten() {
+                Col::Text(required, f) => {
+                    let (mut dict, mut ids, mut at): (Vec<u8>, Vec<u32>, HashMap<Cow<str>, u32>) = (vec![], vec![], HashMap::new());
+                    let mut some = Vec::with_capacity(group.len());
+                    for e in &group {
+                        let s = f(e);
+                        some.push(s.is_some() as u32);
+                        let Some(s) = s else { continue };
                         let n = at.len() as u32;
-                        ids.push(*at.entry(s).or_insert_with(|| {
+                        ids.push(*at.entry(s).or_insert_with_key(|s| {
                             dict.extend_from_slice(&(s.len() as u32).to_le_bytes());
                             dict.extend_from_slice(s.as_bytes());
                             n
@@ -314,7 +354,7 @@ fn parquet(evs: &[Ev], local: &dyn Fn(i64) -> i64, meta: &str) -> Vec<u8> {
                     let mut raw = Vec::new();
                     if !required {
                         let mut l = Vec::new();
-                        bit_packed(&mut l, v[a..b].iter().map(|s| s.is_some() as u32), 1);
+                        bit_packed(&mut l, some.into_iter(), 1);
                         raw.extend_from_slice(&(l.len() as u32).to_le_bytes());
                         raw.append(&mut l);
                     }
