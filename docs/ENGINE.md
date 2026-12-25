@@ -56,6 +56,10 @@ free when it starts a step.
 - Rust passes the size when it frees a block, so blocks need no header.
 - Blocks of 64 KB and more are mapped directly and go back to the system when they are freed. dlmalloc can only return
   free memory at the end of its heap, and one small block in use there prevents that.
+- What remains: memory once taken for small blocks is reused, but rarely goes back to the system. So the code must not make
+  millions of them at once. A raw file of a whole day keeps its events in one buffer for this reason: a day of 663,000
+  events needs up to 160 MB as Parquet while the file is made, and about 20 MB remain in use after it. The other formats
+  are put together as one text first: up to 400 MB as `ndjson.gz`, 700 MB as `ndjson`, nothing of it remains.
 
 The reason for the cache is that dlmalloc needs one lock around it, and several threads then mostly wait for each other
 (medians of 5 runs, 200 connections):
