@@ -32,6 +32,11 @@ jobs:
         run: |
           v=${GITHUB_REF_NAME#v}
           grep -qx "version = \"${v%%-*}\"" targets/vps/Cargo.toml
+      - name: what is new, from the version's section in CHANGELOG.md
+        run: |
+          v=${GITHUB_REF_NAME#v} v=${v%%-*}
+          awk -v h="## $v" '/^## /{on = $0 == h; next} on && (NF || n) {print; n = 1}' CHANGELOG.md > changes.md
+          grep -q . changes.md || { echo "::error::CHANGELOG.md has no section \"## $v\", or it is empty. Write it, then tag again."; exit 1; }
       - run: npm ci
       - run: npm run build && node targets/vps/gen.mjs
       - run: cargo build --release --locked --target "$ARCH-unknown-linux-musl"
@@ -41,7 +46,7 @@ jobs:
       - run: node targets/vps/test/private.mjs
       - run: node targets/vps/test/format.mjs
       - run: node targets/vps/test/kill9.mjs
-      - run: cp THIRD_PARTY_NOTICES.md out/
+      - run: cp THIRD_PARTY_NOTICES.md changes.md out/
         if: matrix.arch == 'x86_64'
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -66,6 +71,6 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           sha256sum humble-linux-x86_64 humble-linux-aarch64 THIRD_PARTY_NOTICES.md | tee SHA256SUMS
-          printf '%s\n' "humble for your own Linux server, one file: \`humble-linux-x86_64\` for Intel and AMD, \`humble-linux-aarch64\` for ARM." "How to install or update it: [docs/VPS.md](https://github.com/$GH_REPO/blob/$GITHUB_REF_NAME/docs/VPS.md)." "" "The country list inside is IP to Country Lite by [DB-IP](https://db-ip.com), CC BY 4.0. Parts by others: \`THIRD_PARTY_NOTICES.md\`." > ../notes.md
+          { cat changes.md; printf '%s\n' "" "humble for your own Linux server, one file: \`humble-linux-x86_64\` for Intel and AMD, \`humble-linux-aarch64\` for ARM." "How to install or update it: [docs/VPS.md](https://github.com/$GH_REPO/blob/$GITHUB_REF_NAME/docs/VPS.md)." "" "The country list inside is IP to Country Lite by [DB-IP](https://db-ip.com), CC BY 4.0. Parts by others: \`THIRD_PARTY_NOTICES.md\`."; } > ../notes.md
           case $GITHUB_REF_NAME in *-*) pre=--prerelease ;; *) pre=--latest ;; esac
           gh release create "$GITHUB_REF_NAME" --verify-tag $pre --title "humble ${GITHUB_REF_NAME#v}" --notes-file ../notes.md humble-linux-x86_64 humble-linux-aarch64 THIRD_PARTY_NOTICES.md SHA256SUMS

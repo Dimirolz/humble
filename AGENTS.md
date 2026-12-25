@@ -53,7 +53,8 @@ The numbers in `docs/ENGINE.md` come from `bench.mjs` and `duckdb.mjs`; after a 
 `planted.mjs` shows that these tests notice mistakes. Their first lines say how to run them.
 
 **A release** of the Linux files: a fresh country list (`targets/vps/geo/pack.mjs`), the version in `targets/vps/Cargo.toml` and
-`package.json`, then a tag `v<version>`; `.github/workflows/release.yml` does the rest. A tag like `v0.6.0-rc.1` is a trial.
+`package.json`, a section `## <version>` in `CHANGELOG.md`, then a tag `v<version>`; `.github/workflows/release.yml` does the rest
+and puts that section on the release page (without one it stops). A tag like `v0.6.0-rc.1` is a trial.
 
 ## Things that bite
 - Malformed requests must answer 400, never 500 (`BadRequest`, `clientError` in `src/core/http.ts`).
