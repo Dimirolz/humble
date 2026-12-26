@@ -15,6 +15,9 @@ const PLAIN = [
   ["the log kept when its events are packed", "src/adapters/do/storage.ts", 'this.q("DELETE FROM wal WHERE first + n - 1 <= ?", u);', "", "crash"],
   ["the log trimmed before the manifest", "src/core/engine.ts", "    if (!(await this.st.commit(s.version, next, rows)))", "    await this.st.trimLog(pos, nowUs);\n    if (!(await this.st.commit(s.version, next, rows)))", "crash"],
   ["record ids start again when the log is empty", "src/adapters/do/storage.ts", "r[0].first + r[0].n - 1 : 0, logPos)", "r[0].first + r[0].n - 1 : 0, 0)", "crash"],
+  ["a referrer dropped from a list", "core/rules/src/channels.rs", ', "duck.ai",', ",", "rules"],
+  ["of two names of equal length the other wins", "core/rules/src/traffic.rs", ".then(a.0.id.cmp(b.0.id))", ".then(b.0.id.cmp(a.0.id))", "rules"],
+  ["a signature beats a named agent", "core/rules/src/traffic.rs", "filter(|n| n.class == b'A') {", "filter(|n| n.class == b'A' && signature.is_empty()) {", "rules"],
 ];
 const HTTP = [
   ["bots counted once however many", "src/adapters/cloudflare/bots.ts", "(b.c.get(k) ?? 0) + 1", "1", "bots"],

@@ -45,6 +45,11 @@ run `node cli/humble.mjs init --local --dir /tmp/try`.
 sends unusual requests whose answers must be the same on both targets (`test/data/odd.jsonl`), `crash` stops the object at every
 write. `node test/planted.mjs` shows that they notice mistakes. After a change in `core/`: `npm run test:core`, `npm run build:core`, `npm test`.
 
+To add a referrer, put its host into a list in `core/rules/src/channels.rs`. To drop one more kind of bot, add a word of its
+User-Agent to `BOT_NEEDLES` in `core/hbcore/src/ingest.rs`. The names of bots and agents come from a public list: refresh it as
+`third_party/agentcake/README.md` says, don't edit `agents.rs`. Then (needs Rust) `npm run test:core && npm run build:core && npm test`,
+and commit the new `core/hbcore.wasm` with the change. A case in `core/rules/vectors/` keeps it.
+
 After a change in `core/app/`: `cargo test -p hbapp` in `core/` and `node core/app/test/wasm.mjs` (it must build for Wasm
 without a host), then the VPS checks. After a change in `src/core/mcp.ts`: `node core/app/gen.mjs`.
 

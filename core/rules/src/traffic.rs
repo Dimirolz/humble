@@ -53,6 +53,9 @@ pub struct AgentHit {
     pub title: Option<String>,
 }
 
+// Two traffic rules are not here but in hbcore (core/hbcore/src/ingest.rs), which applies them while it reads the hit: the
+// words that make a User-Agent a bot's (BOT_NEEDLES), and that a hit without a screen class came without JavaScript.
+
 /// Sorts one hit of the tracker. An error: it does not count at all (no such site, not the tracker's body).
 /// `signature`: the Signature-Agent header; `bot_network`: the address belongs to a network whose hits are bots.
 /// The salt only changes the visitor's id in `rec`.
