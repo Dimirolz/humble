@@ -51,7 +51,7 @@ of files.
 - Every finished day keeps its totals. A month is 30 small tables added up, not a million rows read again. A
   visitor gets a new id every day, so a month's visitors are a plain sum (someone who comes on three days counts as three).
 - The tests stop it at every single step on the disk, with a kill, a power cut and a full disk (all simulated): about
-  1,700 crashes, no confirmed view lost or counted twice.
+  2,700 crashes, no confirmed view lost or counted twice.
 
 **Against DuckDB 2.0**, a year of 11.7 million invented events, the same answers:
 

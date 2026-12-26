@@ -13,6 +13,7 @@ const dir = process.argv[2], N = +(process.argv[3] ?? 1e6), REPS = +(process.arg
 const D = 86_400_000_000, DAYS = 365, SITE = "bread.example", TZ = "Europe/Berlin", H = { authorization: "Bearer demo-key", "content-type": "application/json" };
 const NOW = Date.UTC(2026, 10, 30, 23) * 1000 - 1; // the last moment of 30 November in Berlin: the year ends with a whole day
 const P = (f) => join(dir, f), secs = (t) => ((performance.now() - t) / 1000).toFixed(1) + " s", median = (a) => [...a].sort((x, y) => x - y)[a.length >> 1];
+// all files; the old ones of a packed day stay for 15 minutes, so run it again later for the size
 const size = (d) => readdirSync(d, { withFileTypes: true }).reduce((n, f) => n + (f.isDirectory() ? size(join(d, f.name)) : statSync(join(d, f.name)).size), 0);
 const mb = (n) => (n / 1e6).toFixed(0) + " MB", hwm = (pid) => +/VmHWM:\s+(\d+)/.exec(readFileSync(`/proc/${pid}/status`, "utf8"))[1] * 1024;
 const cpus = readFileSync("/sys/fs/cgroup/cpuset.cpus.effective", "utf8").trim().split(",").flatMap((r) => { const [a, b = a] = r.split("-").map(Number); return Array.from({ length: b - a + 1 }, (_, i) => a + i); });
@@ -52,7 +53,11 @@ async function fill() {
     if (d % 30 === 0) console.log(`  day ${d}: ${n} events, ${secs(t0)}`);
   }
   await send();
-  for (let more = true; more; ) ({ more } = await (await fetch(`${s.url}/api/compact?force=1&steps=500&now=${NOW + D}`, { method: "POST", headers: H })).json());
+  // packed; then without the salts, as three days later: the days forget the visitors' ids
+  for (const now of [NOW + D, NOW + 5 * D]) {
+    await fetch(`${s.url}/api/test/salts?now=${now}`, { method: "POST", headers: H });
+    for (let more = true; more; ) ({ more } = await (await fetch(`${s.url}/api/compact?force=1&steps=500&now=${now}`, { method: "POST", headers: H })).json());
+  }
   await s.kill("SIGTERM");
   writeFileSync(P("info.json"), JSON.stringify({ events: n, json, fill: secs(t0) }));
 }

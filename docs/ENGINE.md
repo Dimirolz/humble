@@ -79,8 +79,8 @@ The reason for the cache is that dlmalloc needs one lock around it, and several 
 | Memory after 40 minutes at 300 views a second and one quiet minute | 190 MB | 57 MB |
 
 **Crashes.** Files are written completely, synced, then renamed. The list of valid files is replaced as a whole. The tests
-stop the server at every single step it makes on the disk, start it again and compare with what it had confirmed: 498
-times with a kill, 501 with a power cut (all that was not synced is gone), 724 with a full disk. (The number of steps differs a
+stop the server at every single step it makes on the disk, start it again and compare with what it had confirmed: 820
+times with a kill, 820 with a power cut (all that was not synced is gone), 1,093 with a full disk. (The number of steps differs a
 little from run to run.) These losses are made by the
 program itself, not by pulling a plug.
 
@@ -117,7 +117,7 @@ no answer is simply remembered. DuckDB 2.0.1, warm, in one open process.
 | 30 days, one country | 0.15 s | 0.33 s | 0.20 s |
 | 12 months | 0.58 s | 24 s | 5.0 s |
 | Most memory | 88 MB | 740 to 1,010 MB | 750 to 820 MB |
-| On disk | 259 MB | 194 MB | |
+| On disk | 181 MB | 194 MB | |
 
 On four cores humble needs 0.13 s, 0.10 s and 0.32 s for the three questions. The first time a question is asked it takes
 longer: 12 months 1.1 s on one core and 0.5 s on four.
@@ -128,16 +128,17 @@ longer: 12 months 1.1 s on one core and 0.5 s on four.
 | 30 days, one country | 0.01 s | 0.07 s | 0.07 s |
 | 12 months | 0.10 s | 0.16 s | 0.15 s |
 | Most memory | 32 MB | 79 MB | 90 MB |
-| On disk | 6 MB | 2 MB | |
+| On disk | 5 MB | 2 MB | |
 
 - humble answers over HTTP, with all its lists. DuckDB gets the same questions in SQL, except the list of channels, which is
   humble's own summary. Both count visitors per UTC day, so someone who comes on three days is three
   for DuckDB too. If one of the 3,800 compared numbers differs, there are no times.
 - DuckDB got help: its own table in the order of day and visitor, small integers for visitors, enums for texts, and each
   visit's length, first and last page worked out in advance. The SQL was written in three ways; the fastest one counts.
-- Where DuckDB wins: any question nobody thought of before, and disk space. Its table holds only what the dashboard
-  shows; humble also keeps page titles and the ready totals. On a small site those totals are most of the space.
-- What the browser sends about a view is 140 bytes of JSON on average. On the busy site humble keeps it in 22, with everything around it.
+- Where DuckDB wins: any question nobody thought of before, and disk space on a small site. Its table holds only what the
+  dashboard shows; humble also keeps page titles and the ready totals, and there those are most of the space. On the busy site
+  humble needs less, because it drops the visitors' ids after three days. DuckDB's table keeps a number for each visitor.
+- What the browser sends about a view is 140 bytes of JSON on average. On the busy site humble keeps it in 15, with everything around it.
 
 **On Cloudflare**, 10,000 views a day use 10% of the free plan's 100,000 requests. More in [DATA.md](DATA.md).
 
@@ -151,7 +152,7 @@ node targets/vps/test/demo.mjs /tmp/million 1000000 60      # a few minutes
 node targets/vps/test/bench.mjs /tmp/million
 node targets/vps/test/load.mjs --conns 200 --data /tmp/million      # views while the dashboard is open, and where the time goes
 
-DUCKDB=/path/to/duckdb node targets/vps/test/duckdb.mjs /tmp/year 100000      # a minute; 10000000 takes 40
+DUCKDB=/path/to/duckdb node targets/vps/test/duckdb.mjs /tmp/year 100000      # a minute; 10000000 takes 40. The size on disk: run it again 15 minutes later
 ```
 
 The crash tests need their own build; the first lines of `targets/vps/test/crash.mjs` say how.

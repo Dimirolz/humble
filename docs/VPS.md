@@ -96,8 +96,8 @@ Open a page of your blog, then the link from step 2. Your visit is there.
 | The log | `journalctl -u humble` |
 
 **An older version may not read what a newer one wrote.** 0.7.0 refuses the data once 0.8.0 has opened it. The way back is the
-backup from before the update and the older file: set up that file as for an update, then restore as below. Views counted since
-the backup are lost.
+backup from before the update: [restore it](#backup), but run `./humble setup --site blog.example.com --systemd` with the older
+file in place of the last line. Views counted since the backup are lost.
 
 Settings are in `/var/lib/humble/config.json`. The running server reads a changed file within a second; only `listen`
 needs `systemctl restart humble`.

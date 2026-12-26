@@ -4,22 +4,25 @@ Measured with invented traffic on a virtual server with four shared cores. [docs
 
 ## 0.8.0
 
-**On your own server, a finished day now forgets its visitor ids**, about three days after it ends. On a busy site that makes the files about 40% smaller; on a small blog it saves nothing.
+**On your own server, a finished day now forgets its visitor ids**, about three days after it ends. On a busy site that makes the files 30 to 40% smaller; on a small blog it saves nothing.
 
 **There is no way back to 0.7.0 without a backup made before the update.** The storage has a new format, and 0.7.0 refuses to open it. So first:
 
 ```sh
-sudo humble backup /root/humble-0.7.0.tar
+sudo humble backup /root/humble-before-update.tar
 ```
+
+[How to update, and how to go back](https://github.com/Dimirolz/humble/blob/v0.8.0/docs/VPS.md#everyday-things).
 
 | On a server, disk space | 0.7.0 | 0.8.0 |
 | --- | --- | --- |
+| 11.7 million events in a year | 259 MB | **181 MB** |
 | A million events in 60 days | 17.4 MB | **10.8 MB** |
 | 20,000 events in 60 days | 0.83 MB | 0.78 MB |
 | 79 events in 60 days | 0.19 MB | 0.19 MB |
 
 - **Why the ids can go.** An id is a 16-byte hash made with the day's random salt. It only serves to find the same visitor again later that day, and hashes do not compress. Once the salt is deleted, no new view can get one of these ids. That moment decides, not the clock. The day is then [written once more without them](https://github.com/Dimirolz/humble/blob/v0.8.0/core/app/src/site.rs); how many rows belong to each visitor stays, and every number on the dashboard comes from that. The short hashes in the counters of AI agents stay too.
-- **Old days forget as well**, by themselves in the first minutes after the update. 58 days with a million events took 1.7 seconds. The old files stay for 15 more minutes, so for that time the data needs about 60% more space.
+- **Old days forget as well**, by themselves in the first minutes after the update. 58 days with a million events took 1.7 seconds, a year with 13.7 million about 25. The old files stay for 15 more minutes, so for that time the data needs about 60% more space.
 - **Small blogs gain nothing** because a day is a file of its own and takes at least one 4 KB block, with or without ids.
 - **Raw files change once.** When a day forgets its ids, `visitor` and `session` get new values, made up from the position in the day. They still tell visitors, visits and days apart. But a file downloaded before cannot be matched by visitor with one of the same day downloaded after. If a very late view reopens the day, they change again.
 - **The Cloudflare version does not do this yet.** There the salt is deleted after three days, as before, and the hashes stay.
