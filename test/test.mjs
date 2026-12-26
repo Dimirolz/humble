@@ -14,12 +14,11 @@ const nowUs = () => String(Date.now() * 1000);
 const node = (...args) => ({ args });
 const worker = (port, isPublic, args) => ({ port, isPublic, args });
 const SUITES = {
-  traffic: node("test/traffic-test.ts"),
+  rules: node("test/rules-test.ts"),
   agents: node("--experimental-transform-types", "test/agents-test.ts"),
   side: node("test/side-test.ts"),
   titles: node("--experimental-transform-types", "test/titles-test.ts"),
   wake: node("test/wake-test.mjs", join(work, "wake"), "8848"),
-  channels: node("test/channels-check.ts"),
   notes: worker(8841, true, (u) => ["test/notes-test.mjs", u]),
   agent: worker(8842, false, (u) => ["test/agent-test.mjs", u, "test-token"]),
   bots: worker(8843, true, (u) => ["test/bots-http.mjs", u, "a.test", nowUs()]),

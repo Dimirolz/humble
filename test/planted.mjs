@@ -1,7 +1,8 @@
 // Shows that the tests of the Worker notice mistakes: makes a copy with one small bug at a time and runs the suite that
-// has to fail. The same for the VPS binary: targets/vps/test/planted.mjs.
+// has to fail; one in core/ also needs cargo, for a new hbcore.wasm. The same for the VPS binary:
+// targets/vps/test/planted.mjs; the mistakes in core/rules are in both lists.
 //   node test/planted.mjs [part of a name ...]
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { cpSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -14,11 +15,12 @@ const PLAIN = [
   ["the log kept when its events are packed", "src/adapters/do/storage.ts", 'this.q("DELETE FROM wal WHERE first + n - 1 <= ?", u);', "", "crash"],
   ["the log trimmed before the manifest", "src/core/engine.ts", "    if (!(await this.st.commit(s.version, next, rows)))", "    await this.st.trimLog(pos, nowUs);\n    if (!(await this.st.commit(s.version, next, rows)))", "crash"],
   ["record ids start again when the log is empty", "src/adapters/do/storage.ts", "r[0].first + r[0].n - 1 : 0, logPos)", "r[0].first + r[0].n - 1 : 0, 0)", "crash"],
-  ["cloud networks count as people", "src/adapters/cloudflare/bots.ts", 'if (mode === "off" || !asn) return false;', "return false;", "side"],
 ];
 const HTTP = [
   ["bots counted once however many", "src/adapters/cloudflare/bots.ts", "(b.c.get(k) ?? 0) + 1", "1", "bots"],
-  ["a signer called `constructor` loses the hit", "src/core/traffic.ts", "Object.hasOwn(SIGNERS, host)", "host in SIGNERS", "odd"],
+  ["cloud networks count as people", "core/rules/src/networks.rs", "CLOUD.contains(&asn) ||", "", "bots"],
+  ["one referrer in the wrong channel", "core/rules/src/channels.rs", '"news.ycombinator.com", ', "", "recorded"],
+  ["an automated browser counts as a person", "core/rules/src/traffic.rs", "if w & 1 != 0 {", "if w & 4 != 0 {", "recorded"],
   ["the grouping `constructor` is looked up in Object", "src/core/text.ts", "new Map(Object.entries(o))", "({ get: (k: string) => (o as any)[k] }) as any", "odd"],
   ["a note's link rewritten", "src/core/notes.ts", "return s;", "return new URL(s).href;", "odd"],
   ["the previous period one day late", "src/core/v1.ts", "prevFromUs = localMidnight(prevFrom, tz)", "prevFromUs = localMidnight(addDays(prevFrom, 1), tz)", "recorded"],
@@ -30,12 +32,13 @@ async function lane(bugs) {
   bugs = bugs.filter(([name]) => !only.length || only.some((o) => name.includes(o)));
   if (!bugs.length) return;
   const dir = mkdtempSync(join(tmpdir(), "humble-planted-"));
-  for (const d of ["src", "test", "tracker", "public", "core/hbcore.wasm", "targets/vps/test", "package.json", "tsconfig.json", "wrangler.jsonc"]) cpSync(join(root, d), join(dir, d), { recursive: true });
+  for (const d of ["src", "test", "tracker", "public", "core", "targets/vps/test", "package.json", "tsconfig.json", "wrangler.jsonc"]) cpSync(join(root, d), join(dir, d), { recursive: true, filter: (p) => !/\/target(\/|$)/.test(p) });
   symlinkSync(join(root, "node_modules"), join(dir, "node_modules"));
   for (const [name, f, from, to, suite] of bugs) {
     const p = join(dir, f), src = readFileSync(p, "utf8"), t = Date.now();
     if (!src.includes(from)) throw new Error(`${name}: the text to change is not in ${f}`);
     writeFileSync(p, src.replace(from, () => to));
+    if (f.startsWith("core/")) execFileSync(join(dir, "core/build.sh"), { stdio: "inherit" });
     let out = "";
     const code = await new Promise((done) => {
       const c = spawn("timeout", ["-k", "5", "300", process.execPath, join(dir, "test/test.mjs"), suite], { cwd: dir });
@@ -46,6 +49,7 @@ async function lane(bugs) {
     ok &&= good;
     console.log(`${good ? "ok  " : "MISSED"} ${name} (${suite}, ${Math.round((Date.now() - t) / 1000)} s): ${(out.split("\n").slice(1).find((l) => /FAIL|differ|Error/.test(l)) ?? out.trim().split("\n").at(-1)).slice(0, 200)}`);
     writeFileSync(p, src);
+    if (f.startsWith("core/")) cpSync(join(root, "core/hbcore.wasm"), join(dir, "core/hbcore.wasm"));
   }
   rmSync(dir, { recursive: true, force: true });
 }

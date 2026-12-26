@@ -1,6 +1,6 @@
 # AgentCake lists (third-party data)
 
-`src/core/agentlist.ts` is generated from the agent and bot name lists of **AgentCake**
+`core/rules/src/agents.rs` is generated from the agent and bot name lists of **AgentCake**
 (https://github.com/tartini-ai/agent-traffic-analytics), MIT licence, Copyright (c) 2026 Tartini AI: see
 `LICENSE` here. AgentCake's lists merge three MIT-licensed sources, whose notices are kept next to it:
 `botscent.LICENSE.txt`, `posthog.LICENSE.txt` (PostHog's bot list), `ai-robots-txt.LICENSE.txt` (ai.robots.txt).
@@ -13,7 +13,7 @@
 
       git clone https://github.com/tartini-ai/agent-traffic-analytics /tmp/agentcake
       git -C /tmp/agentcake checkout <commit>
-      node scripts/agent-lists.mjs /tmp/agentcake     # rewrites src/core/agentlist.ts and the notices here
-      node test/traffic-test.ts && node --experimental-transform-types test/agents-test.ts
+      node scripts/agent-lists.mjs /tmp/agentcake     # rewrites core/rules/src/agents.rs and the notices here
+      npm run test:core && npm run build:core && npm test
 
   then update the commit above, and say in the change how many names were added or dropped (the generator prints it).

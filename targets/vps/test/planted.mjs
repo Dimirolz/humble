@@ -16,7 +16,9 @@ const BUGS = [
   ["none", "core/app/src/v1.rs", "", ""],
   ["the previous period one day late", "core/app/src/v1.rs", "prev_from_us = local_midnight(&prev_from, tz)", "prev_from_us = local_midnight(&add_days(&prev_from, 1), tz)"],
   ["a clock change ignored", "core/app/src/time.rs", "if us >= to {", "if us > 0 {"],
-  ["one referrer in the wrong channel", "core/app/src/channels.rs", '"news.ycombinator.com", ', ""],
+  ["one referrer in the wrong channel", "core/rules/src/channels.rs", '"news.ycombinator.com", ', ""],
+  ["cloud networks count as people", "core/rules/src/networks.rs", "CLOUD.contains(&asn) ||", ""],
+  ["an automated browser counts as a person", "core/rules/src/traffic.rs", "if w & 1 != 0 {", "if w & 4 != 0 {"],
   ["the last event of the log not read", "core/app/src/site.rs", "self.evs.get_or_init(|| events(&self.recs))", "self.evs.get_or_init(|| { let mut v = events(&self.recs); v.pop(); v })"],
   ["ties in lists sorted the other way", "core/app/src/agentq.rs", "cmp16(&x.key, &y.key)", "cmp16(&y.key, &x.key)"],
   ["a read token may annotate", "core/app/src/keys.rs", 'role == "owner" ||', 'role == "owner" || (role == "read" && grant == "annotate") ||'],
@@ -50,7 +52,7 @@ const PARALLEL = [
 ];
 const PRIVATE = [
   ["none", "core/app/src/api.rs", "", ""],
-  ["the browser's name in a log line", "core/app/src/api.rs", "        let body = J::parse(facts.body).unwrap_or(J::Null);", "        let body = J::parse(facts.body).unwrap_or(J::Null);\n        (self.env.log)(ua);"],
+  ["the browser's name in a log line", "core/app/src/api.rs", "        let (sorted, rec) = match core::sort(", "        (self.env.log)(&String::from_utf8_lossy(facts.ua));\n        let (sorted, rec) = match core::sort("],
   ["the address in the warning", "targets/vps/src/host.rs", "a page view came without", "a page view came through {peer} without"],
   ["the key in a log line", "targets/vps/src/host.rs", "        let trusted = cfg.trusted(peer);", "        let trusted = cfg.trusted(peer);\n        eprintln!(\"{:?}\", req.header(\"authorization\"));"],
   ["the address in the stored view", "targets/vps/src/log.rs", "    o.extend_from_slice(&r.data);", "    o.extend_from_slice(&r.data);\n    o.extend_from_slice(b\"203.0.113.77\");"],

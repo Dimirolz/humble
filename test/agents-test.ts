@@ -10,6 +10,8 @@ import { defaultConfig } from "../src/core/interfaces.ts";
 import { SiteLog, visitorHash } from "../src/adapters/do/sitelog.ts";
 import { parseList, V1Error, localMidnight } from "../src/core/v1.ts";
 import { callTool, type AgentBackend } from "../src/core/mcp.ts";
+import { agentIn } from "./agent-in.ts";
+import { askChannels } from "../src/core/channels.ts";
 import { NodeSql } from "./node-sql.ts";
 
 process.removeAllListeners("warning");
@@ -34,8 +36,10 @@ const sql = new NodeSql();
 const sl = make(sql);
 const UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36";
 const human = (u: string, ip: string, tsMs = nowMs) => sl.ingest({ body: JSON.stringify({ d: SITE, u, s: "desktop" }), ua: UA, ip, country: "NP", city: "" }, tsMs * 1000);
-const agent = (name: string, u: string, ip: string, extra: Record<string, unknown> = {}, tsMs = nowMs, s = sl) =>
-  s.agentIngest({ body: JSON.stringify({ d: SITE, u, s: "desktop", ...extra }), ua: UA + " " + name, ip, country: "US", city: "" }, { agent: name, via: "ua" }, tsMs * 1000);
+const agent = (name: string, u: string, ip: string, extra: Record<string, unknown> = {}, tsMs = nowMs, s = sl) => {
+  const f = { body: JSON.stringify({ d: SITE, u, s: "desktop", ...extra }), ua: UA + " " + name, ip, country: "US", city: "" };
+  return s.agentIngest(f, agentIn(core, f, name, ["page"]), tsMs * 1000);
+};
 const ov = (filters: any[] = [], period: any = "7d", have: string | null = null) => sl.v1(SITE, { kind: "overview", q: { period, filters }, rt: false, have, now: null }, TZ, nowMs * 1000);
 const list = (dim: any, extra: Record<string, unknown> = {}, filters: any[] = []) => sl.v1(SITE, { kind: "list", q: { period: "7d", filters }, dim, limit: 10, search: "", now: null, ...extra } as any, TZ, nowMs * 1000);
 const logRows = () => sql.exec("SELECT count(*) AS c FROM wal").toArray()[0].c as number;
@@ -119,9 +123,9 @@ await agent("chatgpt", "https://blog.example/x", "30.0.0.1", {}, nowMs, s2); // 
 timers.splice(0).forEach((f) => f());
 ok(sql2.exec("SELECT count(*) AS c FROM agent_v").toArray()[0].c === 3, "a known visitor after a wake is not counted twice");
 // bad input
-ok((await s2.agentIngest({ body: "{", ua: UA, ip: "1", country: "", city: "" }, { agent: "chatgpt", via: "ua" }, nowMs * 1000)).ok === false, "bad payload refused");
-ok((await s2.agentIngest({ body: JSON.stringify({ d: SITE, u: "https://blog.example/", s: "desktop" }), ua: UA, ip: "1", country: "", city: "" }, { agent: "Bad Name!", via: "ua" }, nowMs * 1000)).ok === false, "bad agent id refused");
-ok((await s2.agentIngest({ body: JSON.stringify({ d: "other.example", u: "https://other.example/", s: "desktop" }), ua: UA, ip: "1", country: "", city: "" }, { agent: "chatgpt", via: "ua" }, nowMs * 1000)).ok === true, "site check is the Worker's (allow-list null here)");
+const af = { body: JSON.stringify({ d: SITE, u: "https://blog.example/", s: "desktop" }), ua: UA, ip: "1", country: "", city: "" };
+ok((await s2.agentIngest(af, { agent: "chatgpt", via: "ua" } as any, nowMs * 1000)).ok === false, "a hit nobody has read is refused");
+ok((await s2.agentIngest(af, agentIn(core, af, "Bad Name!"), nowMs * 1000)).ok === false, "bad agent id refused");
 // the visitor hash: salted per day, 16 hex chars
 const h1 = await visitorHash("a".repeat(32), SITE, "1.1.1.1", UA), h2 = await visitorHash("b".repeat(32), SITE, "1.1.1.1", UA);
 ok(/^[0-9a-f]{16}$/.test(h1) && h1 !== h2, "visitor hash: 64 bits, salt-dependent");
@@ -148,6 +152,7 @@ ok(nb === 3 && ob.totals.pageviews === 1 && ob.agents.hits === 2 && ob.agents.to
 
 // ---- MCP on top (a backend over this SiteLog)
 const backend: AgentBackend = {
+  channels: askChannels(core),
   sites: [SITE], tz: TZ, nowUs: () => nowMs * 1000, dashboard: () => "https://blog.example/_a/",
   overview: (_s, q, now) => sl.v1(SITE, { kind: "overview", q, rt: false, have: null, now: null }, TZ, now),
   list: (_s, q, dim, limit, search, channel, now, ext) => sl.v1(SITE, { kind: "list", q, dim, limit, search, channel, now: null, ...(ext?.agent ? { agent: ext.agent } : {}) } as any, TZ, now),

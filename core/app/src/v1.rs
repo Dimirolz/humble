@@ -1,7 +1,8 @@
 //! Port of src/core/v1.ts: the dashboard API. A request becomes core queries, their rows become the answer's shape.
 //! The semantics (periods, the clipped previous range, buckets, lists) are described there and in docs/API.md.
-use crate::channels::{self, CHANNELS};
+use crate::channels;
 use crate::js::{cmp16, len16, J};
+use hbrules::channels::CHANNELS;
 use crate::obj;
 use crate::serve::hash64;
 use crate::time::*;

@@ -10,8 +10,9 @@ use crate::site::{drop_rec, Data, Site, View, Want};
 use crate::store::{Io, Job, NewRec};
 use crate::time::{is_date, local_date, local_midnight, valid_tz, DAY_US};
 use crate::notes::{self, Edit};
-use crate::{mcp, obj, raw, traffic, v1};
+use crate::{mcp, obj, raw, v1};
 use hbcore::ingest::Facts;
+use hbrules::traffic::{label, Sorted};
 use std::cell::OnceCell;
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -78,14 +79,16 @@ fn bearer(req: &Req) -> Option<&str> {
 }
 
 /// where the log records of one hit go, or why it does not count
-struct Sorted {
+struct Routed {
     to: Option<(String, Vec<NewRec>)>,
     /// None: a view or an agent's hit
     refused: Option<String>,
+    /// an agent's: who, and how it was recognised
+    agent: Option<(&'static str, &'static str)>,
 }
-impl Sorted {
-    fn no(why: impl Into<String>) -> Sorted {
-        Sorted { to: None, refused: Some(why.into()) }
+impl Routed {
+    fn no(why: impl Into<String>) -> Routed {
+        Routed { to: None, refused: Some(why.into()), agent: None }
     }
 }
 
@@ -252,7 +255,7 @@ impl Ctx<'_> {
             sites: Some(bytes(&self.env.cfg.sites)), keep: bytes(&self.env.cfg.url_params),
         };
         let sig = q.header("signature-agent").unwrap_or("");
-        let mut s = self.sort(&facts, ua, sig, who.bot_network).await?;
+        let mut s = self.route(&facts, sig, who.bot_network).await?;
         if let Some((host, recs)) = s.to {
             // a bot's count may wait for the next write, a person's or an agent's hit not
             if !self.site(&host)?.append(recs, s.refused.is_none()).await && s.refused.is_none() {
@@ -260,51 +263,36 @@ impl Ctx<'_> {
             }
         }
         let mut r = obj! {"ok": s.refused.is_none()}.with_opt("reason", s.refused.clone());
-        if self.env.test && s.refused.is_none() {
-            if let Some((a, via)) = traffic::classify(ua, &J::parse(&q.body).unwrap_or(J::Null), sig) {
-                r = r.with("agent", a).with("class", "agent").with("via", via);
-            }
+        if let (true, None, Some((id, via))) = (self.env.test, s.refused, s.agent) {
+            r = r.with("agent", id).with("class", "agent").with("via", via);
         }
         Ok(json(202, &r))
     }
-    /// Sorts one hit: an AI agent, a bot, or a person.
-    async fn sort(&self, facts: &Facts<'_>, ua: &str, signature: &str, bot: bool) -> Res<Sorted> {
-        let body = J::parse(facts.body).unwrap_or(J::Null);
-        let store = |host: String, r: Res<Vec<NewRec>>| match r {
-            Ok(v) => Ok(Sorted { to: Some((host, v)), refused: None }),
-            Err(E::Bad(e)) => Ok(Sorted::no(e)),
-            Err(e) => {
-                (self.env.log)(&format!("a hit was not stored: {e}"));
-                Ok(Sorted::no("unavailable"))
-            }
-        };
-        if let Some((agent, _)) = traffic::classify(ua, &body, signature) {
-            let probe = Facts { ua: traffic::PARSE_UA.as_bytes(), sites: facts.sites.clone(), keep: facts.keep.clone(), ..*facts };
-            return match core::ingest(&probe) {
-                Ok((b, _)) => {
-                    let host = String::from_utf8_lossy(&b.site).into_owned();
-                    let recs = self.site(&host)?.agent(facts, &body, agent).await;
-                    store(host, recs)
-                }
-                Err(E::Bad(e)) => Ok(Sorted::no(e)),
-                Err(e) => Err(e),
-            };
-        }
-        // bots and unknown sites stop here; the salt only changes the visitor id, which is discarded
-        let (host, built, why) = match core::ingest(facts) {
-            Ok(b) => (String::from_utf8_lossy(&b.0.site).into_owned(), Some(b), None),
-            Err(E::Bad(e)) if e == "Bot" || e == "NoJs" => (body.s("d").to_string(), None, Some(e)),
-            Err(E::Bad(e)) => return Ok(Sorted::no(e)),
+    /// The log records of one hit. The rules say what it is; bots and unknown sites stop here.
+    async fn route(&self, facts: &Facts<'_>, signature: &str, bot_network: bool) -> Res<Routed> {
+        let (sorted, rec) = match core::sort(facts, signature, bot_network) {
+            Ok(s) => s,
+            Err(E::Bad(e)) => return Ok(Routed::no(e)),
             Err(e) => return Err(e),
         };
-        let site = self.site(&host)?;
-        let reason = match &why {
-            Some(e) => Some(traffic::named(if e == "Bot" { "ua" } else { "nojs" }, ua)),
-            None => bot.then(|| "asn".to_string()),
+        let (host, recs, agent) = match sorted {
+            Sorted::Bot { site, reason, why } => {
+                self.site(&site)?;
+                return Ok(Routed { to: Some((site, vec![drop_rec(facts.ts, &reason)])), refused: Some(why.into()), agent: None });
+            }
+            Sorted::Agent(a) => (a.site.clone(), self.site(&a.site)?.agent(facts, &a).await, Some((a.id, a.via))),
+            Sorted::Person(b) => {
+                let host = String::from_utf8_lossy(&b.site).into_owned();
+                (host.clone(), self.site(&host)?.event(facts, b, &rec).await, None)
+            }
         };
-        match (reason, built) {
-            (None, Some((b, rec))) => store(host, site.event(facts, b, &rec).await),
-            (r, _) => Ok(Sorted { to: Some((host, vec![drop_rec(facts.ts, &r.unwrap_or_default())])), refused: Some(why.unwrap_or("Bot".into())) }),
+        match recs {
+            Ok(v) => Ok(Routed { to: Some((host, v)), refused: None, agent }),
+            Err(E::Bad(e)) => Ok(Routed::no(e)),
+            Err(e) => {
+                (self.env.log)(&format!("a hit was not stored: {e}"));
+                Ok(Routed::no("unavailable"))
+            }
         }
     }
 
@@ -502,7 +490,7 @@ impl Ctx<'_> {
                 for it in b.arr().unwrap_or(&[]) {
                     let b = |k: &str| it.s(k).as_bytes();
                     let facts = Facts { body: b("body"), ua: b("ua"), ip: b("ip"), country: b("country"), city: b("city"), ts: it.i("ts"), salt: ZERO_SALT, sites: Some(bytes(&self.env.cfg.sites)), keep: bytes(&self.env.cfg.url_params) };
-                    let s = self.sort(&facts, it.s("ua"), it.s("sig"), false).await?;
+                    let s = self.route(&facts, it.s("sig"), false).await?;
                     if let Some((host, recs)) = s.to.filter(|_| s.refused.is_none()) {
                         n += 1;
                         to.entry(host).or_default().extend(recs);
@@ -666,7 +654,7 @@ struct Agent<'a> {
 }
 fn agent_rows<'a>(s: &'a Side, a: i64, b: i64, path: Option<&str>) -> Vec<Agent<'a>> {
     let v = s.agent_visitors(a, b);
-    let mut l: Vec<Agent> = s.agent_hits(a, b, path).into_iter().map(|(id, (hits, events))| Agent { id, name: traffic::label(id), hits, events, visitors: path.is_none().then(|| v.get(id).copied().unwrap_or(0)) }).collect();
+    let mut l: Vec<Agent> = s.agent_hits(a, b, path).into_iter().map(|(id, (hits, events))| Agent { id, name: label(id).into(), hits, events, visitors: path.is_none().then(|| v.get(id).copied().unwrap_or(0)) }).collect();
     l.sort_by(|x, y| y.hits.cmp(&x.hits).then(y.events.cmp(&x.events)).then(x.id.cmp(y.id)));
     l
 }

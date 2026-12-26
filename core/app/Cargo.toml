@@ -7,6 +7,7 @@ version.workspace = true
 
 [dependencies]
 hbcore = { path = "../hbcore" }
+hbrules = { path = "../rules" }
 # time zones; the rules are compiled in
 jiff = { version = "1.1", default-features = false, features = ["std", "tzdb-bundle-always"] }
 miniz_oxide = { version = "0.8", default-features = false, features = ["with-alloc"] }

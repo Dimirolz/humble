@@ -11,7 +11,8 @@
 //   - initialize, tools/list and ping need no data and no token check against storage.
 import { LIST_DIMS as ALL_LIST_DIMS, AGENT_DIMS, FILTER_DIMS, LINK_DIMS, PERIODS as V1_PERIODS, MAX_DAYS, V1Error, readQuery, addDays, localDate, localMidnight,
   type Dim, type ListDim, type Filter, type ListPage, type Overview, type Period, type Realtime, type Totals, type V1Query } from "./v1.ts";
-import { CHANNELS } from "./channels.ts";
+import { CHANNELS } from "./names.ts";
+import type { AskChannels } from "./channels.ts";
 import type { Query } from "./engine.ts";
 import { offsetMs } from "./tz.ts";
 import { NOTE_TOOLS, NoteError, callNoteTool, type Note, type NoteBackend } from "./notes.ts";
@@ -49,6 +50,8 @@ export interface AgentBackend {
   notes?(site: string): NoteBackend;
   /** raw core queries (export_day, query) answered in one storage request */
   query(site: string, qs: Query[]): Promise<any[][]>;
+  /** the channels of referrer hosts and utm_mediums (query) */
+  channels: AskChannels;
   /** the site's first local date with data (period "all" of query / raw_export) */
   first?(site: string): Promise<string | null>;
   /** the API base the raw day files hang off, e.g. https://blog.example.com/_a (raw_export) */

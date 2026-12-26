@@ -3,7 +3,7 @@
 humble itself is MIT (see LICENSE). It contains or is built from the parts below.
 
 ## AgentCake agent and bot name lists
-Used in: `src/core/agentlist.ts` (data). Source: https://github.com/tartini-ai/agent-traffic-analytics
+Used in: `core/rules/src/agents.rs` (data). Source: https://github.com/tartini-ai/agent-traffic-analytics
 
 ```
 MIT License
@@ -30,7 +30,7 @@ SOFTWARE.
 ```
 
 ## botscent (through AgentCake)
-Used in: `src/core/agentlist.ts` (data). Source: https://github.com/tartini-ai/agent-traffic-analytics
+Used in: `core/rules/src/agents.rs` (data). Source: https://github.com/tartini-ai/agent-traffic-analytics
 
 ```
 MIT License
@@ -57,7 +57,7 @@ SOFTWARE.
 ```
 
 ## PostHog bot list (through AgentCake)
-Used in: `src/core/agentlist.ts` (data). Source: https://github.com/PostHog/posthog
+Used in: `core/rules/src/agents.rs` (data). Source: https://github.com/PostHog/posthog
 
 ```
 Copyright (c) 2020-2026 PostHog Inc.
@@ -88,7 +88,7 @@ SOFTWARE.
 ```
 
 ## ai.robots.txt (through AgentCake)
-Used in: `src/core/agentlist.ts` (data). Source: https://github.com/ai-robots-txt/ai.robots.txt
+Used in: `core/rules/src/agents.rs` (data). Source: https://github.com/ai-robots-txt/ai.robots.txt
 
 ```
 MIT License

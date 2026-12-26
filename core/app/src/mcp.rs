@@ -2,7 +2,7 @@
 //! `tools/list` come from there (gen.mjs).
 use crate::agentq;
 use crate::api::{self, Ctx};
-use crate::channels::CHANNELS;
+use hbrules::channels::CHANNELS;
 use crate::core::{bad_arg, fail, Fail, Res, E};
 use crate::http::Resp;
 use crate::js::{len16, round, round1, strs, trim, J};

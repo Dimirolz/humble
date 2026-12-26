@@ -78,7 +78,16 @@ pub fn write_msg(json: &[u8], bufs: &[&[u8]]) -> Vec<u8> {
 
 /// Runs one op; Err carries the reply too (`{"error":"Name"}`).
 pub fn call(op: u32, req: &[u8]) -> core::result::Result<Vec<u8>, Vec<u8>> {
-    dispatch(op, req).map_err(|e| {
+    reply(dispatch(op, req))
+}
+
+/// the JSON of a request without buffers, for the ops that are not here (core/rules/src/api.rs)
+pub fn request(req: &[u8]) -> Result<&[u8]> {
+    Ok(parse_msg(req)?.json)
+}
+
+pub fn reply(r: Result<Vec<u8>>) -> core::result::Result<Vec<u8>, Vec<u8>> {
+    r.map_err(|e| {
         let mut b = Vec::new();
         b.extend_from_slice(b"{\"error\":\"");
         b.extend_from_slice(e.name().as_bytes());
@@ -120,8 +129,8 @@ fn dispatch(op: u32, req: &[u8]) -> Result<Vec<u8>> {
     }
 }
 
-fn op_ingest(m: &Msg) -> Result<Vec<u8>> {
-    let doc = json::parse(m.json)?;
+/// what the host says about a hit, from an `ingest` request
+pub fn facts<'a>(doc: &'a json::Doc) -> Result<ingest::Facts<'a>> {
     let [body, ua, ip, country, city, ts, salt, sites, keep] = doc.fields(0, ["body", "ua", "ip", "country", "city", "ts", "salt", "sites", "keep"])?;
     let sites = match sites.filter(|&i| !doc.is_null(i)) {
         None => None,
@@ -131,7 +140,7 @@ fn op_ingest(m: &Msg) -> Result<Vec<u8>> {
         None => Vec::new(),
         Some(i) => doc.elems(i)?.into_iter().map(|e| doc.string(e)).collect::<Result<Vec<_>>>()?,
     };
-    let f = ingest::Facts {
+    Ok(ingest::Facts {
         body: doc.str_or(body, b"")?,
         ua: doc.str_or(ua, b"")?,
         ip: doc.str_or(ip, b"")?,
@@ -141,9 +150,12 @@ fn op_ingest(m: &Msg) -> Result<Vec<u8>> {
         salt: doc.str_or(salt, b"")?,
         sites,
         keep,
-    };
+    })
+}
+
+fn op_ingest(m: &Msg) -> Result<Vec<u8>> {
     let mut rec = Vec::new();
-    let b = ingest::build(&f, &mut rec)?;
+    let b = ingest::build(&facts(&json::parse(m.json)?)?, &mut rec)?;
     let mut j = Vec::new();
     j.extend_from_slice(b"{\"site\":");
     json::write_str(&mut j, &b.site);

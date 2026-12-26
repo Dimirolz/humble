@@ -1,72 +1,8 @@
-// Bot filtering, the Cloudflare part. The general rules live in the core (UA needles,
-// no "Mozilla/" prefix, and the tracker-only signal: a hit without the screen class `s` was not sent by the
-// script in a browser). This file adds what only Cloudflare knows for free: the
-// network (request.cf.asn).
-//
-// Drops happen in the Worker, before any DO request, so a bot costs 1 Worker request and nothing else. The
-// counts per reason are batched in the isolate and ride on the site's next accepted event (0 extra requests);
-// a batch that waits too long or grows big is sent alone (1 DO request per batch).
+// Bots are dropped in the Worker, before any DO request, so one costs 1 Worker request and nothing else. Who is a bot is
+// decided in core/rules/src/traffic.rs. Here the counts per reason are batched in the isolate and ride on the site's next
+// accepted event (0 extra requests); a batch that waits too long or grows big is sent alone (1 DO request per batch).
 import type { Drop } from "../do/sitelog.ts";
 import { DROP_SLOT_US } from "../do/storage.ts";
-
-export type AsnMode = "off" | "cloud" | "strict";
-
-/** hyperscaler clouds: where headless browsers run at scale, and where (measured) almost no VPN exits */
-export const CLOUD_ASNS = new Set([
-  16509, 14618, 8987, // Amazon AWS
-  396982, // Google Cloud (not 15169: Google's own network)
-  8075, // Microsoft Azure (also Microsoft's corporate egress, Windows 365: a known small false positive)
-  31898, // Oracle Cloud
-  45102, 37963, // Alibaba Cloud
-  132203, 45090, // Tencent Cloud
-  136907, 55990, // Huawei Cloud
-]);
-/** VPS and dedicated hosting: bots too, but also 40-60% of commercial VPN exits and nearly every
- *  self-hosted VPN (Outline, Amnezia, WireGuard on a VPS). Only with BOT_ASN=strict. */
-export const HOSTING_ASNS = new Set([
-  14061, // DigitalOcean
-  63949, // Akamai/Linode
-  20473, // Vultr
-  24940, 213230, // Hetzner
-  16276, // OVH
-  12876, // Scaleway
-  51167, // Contabo
-  60781, 28753, 16265, 30633, // Leaseweb
-  8560, // IONOS
-  47583, // Hostinger
-  9009, // M247
-  60068, 212238, // Datacamp / CDN77
-  40676, // Psychz
-  8100, // QuadraNet
-  36352, // ColoCrossing
-  54290, // Hostwinds
-  36007, // Kamatera
-  199524, // G-Core Labs
-  49505, // Selectel
-  9123, // Timeweb
-  210644, // Aeza
-  29802, // Hivelocity
-  7979, // Servers.com
-  21859, // Zenlayer
-  62240, // Clouvider
-  35916, // MultaCom
-  46562, // Performive
-]);
-/** relays real people use (iCloud Private Relay, WARP, Google): never a bot by network alone. They must stay out of
- *  CLOUD_ASNS and HOSTING_ASNS (test/side-test.ts checks it), so asnBot needs no runtime check. */
-export const NEVER_ASNS = new Set([13335, 36183, 20940, 16625, 54113, 714, 6185, 15169]);
-
-export function asnMode(v: string | undefined): AsnMode {
-  return v === "off" || v === "strict" ? v : "cloud";
-}
-
-export function asnBot(mode: AsnMode, asn: number): boolean {
-  if (mode === "off" || !asn) return false;
-  return CLOUD_ASNS.has(asn) || (mode === "strict" && HOSTING_ASNS.has(asn));
-}
-
-/** the core's rejection -> the drop reason (null: not a bot, e.g. a bad payload or an unknown site) */
-export const DROP_REASON: Record<string, string> = { Bot: "ua", NoJs: "nojs" };
 
 /** a batch is sent alone after this many drops or this long since its first drop */
 export const DROP_FLUSH_N = 200;

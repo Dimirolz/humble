@@ -2,7 +2,8 @@
 use crate::js::J;
 use crate::obj;
 use hbcore::api;
-use hbcore::ingest::{Built, Facts};
+use hbcore::ingest::Facts;
+use hbrules::traffic::{self, Sorted};
 
 pub mod op {
     pub const PLAN: u32 = 3;
@@ -86,14 +87,10 @@ impl From<hbcore::Error> for E {
     }
 }
 
-/// One hit through hbcore's ingest, called directly: as JSON through `call`, writing and reading the message cost more
-/// than the work. (what it is, the event's record)
-pub fn ingest(f: &Facts) -> Res<(Built, Vec<u8>)> {
+/// What hbrules make of one hit, and a person's event record. A hit that does not count is Bad with the error's name.
+pub fn sort(f: &Facts, signature: &str, bot_network: bool) -> Res<(Sorted, Vec<u8>)> {
     let mut rec = Vec::new();
-    match hbcore::ingest::build(f, &mut rec) {
-        Ok(b) => Ok((b, rec)),
-        Err(e) => Err(E::Bad(e.name().into())),
-    }
+    traffic::sort(f, signature, bot_network, &mut rec).map(|s| (s, rec)).map_err(|e| refused(e.name()))
 }
 
 /// length-prefixed concatenation, the core's framing for event records

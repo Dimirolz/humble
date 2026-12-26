@@ -29,22 +29,19 @@ import { serveQueries, type ServeOpts, type ServeReply } from "../../core/serve.
 import type { Query } from "../../core/engine.ts";
 import { NoteStore } from "./notes.ts";
 import type { Audience } from "../../core/notes.ts";
-import { labelOf, classifyAgent, type AgentHit } from "../../core/traffic.ts";
+import { askChannels } from "../../core/channels.ts";
 import { ranges, rangeOf, agentPath, AGENT_DIMS, V1Error, type Range, type Ranges } from "../../core/v1.ts";
-import { cut } from "../../core/text.ts";
 
 /** bot hits the Worker dropped: [15-minute slot (UTC), reason, count] (src/adapters/cloudflare/bots.ts) */
 export type Drop = [slot: number, reason: string, n: number];
-/** a drop reason: ua, nojs or asn, with a listed bot's id after a slash (src/core/traffic.ts namedReason) */
+/** a drop reason: ua, nojs or asn, with a listed bot's id after a slash (core/rules/src/traffic.rs) */
 const DROP_REASON_RE = /^(ua|nojs|asn)(\/[a-z0-9][a-z0-9._-]{0,63})?$/;
-/** an agent id: a list id or a signal id (src/core/traffic.ts), so the side tables hold a bounded set of names */
+/** an agent id: a list id or a signal id (core/rules/src/traffic.rs), so the side tables hold a bounded set of names */
 const AGENT_ID_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 /** the drop counters kept in memory: the last 40 days (any period the dashboard asks for) */
 const DROP_MEM_SLOTS = 40 * 96;
-/** the neutral User-Agent an agent hit is parsed with (the core's bot rules are for hits that are not agents) */
-export const AGENT_PARSE_UA = "Mozilla/5.0 (agent) Chrome/1.0";
-/** an agent hit as the Worker hands it over (src/core/traffic.ts classified it) */
-export interface AgentIn { agent: string; via: AgentHit["via"] }
+/** an agent hit as the rules sorted it (core/rules/src/traffic.rs): `key` is the stored path of a view, the name of an event */
+export interface AgentIn { site: string; agent: string; via: string; event: boolean; key: string; title?: string }
 /** the agents block of the overview and the agent lists (API v1, docs/API.md "AI agents") */
 export interface AgentRow { key: string; name: string; hits: number; events: number; visitors: number | null }
 export interface AgentPage { key: string; hits: number; agents: number; title?: string }
@@ -272,7 +269,7 @@ export class SiteLog {
     return out;
   }
   // ---------------------------------------------------------------- AI agents
-  // Agent hits never enter the event log (src/core/traffic.ts). Their counters are side rows like the drops:
+  // Agent hits never enter the event log (core/rules/src/traffic.rs). Their counters are side rows like the drops:
   // kept in memory and written with the next group commit, or alone at most once per W ms (rows written per W
   // stay bounded whatever the agent traffic).
   private sideAgents = new Map<string, number>();
@@ -282,38 +279,20 @@ export class SiteLog {
   private lastSideWrite = 0;
   private sideTimer = false;
 
-  /** One agent hit from the Worker: parsed by the core (a neutral UA: the site, the stored path, a title), counted. */
+  /** One agent hit from the Worker, already read by the rules: counted. */
   async agentIngest(f: Facts, a: AgentIn, tsUs?: number, drops?: Drop[]): Promise<{ ok: true; agent: string } | { ok: false; reason: string }> {
     this.acct.requests++;
     this.acct.other_requests++;
     const t0 = this.now();
     const ts = tsUs ?? t0 * 1000;
     if (drops?.length) this.addDrops(drops);
-    if (typeof a?.agent !== "string" || !AGENT_ID_RE.test(a.agent)) return { ok: false, reason: "BadAgent" };
-    let body: any;
-    try {
-      body = JSON.parse(f.body);
-    } catch {
-      return { ok: false, reason: "BadPayload" };
-    }
-    const event = typeof body?.n === "string" && body.n !== "" && body.n !== "pageview";
-    // a pageview gets a title so the core returns the stored path (it reports the path only with a title)
-    const given = typeof body.t === "string" ? body.t : null;
-    const probe = event ? f.body : JSON.stringify({ ...body, t: given && given.trim() ? given : "-" });
+    if (typeof a?.key !== "string" || !AGENT_ID_RE.test(a.agent)) return { ok: false, reason: "BadAgent" };
     const day = Math.floor(ts / DAY_US);
-    let r: any;
-    try {
-      r = this.core.call(OP.ingest, { ...f, body: probe, ua: AGENT_PARSE_UA, ts, salt: await this.salt(day), sites: this.cfg.sites, keep: this.cfg.keepParams ?? null }).json;
-    } catch (e) {
-      if (e instanceof CoreError) return { ok: false, reason: e.message };
-      throw e;
-    }
     const slot = Math.floor(ts / DROP_SLOT_US);
-    const key = event ? cut(String(body.n), 200) : (r.path as string);
-    if (!event && given && given.trim()) this.noteTitle(r.path, r.title);
-    const k = slot + "\u0000" + a.agent + "\u0000" + (event ? 1 : 0) + "\u0000" + key;
+    if (a.title !== undefined) this.noteTitle(a.key, a.title);
+    const k = slot + "\u0000" + a.agent + "\u0000" + (a.event ? 1 : 0) + "\u0000" + a.key;
     this.sideAgents.set(k, (this.sideAgents.get(k) ?? 0) + 1);
-    const h = await visitorHash(await this.salt(day), r.site, f.ip, f.ua);
+    const h = await visitorHash(await this.salt(day), a.site, f.ip, f.ua);
     const vk = day + "|" + a.agent + "|" + h;
     if (!this.agentSeenMem.has(vk)) {
       this.agentSeenMem.add(vk);
@@ -360,12 +339,14 @@ export class SiteLog {
     const by = new Map<string, AgentRow>();
     const row = (id: string) => {
       let x = by.get(id);
-      if (!x) by.set(id, (x = { key: id, name: labelOf(id), hits: 0, events: 0, visitors: path === null ? 0 : null }));
+      if (!x) by.set(id, (x = { key: id, name: id, hits: 0, events: 0, visitors: path === null ? 0 : null }));
       return x;
     };
     for (const h of this.st.agentHits(a, b, path)) row(h.agent)[h.kind === 0 ? "hits" : "events"] += h.n;
     if (path === null) for (const v of this.st.agentVisitors(a, b)) row(v.agent).visitors = v.v;
-    return [...by.values()].sort((x, y) => y.hits - x.hits || y.events - x.events || (x.key < y.key ? -1 : 1));
+    const rows = [...by.values()];
+    if (rows.length) this.core.call(OP.labels, { ids: rows.map((x) => x.key) }).json.labels.forEach((name: string, i: number) => { rows[i].name = name; });
+    return rows.sort((x, y) => y.hits - x.hits || y.events - x.events || (x.key < y.key ? -1 : 1));
   }
   /** paths (kind 0) or event names (kind 1) in slots [a, b), by hits; the first `titled` paths carry their title */
   private agentPages(a: number, b: number, kind: number, agent: string | null, path: string | null, titled: number): AgentPage[] {
@@ -678,7 +659,7 @@ export class SiteLog {
       const rows = r.results.map((x) => x.rows ?? []);
       const q2 = plan.ch?.second(rows);
       const extra = q2 ? (await this.query(site, [q2], {}, true)).results[0].rows ?? [] : null;
-      const page = plan.assembleWith(rows, extra);
+      const page = plan.assembleWith(askChannels(this.core), rows, extra);
       return { ...page, rows: this.titled(req.dim, page.rows), stats: r.stats };
     }
     const plan = planOverview(site, tz, nowUs, req.q, first);
@@ -701,7 +682,7 @@ export class SiteLog {
     const rows = r.results.map((x) => x.rows ?? []);
     const q2 = plan.ch.second(rows);
     const extra = q2 ? (await this.query(site, [q2], {}, true)).results[0].rows ?? [] : null;
-    const ov = plan.assembleWith(rows, extra);
+    const ov = plan.assembleWith(askChannels(this.core), rows, extra);
     for (const d of Object.keys(ov.lists) as (keyof typeof ov.lists)[]) ov.lists[d] = { ...ov.lists[d], rows: this.titled(d, ov.lists[d].rows) };
     return { ...head, ...ov, annotations: this.notes.list(ov.range.from, ov.range.to, aud) };
   }
@@ -773,6 +754,16 @@ export class SiteLog {
     }
   }
 
+  private agentOf(it: Facts & { ts: number; sig?: string }): AgentIn | null {
+    try {
+      const x = this.core.call(OP.sort, { ...it, signature: it.sig ?? "", salt: "00".repeat(16), sites: this.cfg.sites, keep: this.cfg.keepParams ?? null }).json;
+      return x.class === "agent" ? x : null;
+    } catch (e) {
+      if (e instanceof CoreError) return null; // not counted: `parse` below says so
+      throw e;
+    }
+  }
+
   /**
    * Replays tracker requests (test items with their own ts) as if each came alone, in arrival
    * order. Arrival time = max(ts seen so far): the generator delivers some events late, a real Worker
@@ -785,10 +776,10 @@ export class SiteLog {
       await this.runUntil(t);
       this.maybeHibernate(t);
       this.vnow = t;
-      // the Worker's classification (src/core/traffic.ts): an agent goes to the side tables, never to the log
-      const ag = classifyAgent({ ua: it.ua, body: it.body, signature: (it as { sig?: string }).sig ?? null });
+      // what the Worker does: an agent goes to the side tables, never to the log
+      const ag = this.agentOf(it);
       if (ag) {
-        const a = await this.agentIngest(it, { agent: ag.name, via: ag.via }, it.ts);
+        const a = await this.agentIngest(it, ag, it.ts);
         this.addActive(t, t);
         if (a.ok) n++;
         continue;

@@ -80,7 +80,7 @@ interface Agents extends AgentSum { prev: AgentSum; top: AgentRow[]; agents_tota
   event_name, host, channel`; `list` also takes `utm_medium, utm_campaign, utm_term, utm_content, city,
   browser_version, os_version`. All but `channel` are filters too.
   Key `""` means none or unknown (direct traffic, no UTM). It is a valid filter value. `event_name` omits `""`.
-- **Channels** (`src/core/channels.ts`, the one table): Direct, Search, Social, Email, AI assistants, Referral, Paid.
+- **Channels** (`core/rules/src/channels.rs`, the one table): Direct, Search, Social, Email, AI assistants, Referral, Paid.
   A non-empty utm_medium decides (cpc/paid/... Paid, email/newsletter Email, social Social, organic Search, ai AI,
   any other Referral); without one, the referrer host (lists of AI assistants, webmail, search engines, social
   sites; anything else Referral). Direct = visitors − the other channels, at least 0. **Known over-count**: visitors

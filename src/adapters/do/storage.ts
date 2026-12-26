@@ -61,7 +61,7 @@ export const SCHEMA = [
   "CREATE TABLE IF NOT EXISTS titles (path TEXT PRIMARY KEY, title TEXT NOT NULL, v INTEGER NOT NULL) WITHOUT ROWID",
   // the newest v in one row read (an install from before this index gets it on its next wake)
   "CREATE INDEX IF NOT EXISTS titles_v ON titles (v)",
-  // AI agents (src/core/traffic.ts): agent hits never enter the event log. Per 15-minute slot
+  // AI agents (core/rules/src/traffic.rs): agent hits never enter the event log. Per 15-minute slot
   // (UTC), agent id, kind (0 pageview: key = stored path; 1 custom event: key = event name) -> hits
   "CREATE TABLE IF NOT EXISTS agents (slot INTEGER NOT NULL, agent TEXT NOT NULL, kind INTEGER NOT NULL, key TEXT NOT NULL, n INTEGER NOT NULL, PRIMARY KEY (slot, agent, kind, key)) WITHOUT ROWID",
   // distinct agent visitors per UTC day (h = the same daily-salted hash as a human visitor id, cut to 64 bits;

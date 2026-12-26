@@ -7,8 +7,8 @@ Wasm, a SolidJS dashboard, a small tracker and an installer.
 
 ## How a view travels
 1. `tracker/script.js` sends the page address, referrer, screen class and title to `/_a/api/event`.
-2. The Worker (`src/adapters/cloudflare/do.ts`) sorts it: AI agent (`src/core/traffic.ts`), bot (rules in the core, plus
-   cloud networks in `bots.ts`) or person. Bots end here and are only counted.
+2. The Worker (`src/adapters/cloudflare/do.ts`) asks the rules (`core/rules/src/traffic.rs`, one call into the Wasm) what it is: an
+   AI agent, a bot or a person. Bots end here and are only counted (`bots.ts`).
 3. The site's DO (`src/adapters/do/sitelog.ts`) stores it: a group commit into the log (`storage.ts`), at most one row
    written per second. The reply is sent after the write.
 4. The DO's alarm turns the log into compressed columnar segments, one bounded step at a time (`src/core/engine.ts`).
@@ -16,12 +16,15 @@ Wasm, a SolidJS dashboard, a small tracker and an installer.
 
 ## Folders
 - `src/core/`: logic without Cloudflare types. `v1.ts` dashboard API, `engine.ts` compaction and reads, `fx.ts` filtered
-  views, `channels.ts` the one referrer-to-channel table, `notes.ts` chart notes, `mcp.ts` + `agentq.ts` the MCP tools,
+  views, `channels.ts` the channel list, `notes.ts` chart notes, `mcp.ts` + `agentq.ts` the MCP tools,
   `raw.ts` + `export.ts` raw files, `scopes.ts` what each key may do, `http.ts` the access rule.
 - `src/adapters/cloudflare/`: `worker.ts` entry and `Env`, `do.ts` routes and the DO class, `agent.ts` keys and MCP, `notes.ts`.
 - `src/adapters/do/`: the DO's logic and tables. It does not import workerd, so the tests run it on `node:sqlite`.
   `tokens.ts`: key hashes, in the object named `~install` (a name starting with `~` is never a site).
 - `core/`: the Rust core, see `core/README.md`. The built `core/hbcore.wasm` is committed.
+- `core/rules/`: what the product decides, once for all targets, as pure functions: traffic classes, networks, channels, and
+  the only lists of names. The Worker asks it through `hbcore.wasm`, `core/app` directly. A new decision goes here; a target
+  holds no list of names (`scripts/one-source.sh` looks). `vectors/` are its cases, run on both sides.
 - `dashboard/`: SolidJS, built by vite into one `index.html`. All requests go through `src/data/adapter.ts`.
 - `core/app/`: the whole product in Rust without a host, for every target but Cloudflare (`docs/TARGETS.md`): a port of
   `src/core/` and of the logic in `src/adapters/`. A change in the TypeScript behaviour needs the same change there;
@@ -43,7 +46,7 @@ sends unusual requests whose answers must be the same on both targets (`test/dat
 write. `node test/planted.mjs` shows that they notice mistakes. After a change in `core/`: `npm run test:core`, `npm run build:core`, `npm test`.
 
 After a change in `core/app/`: `cargo test -p hbapp` in `core/` and `node core/app/test/wasm.mjs` (it must build for Wasm
-without a host), then the VPS checks. After a change in `src/core/agentlist.ts` or `mcp.ts`: `node core/app/gen.mjs`.
+without a host), then the VPS checks. After a change in `src/core/mcp.ts`: `node core/app/gen.mjs`.
 
 For `targets/vps/`: `npm run build && node targets/vps/gen.mjs`, then there `cargo test` and `cargo build`, then in `test/`:
 `suites.mjs` (the HTTP suites above against it), `diff.mjs` (its answers against the Worker's), `kill9.mjs`,
@@ -62,8 +65,8 @@ and puts that section on the release page (without one it stops). A tag like `v0
 - Malformed requests must answer 400, never 500 (`BadRequest`, `clientError` in `src/core/http.ts`).
 - A new API route needs a key unless it is in `PUBLIC_PATHS`. Add it to `test/access-matrix.mjs`. A public dashboard must never
   expose single events.
-- `src/core/agentlist.ts` and `src/vendor/parquet-writer.js` are generated (`scripts/agent-lists.mjs`,
-  `scripts/vendor-parquet.mjs`). Don't edit them by hand.
+- `core/rules/src/agents.rs`, `src/core/names.ts` and `src/vendor/parquet-writer.js` are generated (`scripts/agent-lists.mjs`,
+  `core/build.sh`, `scripts/vendor-parquet.mjs`). Don't edit them by hand.
 - The Node tests strip types only: no parameter properties or enums in the files they import.
 - `wrangler dev` reloads on every source edit, which resets the Durable Objects.
 - An automated browser counts as an AI agent, not as a view. A test that needs a counted view starts Chrome with

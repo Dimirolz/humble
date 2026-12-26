@@ -250,27 +250,10 @@ macro_rules! obj {
 
 // ---------------------------------------------------------------------------------------------- strings
 
+pub use hbrules::text::{cut16, is_space, trim};
+
 pub fn len16(s: &str) -> usize {
     s.encode_utf16().count()
-}
-/// at most n UTF-16 units (never half a character)
-pub fn cut16(s: &str, n: usize) -> &str {
-    let mut k = 0;
-    for (i, c) in s.char_indices() {
-        k += c.len_utf16();
-        if k > n {
-            return &s[..i];
-        }
-    }
-    s
-}
-/// what JavaScript's trim and \s take for a space: Rust's own idea has U+0085 and lacks U+FEFF
-pub fn is_space(c: char) -> bool {
-    c == '\u{feff}' || c != '\u{85}' && c.is_whitespace()
-}
-/// String.prototype.trim
-pub fn trim(s: &str) -> &str {
-    s.trim_matches(is_space)
 }
 /// JavaScript's string order
 pub fn cmp16(a: &str, b: &str) -> Ordering {

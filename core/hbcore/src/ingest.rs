@@ -415,7 +415,9 @@ pub struct Built {
     pub title: Option<(Vec<u8>, Vec<u8>)>,
 }
 
-/// The built event plus its storage (the event's strings borrow from the facts or from here).
+/// The built event plus its storage (the event's strings borrow from the facts or from here). Not inlined: it has several
+/// callers, and one copy of it is enough for the Wasm module.
+#[inline(never)]
 pub fn build(f: &Facts, out: &mut Vec<u8>) -> Result<Built> {
     let doc = json::parse(f.body).map_err(|_| Error::BadPayload)?;
     let pl = payload(&doc).map_err(|_| Error::BadPayload)?;

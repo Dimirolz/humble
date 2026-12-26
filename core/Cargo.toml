@@ -1,7 +1,7 @@
 # The core in Rust: `hbcore` (no_std + alloc library, all the logic, no unsafe) and `wasm` (the hb_* Wasm
 # ABI shim with a bump allocator). Build: ./build.sh
 [workspace]
-members = ["hbcore", "app", "wasm"]
+members = ["hbcore", "rules", "app", "wasm"]
 resolver = "2"
 
 [workspace.package]
@@ -15,6 +15,10 @@ codegen-units = 1
 panic = "abort"
 strip = true
 debug = 0
+
+# the rules decide a few things per request: small matters more than fast
+[profile.release.package.hbrules]
+opt-level = "s"
 
 # Wasm size build (opt-level z); the speed build is `release`.
 [profile.wasm-z]

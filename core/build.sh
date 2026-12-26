@@ -6,7 +6,7 @@
 # Needs rustup (rust-toolchain.toml pins the version) and wasm-opt (binaryen; falls back to npx binaryen).
 set -e
 cd "$(dirname "$0")"
-if [ "$1" = test ]; then exec cargo test -p hbcore; fi
+if [ "$1" = test ]; then exec cargo test -p hbcore -p hbrules; fi
 VARIANT=${VARIANT:-o3}
 TGT=${CARGO_TARGET_DIR:-target}
 OUT=${OUT:-hbcore.wasm}
@@ -26,3 +26,5 @@ if [ -n "$WASM_OPT" ]; then
 else
   npx -y -p binaryen@132 wasm-opt $OPT $FEAT --strip-debug --strip-producers $TGT/wasm32-unknown-unknown/$PROFILE/hbwasm.wasm -o "$OUT"
 fi
+# the names the Worker's program needs as text
+cargo run -q -p hbrules --example lists channels > ../src/core/names.ts

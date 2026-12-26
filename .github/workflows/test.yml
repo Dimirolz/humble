@@ -32,8 +32,10 @@ jobs:
         with:
           persist-credentials: false
       - run: npm run test:core
-      - name: the committed wasm is what the source builds
-        run: npm run build:core && git diff --exit-code core/hbcore.wasm
+      - name: the committed wasm and names are what the source builds
+        run: npm run build:core && git diff --exit-code core/hbcore.wasm src/core/names.ts
+      - name: every list of names is in one place
+        run: scripts/one-source.sh
   app:
     runs-on: ubuntu-latest
     timeout-minutes: 15

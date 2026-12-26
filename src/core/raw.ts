@@ -9,13 +9,13 @@
 //   time        TIMESTAMP (UTC, µs)          local_time  TIMESTAMP (wall clock in the site's tz, no zone)
 //   type        'pageview' | 'event'          visitor     the day's visitor id (rotates every UTC day: no cross-day joins)
 //   session     visitor + session start: the core's sessions (30 minutes of inactivity end one; never past UTC midnight)
-//   channel     the hit's channel (src/core/channels.ts) when it has a referrer or a utm_medium; null on internal hits
+//   channel     the hit's channel (core/rules/src/channels.rs) when it has a referrer or a utm_medium; null on internal hits
 //   path host ref_host ref_path country city os os_version browser browser_version device
 //   utm_medium utm_source utm_campaign utm_content utm_term event_name props (JSON text)
 import { parquetWriteBuffer } from "../vendor/parquet-writer.js";
 import { EVENT_DIMS, decodeEvent, type RawEvent } from "./export.ts";
 import { Core, OP, unframe } from "./wasm.ts";
-import { channelOfHost, channelOfMedium } from "./channels.ts";
+import { askChannels } from "./channels.ts";
 import { tzSpans } from "./tz.ts";
 import type { DayRow, LogRecord, Storage } from "./interfaces.ts";
 import { DAY_US } from "./interfaces.ts";
@@ -81,10 +81,15 @@ export async function rawEvents(core: Core, st: Storage, site: string, fromUs: n
   const keep = all.map((_, i) => i).filter((i) => all[i].ts >= fromUs && all[i].ts < toUs)
     .sort((a, b) => all[a].ts - all[b].ts || (all[a].visitor < all[b].visitor ? -1 : all[a].visitor > all[b].visitor ? 1 : 0));
   const evs = keep.map((i) => all[i]);
+  // a day has few different referrers and mediums: each is asked once
+  const values = (dim: number) => [...new Set(evs.map((e) => e.strs[dim]).filter(Boolean))];
+  const hosts = values(I_REF_HOST), mediums = values(I_MEDIUM);
+  const of = askChannels(core)(hosts, mediums);
+  const ofHost = new Map(hosts.map((h, i) => [h, of.hosts[i]])), ofMedium = new Map(mediums.map((m, i) => [m, of.mediums[i]]));
   ms.sessions = clock() - t0;
   return { ms,
     evs, session: keep.map((i) => sess[i]),
-    channel: evs.map((e) => (e.strs[I_MEDIUM] ? channelOfMedium(e.strs[I_MEDIUM]) : e.strs[I_REF_HOST] ? channelOfHost(e.strs[I_REF_HOST]) : null)),
+    channel: evs.map((e) => (e.strs[I_MEDIUM] ? ofMedium.get(e.strs[I_MEDIUM])! : e.strs[I_REF_HOST] ? ofHost.get(e.strs[I_REF_HOST])! : null)),
     ident,
   };
 }

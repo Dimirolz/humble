@@ -28,6 +28,7 @@ name = "hbapp"
 version = "0.1.0"
 dependencies = [
  "hbcore",
+ "hbrules",
  "jiff",
  "miniz_oxide",
 ]
@@ -42,10 +43,17 @@ dependencies = [
 ]
 
 [[package]]
-name = "hbwasm"
+name = "hbrules"
 version = "0.1.0"
 dependencies = [
  "hbcore",
+]
+
+[[package]]
+name = "hbwasm"
+version = "0.1.0"
+dependencies = [
+ "hbrules",
 ]
 
 [[package]]

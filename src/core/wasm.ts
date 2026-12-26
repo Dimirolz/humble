@@ -1,6 +1,8 @@
 // The Wasm core behind a single call(op, json, bufs) -> {json, bufs}. Same code in the Worker
 // and in Node (tests).
-export const OP = { ingest: 1, compact: 2, plan: 3, execute: 4, info: 5, events: 6, part: 7, merge: 8, inflate: 9, dayRollup: 10, fxBlock: 11, fxCols: 12, rewrite: 13 } as const;
+export const OP = { ingest: 1, compact: 2, plan: 3, execute: 4, info: 5, events: 6, part: 7, merge: 8, inflate: 9, dayRollup: 10, fxBlock: 11, fxCols: 12, rewrite: 13,
+  // the rules (core/rules/src/api.rs)
+  sort: 20, channels: 21, labels: 22 } as const;
 
 export class CoreError extends Error {}
 

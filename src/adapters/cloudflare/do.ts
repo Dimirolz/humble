@@ -12,9 +12,8 @@ import { parseRange, parseQueryBody, queryBySite, BadRequest, clientError, denie
 import type { Query } from "../../core/engine.ts";
 import type { ServeOpts } from "../../core/serve.ts";
 import type { Config } from "../../core/interfaces.ts";
-import { SiteLog, AGENT_PARSE_UA, type Drop, type AgentIn } from "../do/sitelog.ts";
-import { classifyAgent, namedReason } from "../../core/traffic.ts";
-import { asnBot, asnMode, drops, DROP_REASON } from "./bots.ts";
+import { SiteLog, type Drop, type AgentIn } from "../do/sitelog.ts";
+import { drops } from "./bots.ts";
 import type { Env } from "./worker.ts";
 import { TokenStore, type TokenScope } from "../do/tokens.ts";
 import { NoteError, type Audience, type Writer } from "../../core/notes.ts";
@@ -77,7 +76,7 @@ export class SiteLogDO extends DurableObject<Env> {
     return { ...(await sl.ingest(f, tsUs, ds)), born: this.#born };
   }
 
-  /** an AI agent's hit (src/core/traffic.ts): counted in the side tables, never in the event log */
+  /** an AI agent's hit (core/rules/src/traffic.rs): counted in the side tables, never in the event log */
   async agent(site: string, f: Facts, a: AgentIn, tsUs?: number, ds?: Drop[]) {
     const sl = await this.#log(site);
     return { ...(await sl.agentIngest(f, a, tsUs, ds)), born: this.#born };
@@ -274,15 +273,9 @@ async function siteOf(req: Request, url: URL, cfg: Config): Promise<string> {
 
 const ZERO_SALT = "00".repeat(16);
 
-/** the site of a tracker body the core rejected as a bot ("" when it has none or it is not allowed) */
-function siteOfBody(body: string, sites: string[] | null): string {
-  try {
-    const d = JSON.parse(body)?.d;
-    return typeof d === "string" && d.length <= 300 && (!sites || sites.includes(d)) ? d : "";
-  } catch {
-    return "";
-  }
-}
+/** what the rules say of a hit (core/rules/src/api.rs, op 20) */
+type Hit = (AgentIn & { class: "agent" }) | { class: "bot"; site: string; reason: string; why: string } | { class: "person"; site: string };
+
 const cors = { "access-control-allow-origin": "*", "access-control-allow-headers": "authorization, content-type, range", "access-control-expose-headers": "content-range, x-meter" };
 const json = (v: unknown, status = 200, h: Record<string, string> = {}) => new Response(JSON.stringify(v), { status, headers: { "content-type": "application/json", ...cors, ...h } });
 
@@ -315,46 +308,34 @@ async function routeDo(req: Request, orig: Request, env: Env, ctx: ExecutionCont
       city = h.get("x-test-city") ?? city;
     }
     const facts: Facts = { body, ua: req.headers.get("user-agent") ?? "", ip, country, city };
-    // an AI agent (a named agentic browser or AI product, a Web Bot Auth signer, the tracker's automation
-    // signals) goes to the side tables, never into the event log; it skips the bot rules (agents often run in clouds)
-    const ag = classifyAgent({ ua: facts.ua, body, signature: req.headers.get("signature-agent") });
-    if (ag) {
-      let site = "";
+    // Agent, bot or person: the rules decide, in the one core call a hit makes here (the salt only changes the visitor id,
+    // which is discarded). Bots, agents of unknown sites and unknown sites stop here, no object is woken for them.
+    // The network counts too (BOT_ASN; test mode reads X-Test-ASN, wrangler dev's cf is the dev machine's).
+    const asn = Math.trunc(cfg.testMode ? +(req.headers.get("x-test-asn") ?? 0) : +(cf.asn ?? 0)) || 0;
+    let hit: Hit;
+    try {
+      hit = core.call<Hit>(OP.sort, { ...facts, ts, salt: ZERO_SALT, sites: cfg.sites, keep: cfg.keepParams ?? null, signature: req.headers.get("signature-agent") ?? "", network: env.BOT_ASN ?? "", asn }).json;
+    } catch (e) {
+      if (!(e instanceof CoreError)) throw e;
+      return json({ ok: false, reason: e.message }, 202);
+    }
+    const site = hit.site;
+    if (site.startsWith("~")) return json({ ok: false, reason: "BadSite" }, 202); // never the install object (no drop counters either)
+    if (hit.class === "agent") {
+      // counted in the side tables, never in the event log
       try {
-        site = core.call(OP.ingest, { ...facts, ua: AGENT_PARSE_UA, ts, salt: ZERO_SALT, sites: cfg.sites }).json.site;
-      } catch (e) {
-        if (!(e instanceof CoreError)) throw e;
-        return json({ ok: false, reason: e.message }, 202);
-      }
-      if (site.startsWith("~")) return json({ ok: false, reason: "BadSite" }, 202);
-      try {
-        const r = await stub(site).agent(site, facts, { agent: ag.name, via: ag.via } satisfies AgentIn, cfg.testMode ? ts : undefined, drops.take(site));
-        return json(cfg.testMode ? { ...r, class: "agent", via: ag.via } : { ok: r.ok }, 202, { "x-meter": JSON.stringify({ core_ms: core.coreMs, do_requests: 1 }) });
+        const r = await stub(site).agent(site, facts, hit, cfg.testMode ? ts : undefined, drops.take(site));
+        return json(cfg.testMode ? { ...r, class: "agent", via: hit.via } : { ok: r.ok }, 202, { "x-meter": JSON.stringify({ core_ms: core.coreMs, do_requests: 1 }) });
       } catch (e: any) {
         console.error("agent ingest failed", e?.message ?? e);
         return json({ ok: false, reason: "unavailable" }, 202);
       }
     }
-    // bots and unknown sites stop here (the salt only changes the visitor id, which is discarded)
-    let site = "", reason: string | undefined, why = "Bot";
-    try {
-      site = core.call(OP.ingest, { ...facts, ts, salt: ZERO_SALT, sites: cfg.sites }).json.site;
-      // the network: hyperscaler ASNs (BOT_ASN; test mode reads X-Test-ASN, wrangler dev's cf is the dev machine's)
-      const asn = cfg.testMode ? +(req.headers.get("x-test-asn") ?? 0) : +(cf.asn ?? 0);
-      if (asnBot(asnMode(env.BOT_ASN), asn)) reason = "asn";
-    } catch (e) {
-      if (!(e instanceof CoreError)) throw e;
-      reason = DROP_REASON[e.message];
-      if (!reason) return json({ ok: false, reason: e.message }, 202);
-      why = e.message;
-      site = siteOfBody(body, cfg.sites); // the core checked the site before the bot rules
-    }
-    if (site.startsWith("~")) return json({ ok: false, reason: "BadSite" }, 202); // never the install object (no drop counters either)
     // a dropped bot: counted in this isolate's batch (no DO request now); batches that waited long enough go alone
-    const nowMs = Date.now();
-    if (reason && site) drops.add(site, ts, reason === "asn" ? reason : namedReason(reason, facts.ua), nowMs); // ua/gptbot: a listed bot's name
-    for (const s of drops.due(nowMs)) if (s !== site || reason) ctx.waitUntil(stub(s).drops(s, drops.take(s)!).catch(() => {}));
-    if (reason) return json({ ok: false, reason: why }, 202);
+    const nowMs = Date.now(), bot = hit.class === "bot";
+    if (hit.class === "bot" && site && site.length <= 300) drops.add(site, ts, hit.reason, nowMs);
+    for (const s of drops.due(nowMs)) if (s !== site || bot) ctx.waitUntil(stub(s).drops(s, drops.take(s)!).catch(() => {}));
+    if (hit.class === "bot") return json({ ok: false, reason: hit.why }, 202);
     try {
       const r = await stub(site).ingest(site, facts, cfg.testMode ? ts : undefined, drops.take(site));
       return json(cfg.testMode ? r : { ok: r.ok }, 202, { "x-meter": JSON.stringify({ core_ms: core.coreMs, do_requests: 1 }) });
@@ -366,7 +347,7 @@ async function routeDo(req: Request, orig: Request, env: Env, ctx: ExecutionCont
   }
   if (path === "/api/health") return json({ ok: true, core: core.call(OP.info, {}).json, testMode: cfg.testMode });
 
-  const agent = await handleAgent(req, url, env, cfg); // MCP, tokens, /api/auth (src/adapters/cloudflare/agent.ts)
+  const agent = await handleAgent(req, url, env, cfg, core); // MCP, tokens, /api/auth (src/adapters/cloudflare/agent.ts)
   if (agent) return agent;
   // annotations (src/adapters/cloudflare/notes.ts): their own key check (annotate tokens write, public reads see public notes)
   const notes = await handleNotes(req, url, env, cfg, () => siteOf(req, url, cfg), cfg.testMode && url.searchParams.has("now") ? +url.searchParams.get("now")! : Date.now() * 1000);

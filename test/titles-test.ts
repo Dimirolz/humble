@@ -8,6 +8,7 @@ import { Core } from "../src/core/wasm.ts";
 import { defaultConfig } from "../src/core/interfaces.ts";
 import { SiteLog } from "../src/adapters/do/sitelog.ts";
 import { SCHEMA } from "../src/adapters/do/storage.ts";
+import { agentIn } from "./agent-in.ts";
 import { NodeSql } from "./node-sql.ts";
 
 process.removeAllListeners("warning");
@@ -39,7 +40,7 @@ function open(sql: Sql, site = SITE, flushMs = 0) {
   return {
     sl,
     hit: (p: string, t?: string) => sl.ingest(facts(p, t), nowMs * 1000),
-    agent: (p: string, t?: string) => sl.agentIngest(facts(p, t), { agent: "claude", via: "ua" } as any, nowMs * 1000),
+    agent: (p: string, t?: string) => { const f = facts(p, t); return sl.agentIngest(f, agentIn(core, f, "claude"), nowMs * 1000); },
     flush: () => { nowMs += flushMs; for (const f of timers.splice(0)) f(); },
     ov: (have: string | null = null) => sl.v1(site, { kind: "overview", q: { period: "7d", filters: [] }, rt: true, have, now: null }, "UTC", nowMs * 1000),
     list: (dim: string, search = "", limit = 100) => sl.v1(site, { kind: "list", q: { period: "7d", filters: [] }, dim, limit, search, now: null } as any, "UTC", nowMs * 1000),

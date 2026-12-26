@@ -1,4 +1,4 @@
-//! hbwasm: hbcore as a plain Wasm module (wasm32-unknown-unknown, no wasm-bindgen, no std, no
+//! hbwasm: hbcore and the rules (hbrules) as a plain Wasm module (wasm32-unknown-unknown, no wasm-bindgen, no std, no
 //! imports). The ABI (src/core/wasm.ts is the caller):
 //!
 //!   p = hb_alloc(n)        a request buffer of n bytes (0 if out of memory); the host writes it
@@ -208,11 +208,11 @@ pub extern "C" fn hb_call(op: u32, ptr: u32, len: u32) -> u32 {
     // take the request out, so a trap inside the core leaves no RefCell borrowed
     let req = STATE.0.borrow_mut().req.take();
     let (ok, out) = match &req {
-        Some(r) if r.as_ptr() as u32 == ptr && len as usize <= r.len() => match hbcore::api::call(op, &r[..len as usize]) {
+        Some(r) if r.as_ptr() as u32 == ptr && len as usize <= r.len() => match hbrules::api::call(op, &r[..len as usize]) {
             Ok(o) => (true, o),
             Err(o) => (false, o),
         },
-        _ => (false, hbcore::api::write_msg(b"{\"error\":\"BadMessage\"}", &[])),
+        _ => (false, hbrules::api::write_msg(b"{\"error\":\"BadMessage\"}", &[])),
     };
     let mut s = STATE.0.borrow_mut();
     s.req = req;

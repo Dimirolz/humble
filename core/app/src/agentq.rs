@@ -1,7 +1,7 @@
 //! The MCP tools `query` (any slice) and `raw_export` (the raw files): src/core/agentq.ts.
-use crate::channels::{of_host, of_medium, CHANNELS};
 use crate::core::{bad_arg, fail, Res};
 use crate::js::{cmp16, len16, round, round1, strs, uri, J};
+use hbrules::channels::{of_host, of_medium, CHANNELS};
 use crate::keys::{can, Who};
 use crate::mcp::{range_arg, show};
 use crate::serve::{serve, Ask};

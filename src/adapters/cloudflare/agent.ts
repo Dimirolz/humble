@@ -15,6 +15,8 @@ import { localDate, type ListDim, type V1Query } from "../../core/v1.ts";
 import { parseScope, SCOPES, storedScope, tokenPrefix, type Role, type Scope } from "../../core/scopes.ts";
 import { noteBackend } from "./notes.ts";
 import { cut } from "../../core/text.ts";
+import { askChannels } from "../../core/channels.ts";
+import type { Core } from "../../core/wasm.ts";
 
 export type { Role } from "../../core/scopes.ts";
 export const INSTALL_OBJECT = "~install"; // not a hostname: `~` cannot appear in one
@@ -75,7 +77,7 @@ function randomId(n: number, alphabet: string): string {
   return Array.from(b, (x) => alphabet[x % alphabet.length]).join("");
 }
 
-function backendFor(env: Env, cfg: Config, req: Request, nowUs: () => number, who: Who | null): AgentBackend {
+function backendFor(env: Env, cfg: Config, req: Request, nowUs: () => number, who: Who | null, core: Core): AgentBackend {
   const ns = env.SITELOG!;
   const stub = (site: string) => ns.get(ns.idFromName(site)) as any;
   const run = async (site: string, r: unknown, now: number) => {
@@ -105,19 +107,20 @@ function backendFor(env: Env, cfg: Config, req: Request, nowUs: () => number, wh
       const d = x?.meta?.firstDay;
       return d === null || d === undefined ? null : localDate(d * 86_400_000_000, cfg.tz);
     },
+    channels: askChannels(core),
     apiBase: origin + pre,
   };
 }
 
 /** the agent routes (null: not one of them). Runs before the dashboard API's own auth check. */
-export async function handleAgent(req: Request, url: URL, env: Env, cfg: Config): Promise<Response | null> {
+export async function handleAgent(req: Request, url: URL, env: Env, cfg: Config, core: Core): Promise<Response | null> {
   const path = url.pathname;
   if (path === "/api/mcp") {
     if (!cfg.sites?.length) return err(500, "no_sites", "This install has no SITES configured.", "Run `node ~/humble/cli/humble.mjs add-site <host>`.");
     // test mode: ?now=µs moves the clock, like the v1 API
     const now = cfg.testMode && url.searchParams.has("now") ? () => +url.searchParams.get("now")! : () => Date.now() * 1000;
     let who: Who | null = null;
-    return handleMcp(req, async () => (who = await whoOf(req, env, cfg))?.role ?? null, () => backendFor(env, cfg, req, now, who));
+    return handleMcp(req, async () => (who = await whoOf(req, env, cfg))?.role ?? null, () => backendFor(env, cfg, req, now, who, core));
   }
   if (path === "/api/auth" && req.method === "GET") {
     const role = await roleOf(req, env, cfg);

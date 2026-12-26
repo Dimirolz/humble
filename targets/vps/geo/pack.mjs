@@ -2,12 +2,12 @@
 //   node targets/vps/geo/pack.mjs <dbip-country-lite.csv.gz> <ip2asn-combined.tsv.gz>
 // country.bin: IP to Country Lite by DB-IP (https://db-ip.com, CC BY 4.0)
 // net.bin:     networks of clouds (1) and hosting companies (2), from iptoasn.com (public domain) and the lists of
-//              src/adapters/cloudflare/bots.ts
+//              core/rules/src/networks.rs (needs cargo)
 // Format (src/geo.rs): "hgeo" 1 <value bytes> 0 0, u32 blocks v4, u32 blocks v6, the index (u32 first address, u32 offset;
 // v6: the upper 64 bits), u32 end offset, then blocks: raw deflate of u16 count, varint steps, values. IPv6 is cut at /64.
 import { readFileSync, writeFileSync } from "node:fs";
 import { gunzipSync, deflateRawSync } from "node:zlib";
-import { build } from "esbuild";
+import { execFileSync } from "node:child_process";
 
 const [dbip, asn] = process.argv.slice(2);
 const here = import.meta.dirname;
@@ -77,8 +77,7 @@ const intern = (b) => { const k = b.join(); if (!seen.has(k)) seen.set(k, b); re
 const none = intern([0, 0]);
 pack("country.bin", 2, ...split(lines(dbip).map((l) => { const [a, b, c] = l.split(","); return [a, b, cc(c)]; })).map((r, f) => steps(r, none, f ? 64 : 32)));
 
-const out = await build({ entryPoints: [`${here}/../../../src/adapters/cloudflare/bots.ts`], bundle: true, write: false, format: "esm" });
-const { CLOUD_ASNS, HOSTING_ASNS } = await import("data:text/javascript;base64," + Buffer.from(out.outputFiles[0].contents).toString("base64"));
+const { cloud, hosting } = JSON.parse(execFileSync("cargo", ["run", "-q", "-p", "hbrules", "--example", "lists", "networks"], { cwd: `${here}/../../../core`, encoding: "utf8" }));
 const [n0, n1, n2] = [[0], [1], [2]];
-const nets = lines(asn).map((l) => l.split("\t")).map(([a, b, n]) => [a, b, CLOUD_ASNS.has(+n) ? n1 : HOSTING_ASNS.has(+n) ? n2 : n0]);
+const nets = lines(asn).map((l) => l.split("\t")).map(([a, b, n]) => [a, b, cloud.includes(+n) ? n1 : hosting.includes(+n) ? n2 : n0]);
 pack("net.bin", 1, ...split(nets).map((r, f) => steps(r, n0, f ? 64 : 32)));

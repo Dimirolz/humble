@@ -51,6 +51,7 @@ name = "hbapp"
 version = "0.1.0"
 dependencies = [
  "hbcore",
+ "hbrules",
  "jiff",
  "miniz_oxide",
 ]
@@ -61,6 +62,13 @@ version = "0.1.0"
 dependencies = [
  "hashbrown",
  "lz4_flex",
+]
+
+[[package]]
+name = "hbrules"
+version = "0.1.0"
+dependencies = [
+ "hbcore",
 ]
 
 [[package]]
@@ -75,6 +83,7 @@ version = "0.7.0"
 dependencies = [
  "dlmalloc",
  "hbapp",
+ "hbrules",
  "httparse",
  "jiff",
  "libc",

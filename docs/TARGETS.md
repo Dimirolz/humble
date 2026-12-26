@@ -1,8 +1,9 @@
 # One core, several targets
 
-The product is a core without a host and thin targets around it. The Rust core (`core/app` on top of `core/hbcore`) has
-one target so far, the program for a VPS (`targets/vps`). The Cloudflare version still runs its own TypeScript core
-(`src/`); `targets/vps/test/diff.mjs` keeps the two giving the same answers.
+The product is a core without a host and thin targets around it. The Rust core (`core/app` on top of `core/hbcore` and `core/rules`) has
+one target so far, the program for a VPS (`targets/vps`). The Cloudflare version runs its own TypeScript program
+(`src/`). It shares `core/hbcore` and `core/rules`, so what a hit is and which channel it came from is written once;
+`targets/vps/test/diff.mjs` keeps the rest giving the same answers.
 
 ## What the core does
 Everything that must be the same everywhere: access rules and keys, the dashboard API, MCP, raw files, sorting hits

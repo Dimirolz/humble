@@ -16,7 +16,8 @@
 import type { Query } from "./engine.ts";
 import { offsetMs } from "./tz.ts";
 import { hash64 } from "./serve.ts";
-import { channelRows, CHANNELS, type ChPart } from "./channels.ts";
+import { channelRows, type AskChannels, type ChPart } from "./channels.ts";
+import { CHANNELS } from "./names.ts";
 
 /** the overview's lists (top 10 each); `channel` is built from ref_host + utm_medium (channels.ts) */
 export const DIMS = ["path", "entry_page", "exit_page", "ref_host", "utm_source", "country", "browser", "os", "device", "event_name"] as const;
@@ -195,8 +196,8 @@ const rowOf = (r: any): Row => ({ key: r.key, visitors: r.visitors, pageviews: r
 
 export interface Plan<T> {
   queries: Query[];
-  /** results aligned with queries (rows) */
-  assemble(rows: any[][]): T;
+  /** results aligned with queries (rows); `extra`: those of the channels' second round */
+  assembleWith(ask: AskChannels, rows: any[][], extra: any[] | null): T;
 }
 
 export interface Ranges extends Range { fromUs: number; toUs: number; prevFromUs: number; prevClipUs: number; today: string }
@@ -300,9 +301,9 @@ function channelPlan(base: { site: string; tz: string; filters: any[] }, r: Rang
       : null),
   };
 }
-const channelsOf = (cp: ChannelPlan, rows: any[][], extra: any[] | null) => channelRows(totalsOf(rows[cp.totalsAt][0]), extra ?? rows[cp.hostAt], rows[cp.mediumAt]);
+const channelsOf = (ask: AskChannels, cp: ChannelPlan, rows: any[][], extra: any[] | null) => channelRows(ask, totalsOf(rows[cp.totalsAt][0]), extra ?? rows[cp.hostAt], rows[cp.mediumAt]);
 
-export type OvPlan = Plan<Overview> & { r: Ranges; ch: ChannelPlan; assembleWith(rows: any[][], extra: any[] | null): Overview };
+export type OvPlan = Plan<Overview> & { r: Ranges; ch: ChannelPlan };
 
 export function planOverview(site: string, tz: string, nowUs: number, q: V1Query, first: string | null = null): OvPlan {
   const r = ranges(q, tz, nowUs, first);
@@ -319,11 +320,11 @@ export function planOverview(site: string, tz: string, nowUs: number, q: V1Query
   ];
   const ch = channelPlan(base, r, 4 + DIMS.indexOf("ref_host"), 4 + listDims.length - 1, 0);
   const offs = bucketOffsets(r.from, r.days, r.granularity);
-  const assembleWith = (rows: any[][], extra: any[] | null): Overview => {
+  const assembleWith = (ask: AskChannels, rows: any[][], extra: any[] | null): Overview => {
     const lists = {} as Record<OvDim, ListPage>;
     DIMS.forEach((d, i) => (lists[d] = page(d, rows[4 + i], TOP)));
     lists.host = page("host", rows[4 + DIMS.length], TOP);
-    lists.channel = page("channel", channelsOf(ch, rows, extra).rows, TOP);
+    lists.channel = page("channel", channelsOf(ask, ch, rows, extra).rows, TOP);
     return {
       range: rangeOf(r),
       totals: totalsOf(rows[0][0]),
@@ -333,7 +334,7 @@ export function planOverview(site: string, tz: string, nowUs: number, q: V1Query
       lists,
     };
   };
-  return { r, queries, ch, assembleWith, assemble: (rows) => assembleWith(rows, null) };
+  return { r, queries, ch, assembleWith };
 }
 
 /** the URL in a link event's props ({"url": ...}); other shapes are shown raw */
@@ -346,7 +347,7 @@ function urlOf(props: string): string {
   }
 }
 
-export type ListPlan = Plan<ListPage> & { ch: ChannelPlan | null; assembleWith(rows: any[][], extra: any[] | null): ListPage };
+export type ListPlan = Plan<ListPage> & { ch: ChannelPlan | null };
 
 export function planList(site: string, tz: string, nowUs: number, x: ListReq, first: string | null = null): ListPlan {
   const r = ranges(x.q, tz, nowUs, first);
@@ -355,7 +356,7 @@ export function planList(site: string, tz: string, nowUs: number, x: ListReq, fi
   if (Object.hasOwn(LINK_DIMS, x.dim)) {
     const name = LINK_DIMS[x.dim as LinkDim];
     const q: Query = { ...base, filters: [...base.filters, { dim: "event_name", op: "eq", values: [name] }], id: "list:" + x.dim, from: r.fromUs, to: r.toUs, group_by: "props", order_by: "events", limit: 0 };
-    const assembleWith = (rows: any[][]): ListPage => {
+    const assembleWith = (_: AskChannels, rows: any[][]): ListPage => {
       // one row per URL (props with other keys or another order would be separate rows of one URL)
       const by = new Map<string, Row>();
       for (const row of rows[0]) {
@@ -371,19 +372,19 @@ export function planList(site: string, tz: string, nowUs: number, x: ListReq, fi
       const rs = s ? all.filter((v) => v.key.toLowerCase().includes(s)) : all;
       return { rows: rs.slice(0, x.limit), total: rs.length, range: rangeOf(r) };
     };
-    return { ch: null, queries: [q], assembleWith, assemble(rows) { return assembleWith(rows); } };
+    return { ch: null, queries: [q], assembleWith };
   }
   if (x.dim !== "channel") {
     const dim = x.dim as Dim;
-    return { ch: null, queries: [one(dim)], assembleWith: (rows) => ({ ...page(dim, rows[0], x.limit, x.search), range: rangeOf(r) }), assemble(rows) { return this.assembleWith(rows, null); } };
+    return { ch: null, queries: [one(dim)], assembleWith: (_, rows) => ({ ...page(dim, rows[0], x.limit, x.search), range: rangeOf(r) }) };
   }
   const ch = channelPlan(base, r, 1, 2, 0);
-  const assembleWith = (rows: any[][], extra: any[] | null): ListPage => {
-    const c = channelsOf(ch, rows, extra);
+  const assembleWith = (ask: AskChannels, rows: any[][], extra: any[] | null): ListPage => {
+    const c = channelsOf(ask, ch, rows, extra);
     const rs: (Row | ChPart)[] = x.channel ? (c.parts.get(x.channel as any) ?? []) : c.rows;
     return { ...page("channel", rs, x.limit, x.search), range: rangeOf(r) };
   };
-  return { ch, queries: [{ ...base, id: "totals", from: r.fromUs, to: r.toUs }, one("ref_host"), one("utm_medium")], assembleWith, assemble: (rows) => assembleWith(rows, null) };
+  return { ch, queries: [{ ...base, id: "totals", from: r.fromUs, to: r.toUs }, one("ref_host"), one("utm_medium")], assembleWith };
 }
 
 export const realtimeOf = (rt: { totals: any; pages: any[] }): Realtime => ({ visitors: rt.totals?.visitors ?? 0, pages: rt.pages.map(rowOf) });

@@ -1,14 +1,14 @@
 // Ingest checks on the DO's logic over node:sqlite: page titles (side table, written only
 // on change, in the v1 rows and the etag), bot drop counters (batched rows, 15-minute slots, the overview's
 // `dropped` rider, kept across a wake), the core's bot reasons (Bot, NoJs), URL hygiene with an allow-list,
-// the outbound/download link lists, and the Cloudflare ASN rule and isolate batch (bots.ts).
+// the outbound/download link lists, and the isolate's batch of bot hits (bots.ts).
 //   node test/side-test.ts [--wasm core.wasm]     exit 0 = all checks pass
 import { readFileSync } from "node:fs";
 import { Core, OP, CoreError } from "../src/core/wasm.ts";
 import { defaultConfig } from "../src/core/interfaces.ts";
 import { SiteLog } from "../src/adapters/do/sitelog.ts";
 import { localMidnight } from "../src/core/v1.ts";
-import { asnBot, asnMode, DropBatch, DROP_FLUSH_N, NEVER_ASNS, CLOUD_ASNS, HOSTING_ASNS } from "../src/adapters/cloudflare/bots.ts";
+import { DropBatch, DROP_FLUSH_N } from "../src/adapters/cloudflare/bots.ts";
 import { NodeSql } from "./node-sql.ts";
 
 process.removeAllListeners("warning");
@@ -110,11 +110,7 @@ const dl = await lk("download");
 ok(dl.total === 1 && dl.rows[0].key === "https://blog.example/a.pdf", "download list", dl);
 ok((await lk("outbound", "NEWS")).total === 1, "link search");
 
-// ---- Cloudflare: the ASN rule and the isolate's batch
-ok(asnMode(undefined) === "cloud" && asnMode("strict") === "strict" && asnMode("bogus") === "cloud", "BOT_ASN default cloud");
-ok(asnBot("cloud", 16509) && asnBot("cloud", 396982) && !asnBot("cloud", 24940) && !asnBot("cloud", 0), "cloud: hyperscalers only");
-ok([...NEVER_ASNS].every((a) => !CLOUD_ASNS.has(a) && !HOSTING_ASNS.has(a)), "never-drop relays are in no drop list");
-ok(asnBot("strict", 24940) && asnBot("strict", 9009) && !asnBot("strict", 13335) && !asnBot("strict", 36183) && !asnBot("off", 16509), "strict: + hosting, never relays");
+// ---- Cloudflare: the isolate's batch
 const b = new DropBatch();
 b.add("a", 900_000_000 * 10 + 5, "ua", 0);
 b.add("a", 900_000_000 * 10 + 9, "ua", 0);

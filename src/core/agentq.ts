@@ -4,7 +4,7 @@
 //   - `raw_export`: the escape hatch, download URLs of the raw day files (src/core/raw.ts) and a ready DuckDB script.
 // Platform-neutral like mcp.ts: the host supplies an AgentBackend.
 import { FILTER_DIMS, MAX_DAYS, addDays, bucketOffsets, dayDiff, ranges } from "./v1.ts";
-import { CHANNELS, channelOfHost, channelOfMedium, type Channel } from "./channels.ts";
+import { CHANNELS, type Channel } from "./names.ts";
 import type { Query } from "./engine.ts";
 import { duckSnippet, duckUrls, rawPath, RAW_FORMATS, type RawFormat } from "./raw.ts";
 import type { AgentBackend, ToolErrorT, Args, RangeArgFn } from "./mcp.ts";
@@ -147,9 +147,9 @@ function metricsOut(r: Omit<R, "key">, ms: Metric[]) {
 const sortVal = (r: R, m: Metric) => (m === "bounce_rate" ? (r.sessions ? r.bounces / r.sessions : -1) : m === "avg_visit_s" ? (r.sessions ? r.duration_us / r.sessions : -1) : r[m]);
 
 /** a channel set -> the hits it matches: [hits without utm_medium from these hosts], [hits with these utm_mediums] */
-function channelParts(chs: string[], hosts: string[], mediums: string[]) {
+function channelParts(chs: string[], hosts: string[], mediums: string[], of: { hosts: Channel[]; mediums: Channel[] }) {
   const set = new Set(chs);
-  return { hosts: hosts.filter((h) => h && set.has(channelOfHost(h))), mediums: mediums.filter((m) => m && set.has(channelOfMedium(m))) };
+  return { hosts: hosts.filter((h, i) => h && set.has(of.hosts[i])), mediums: mediums.filter((m, i) => m && set.has(of.mediums[i])) };
 }
 /** core filter sets (OR-ed by the caller: summed) for a channel set; [] = matches nothing */
 function channelFilterSets(p: { hosts: string[]; mediums: string[] }) {
@@ -187,12 +187,13 @@ export async function runQueryTool(site: string, a: Args, b: AgentBackend, now: 
     hosts = h.map((x: any) => x.key);
     mediums = m.map((x: any) => x.key);
   }
+  const of = b.channels(hosts, mediums);
   // user filters -> core filter sets (a channel filter may need two sets: summed, an upper bound for visitors)
   let sets: { dim: string; op: string; values: string[] }[][] = [[]];
   let empty = false;
   for (const f of filters) {
     if (f.dim !== "channel") { sets = sets.map((s) => [...s, { dim: f.dim, op: f.op, values: f.values }]); continue; }
-    const cs = channelFilterSets(channelParts(f.values, hosts, mediums));
+    const cs = channelFilterSets(channelParts(f.values, hosts, mediums, of));
     if (!cs.length) empty = true;
     if (cs.length > 1) notes.push("This channel is reached both by referrer and by utm_medium; the two parts are added, so a visitor who came both ways counts twice.");
     sets = sets.flatMap((s) => cs.map((c) => [...s, ...c]));
@@ -211,7 +212,7 @@ export async function runQueryTool(site: string, a: Args, b: AgentBackend, now: 
   if (group === "channel" && !empty) {
     for (const c of CHANNELS) {
       if (c === "Direct") continue;
-      const cs = channelFilterSets(channelParts([c], hosts, mediums));
+      const cs = channelFilterSets(channelParts([c], hosts, mediums, of));
       if (!cs.length) continue;
       chList.push(c);
       sets.forEach((s, i) => cs.forEach((x, j) => qs.push(qOf(`ch:${c}:${i}:${j}`, [...s, ...x]))));

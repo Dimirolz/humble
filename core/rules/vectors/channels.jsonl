@@ -1,0 +1,59 @@
+{"about":"referrer ","req":{"hosts":[""]},"res":{"hosts":["Direct"],"mediums":[]}}
+{"about":"referrer www.google.com","req":{"hosts":["www.google.com"]},"res":{"hosts":["Search"],"mediums":[]}}
+{"about":"referrer google.co.uk","req":{"hosts":["google.co.uk"]},"res":{"hosts":["Search"],"mediums":[]}}
+{"about":"referrer yandex.ru","req":{"hosts":["yandex.ru"]},"res":{"hosts":["Search"],"mediums":[]}}
+{"about":"referrer duckduckgo.com","req":{"hosts":["duckduckgo.com"]},"res":{"hosts":["Search"],"mediums":[]}}
+{"about":"referrer bing.com","req":{"hosts":["bing.com"]},"res":{"hosts":["Search"],"mediums":[]}}
+{"about":"referrer search.brave.com","req":{"hosts":["search.brave.com"]},"res":{"hosts":["Search"],"mediums":[]}}
+{"about":"referrer gemini.google.com","req":{"hosts":["gemini.google.com"]},"res":{"hosts":["AI assistants"],"mediums":[]}}
+{"about":"referrer chatgpt.com","req":{"hosts":["chatgpt.com"]},"res":{"hosts":["AI assistants"],"mediums":[]}}
+{"about":"referrer www.perplexity.ai","req":{"hosts":["www.perplexity.ai"]},"res":{"hosts":["AI assistants"],"mediums":[]}}
+{"about":"referrer claude.ai","req":{"hosts":["claude.ai"]},"res":{"hosts":["AI assistants"],"mediums":[]}}
+{"about":"referrer copilot.microsoft.com","req":{"hosts":["copilot.microsoft.com"]},"res":{"hosts":["AI assistants"],"mediums":[]}}
+{"about":"referrer mail.google.com","req":{"hosts":["mail.google.com"]},"res":{"hosts":["Email"],"mediums":[]}}
+{"about":"referrer outlook.live.com","req":{"hosts":["outlook.live.com"]},"res":{"hosts":["Email"],"mediums":[]}}
+{"about":"referrer webmail.example.org","req":{"hosts":["webmail.example.org"]},"res":{"hosts":["Email"],"mediums":[]}}
+{"about":"referrer t.co","req":{"hosts":["t.co"]},"res":{"hosts":["Social"],"mediums":[]}}
+{"about":"referrer m.facebook.com","req":{"hosts":["m.facebook.com"]},"res":{"hosts":["Social"],"mediums":[]}}
+{"about":"referrer l.facebook.com","req":{"hosts":["l.facebook.com"]},"res":{"hosts":["Social"],"mediums":[]}}
+{"about":"referrer old.reddit.com","req":{"hosts":["old.reddit.com"]},"res":{"hosts":["Social"],"mediums":[]}}
+{"about":"referrer news.ycombinator.com","req":{"hosts":["news.ycombinator.com"]},"res":{"hosts":["Social"],"mediums":[]}}
+{"about":"referrer www.linkedin.com","req":{"hosts":["www.linkedin.com"]},"res":{"hosts":["Social"],"mediums":[]}}
+{"about":"referrer pinterest.de","req":{"hosts":["pinterest.de"]},"res":{"hosts":["Social"],"mediums":[]}}
+{"about":"referrer mastodon.social","req":{"hosts":["mastodon.social"]},"res":{"hosts":["Social"],"mediums":[]}}
+{"about":"referrer github.com","req":{"hosts":["github.com"]},"res":{"hosts":["Referral"],"mediums":[]}}
+{"about":"referrer blog.example.com","req":{"hosts":["blog.example.com"]},"res":{"hosts":["Referral"],"mediums":[]}}
+{"about":"referrer WWW.GOOGLE.DE","req":{"hosts":["WWW.GOOGLE.DE"]},"res":{"hosts":["Search"],"mediums":[]}}
+{"about":"referrer notgoogle.com","req":{"hosts":["notgoogle.com"]},"res":{"hosts":["Referral"],"mediums":[]}}
+{"about":"referrer mail.x.org","req":{"hosts":["mail.x.org"]},"res":{"hosts":["Email"],"mediums":[]}}
+{"about":"referrer pinterest.co.uk","req":{"hosts":["pinterest.co.uk"]},"res":{"hosts":["Social"],"mediums":[]}}
+{"about":"referrer yandex.com.tr","req":{"hosts":["yandex.com.tr"]},"res":{"hosts":["Search"],"mediums":[]}}
+{"about":"referrer google.info","req":{"hosts":["google.info"]},"res":{"hosts":["Referral"],"mediums":[]}}
+{"about":"referrer max.com","req":{"hosts":["max.com"]},"res":{"hosts":["Referral"],"mediums":[]}}
+{"about":"referrer constructor","req":{"hosts":["constructor"]},"res":{"hosts":["Referral"],"mediums":[]}}
+{"about":"referrer google.com.","req":{"hosts":["google.com."]},"res":{"hosts":["Referral"],"mediums":[]}}
+{"about":"utm_medium cpc","req":{"mediums":["cpc"]},"res":{"hosts":[],"mediums":["Paid"]}}
+{"about":"utm_medium paid_social","req":{"mediums":["paid_social"]},"res":{"hosts":[],"mediums":["Paid"]}}
+{"about":"utm_medium display","req":{"mediums":["display"]},"res":{"hosts":[],"mediums":["Paid"]}}
+{"about":"utm_medium email","req":{"mediums":["email"]},"res":{"hosts":[],"mediums":["Email"]}}
+{"about":"utm_medium Newsletter","req":{"mediums":["Newsletter"]},"res":{"hosts":[],"mediums":["Email"]}}
+{"about":"utm_medium social","req":{"mediums":["social"]},"res":{"hosts":[],"mediums":["Social"]}}
+{"about":"utm_medium organic","req":{"mediums":["organic"]},"res":{"hosts":[],"mediums":["Search"]}}
+{"about":"utm_medium ai","req":{"mediums":["ai"]},"res":{"hosts":[],"mediums":["AI assistants"]}}
+{"about":"utm_medium referral","req":{"mediums":["referral"]},"res":{"hosts":[],"mediums":["Referral"]}}
+{"about":"utm_medium podcast","req":{"mediums":["podcast"]},"res":{"hosts":[],"mediums":["Referral"]}}
+{"about":"utm_medium CPC","req":{"mediums":["CPC"]},"res":{"hosts":[],"mediums":["Paid"]}}
+{"about":"utm_medium paidads","req":{"mediums":["paidads"]},"res":{"hosts":[],"mediums":["Paid"]}}
+{"about":"utm_medium paid search","req":{"mediums":["paid search"]},"res":{"hosts":[],"mediums":["Paid"]}}
+{"about":"utm_medium e-mail","req":{"mediums":["e-mail"]},"res":{"hosts":[],"mediums":["Email"]}}
+{"about":"utm_medium e mail","req":{"mediums":["e mail"]},"res":{"hosts":[],"mediums":["Referral"]}}
+{"about":"utm_medium social-","req":{"mediums":["social-"]},"res":{"hosts":[],"mediums":["Social"]}}
+{"about":"utm_medium social_media","req":{"mediums":["social_media"]},"res":{"hosts":[],"mediums":["Social"]}}
+{"about":"utm_medium organicsocial","req":{"mediums":["organicsocial"]},"res":{"hosts":[],"mediums":["Social"]}}
+{"about":"utm_medium organic-search","req":{"mediums":["organic-search"]},"res":{"hosts":[],"mediums":["Search"]}}
+{"about":"utm_medium ai assistant","req":{"mediums":["ai assistant"]},"res":{"hosts":[],"mediums":["AI assistants"]}}
+{"about":"utm_medium rss","req":{"mediums":["rss"]},"res":{"hosts":[],"mediums":["Referral"]}}
+{"about":"utm_medium ﻿cpc ","req":{"mediums":["﻿cpc "]},"res":{"hosts":[],"mediums":["Paid"]}}
+{"about":"utm_medium cpc","req":{"mediums":["cpc"]},"res":{"hosts":[],"mediums":["Referral"]}}
+{"about":"utm_medium constructor","req":{"mediums":["constructor"]},"res":{"hosts":[],"mediums":["Referral"]}}
+{"about":"both lists, in order","req":{"hosts":["t.co","x.org",""],"mediums":["cpc","email"]},"res":{"hosts":["Social","Referral","Direct"],"mediums":["Paid","Email"]}}

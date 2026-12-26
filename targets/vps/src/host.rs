@@ -216,12 +216,10 @@ impl Host {
         let given = |k: &str| req.header(k).map(String::from);
         let place = if given("x-test-country").is_some() { Default::default() } else { self.geo.place(addr) };
         // the tests name a network by its number
-        let n = req.header("x-test-asn").unwrap_or("0");
-        let cloud = matches!(n, "16509" | "14618" | "396982" | "8075");
-        let hosting = matches!(n, "24940" | "9009" | "14061" | "16276");
+        let asn = req.header("x-test-asn").and_then(|n| n.parse().ok()).unwrap_or(0);
         Client {
             ip: given("x-test-ip").unwrap_or_else(|| addr.to_string()), country: given("x-test-country").unwrap_or(place.0), city: given("x-test-city").unwrap_or(place.1),
-            bot_network: cfg.bot_networks != "off" && (cloud || cfg.bot_networks == "strict" && hosting),
+            bot_network: hbrules::networks::is_bot(&cfg.bot_networks, asn),
         }
     }
     /// the visitor's address: what the nearest proxy we trust saw

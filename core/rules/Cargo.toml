@@ -1,0 +1,9 @@
+# What the product decides, as pure functions: values in, values out. No storage, no clock, no waiting, nothing kept
+# between two calls. Every target uses this crate: the VPS binary directly, the Worker inside hbcore.wasm.
+[package]
+name = "hbrules"
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+hbcore = { path = "../hbcore" }
