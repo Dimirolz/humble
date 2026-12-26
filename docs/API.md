@@ -144,7 +144,7 @@ Dated notes on the timeline ("post X published", "hit HN", "newsletter sent"), b
   fields (null clears `url`/`time`); `DELETE /api/v1/annotations/<id>[?site=]`; `GET /api/v1/annotations[?site=&from=&to=]`.
   Errors `{code, message, hint}`: 400 `bad_argument`, 401, 403 `read_only` / `owner_only` / `not_yours`, 404, 429 `too_many`.
 - **Rules**: an annotate token writes `private` notes only and changes only its own; the owner changes any note and
-  alone publishes. At most 10 notes per local day, 5,000 per site. Rows are written only on edit.
+  alone publishes. `url` is an http(s) link with a host, at most 500 characters, kept as it was written. At most 10 notes per local day, 5,000 per site. Rows are written only on edit.
 - **Dashboard**: a 10 px lane under the bars holds a marker per bucket with notes (owner: dot; agent: diamond; both
   grey, the picked one accent). Tapping a bucket picks it: its notes open in a card laid over the tiles (nothing
   below moves); with `can_annotate`, a bucket without notes turns the legend row into "+ Add a note on <day>". After

@@ -1,7 +1,7 @@
 //! Keys: the owner's (its hash is in the settings) and the tokens in the document keys.json (src/core/scopes.ts, tokens.ts,
 //! agent.ts). Only SHA-256 hashes are stored. It is read on every check, so a revoked token stops at once.
 use crate::core::{Res, E};
-use crate::js::{cut16, sha256_hex, J};
+use crate::js::{cut16, is_space, sha256_hex, trim, J};
 use crate::time::iso_ms;
 use crate::env::Env;
 use crate::obj;
@@ -24,8 +24,8 @@ pub fn can(role: &str, grant: &str) -> bool {
 /// a requested scope ("raw+annotate", ["read", "raw"], ...) in its stored form
 pub fn parse_scope(v: &J) -> Option<&'static str> {
     let parts: Vec<String> = match v {
-        J::Arr(a) => a.iter().map(|x| x.str().map(|s| s.trim().to_lowercase())).collect::<Option<_>>()?,
-        J::Str(s) => s.split(|c: char| c.is_whitespace() || c == ',' || c == '+').map(str::to_lowercase).collect(),
+        J::Arr(a) => a.iter().map(|x| x.str().map(|s| trim(s).to_lowercase())).collect::<Option<_>>()?,
+        J::Str(s) => s.split(|c: char| is_space(c) || c == ',' || c == '+').map(str::to_lowercase).collect(),
         _ => return None,
     };
     let p: Vec<&String> = parts.iter().filter(|p| !p.is_empty()).collect();
@@ -90,7 +90,7 @@ impl Keys<'_> {
         let now_ms = self.env.now / 1000;
         let id = self.env.random_text(8, b"abcdefghijklmnopqrstuvwxyz0123456789");
         let token = format!("{}{id}_{}", if can(scope, "annotate") { "hb_an_" } else { "hb_ro_" }, self.env.random_text(32, LETTERS));
-        let t = obj! {"id": id, "hash": sha256_hex(token.as_bytes()), "name": cut16(name.trim(), 64), "scope": scope, "created": now_ms, "revoked": J::Null, "last_used": J::Null};
+        let t = obj! {"id": id, "hash": sha256_hex(token.as_bytes()), "name": cut16(trim(name), 64), "scope": scope, "created": now_ms, "revoked": J::Null, "last_used": J::Null};
         let info = Self::info(&t).with("token", token);
         self.edit(|v| Some(v.push(t.clone()))).await?;
         Ok(info)

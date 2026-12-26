@@ -40,7 +40,8 @@ impl Req {
         self.query.split('&').map(|p| p.split_once('=').unwrap_or((p, ""))).find(|p| dec(p.0) == k).map(|p| dec(p.1))
     }
     pub fn json(&self) -> Result<J, String> {
-        J::parse(&self.body)
+        // a byte-order mark is not part of the text
+        J::parse(self.body.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&self.body))
     }
     /// the path without the /_a prefix
     pub fn route(&self) -> &str {

@@ -264,6 +264,14 @@ pub fn cut16(s: &str, n: usize) -> &str {
     }
     s
 }
+/// what JavaScript's trim and \s take for a space: Rust's own idea has U+0085 and lacks U+FEFF
+pub fn is_space(c: char) -> bool {
+    c == '\u{feff}' || c != '\u{85}' && c.is_whitespace()
+}
+/// String.prototype.trim
+pub fn trim(s: &str) -> &str {
+    s.trim_matches(is_space)
+}
 /// JavaScript's string order
 pub fn cmp16(a: &str, b: &str) -> Ordering {
     a.encode_utf16().cmp(b.encode_utf16())
@@ -340,6 +348,7 @@ mod tests {
         assert_eq!(unuri("a%20b+c", true).unwrap(), "a b c");
         assert_eq!(unuri("%zz", false), None);
         assert_eq!(cut16("a😀b", 2), "a");
+        assert_eq!(trim("\u{feff} \u{85}a\u{2003}\n"), "\u{85}a");
         assert_eq!((round(-2.5), round(2.5), round1(33.333)), (-2.0, 3.0, 33.3));
     }
 }

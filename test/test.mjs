@@ -25,6 +25,10 @@ const SUITES = {
   bots: worker(8843, true, (u) => ["test/bots-http.mjs", u, "a.test", nowUs()]),
   "access-public": worker(8846, true, (u) => ["test/access-matrix.mjs", u, "--public", "true", "--site", "a.test", "--test-mode"]),
   "access-private": worker(8847, false, (u) => ["test/access-matrix.mjs", u, "--public", "false", "--site", "a.test", "--test-mode"]),
+  odd: worker(8849, false, (u) => ["test/odd-test.mjs", u]),
+  // the answers of 0.7.0 to an invented stream and 1,564 requests
+  recorded: node("targets/vps/test/diff.mjs", "--worker", "--replay", "test/data/v0.7.0/run.json.gz", "--events", "6000", "--requests", "600", "--port", "8850"),
+  crash: node("--experimental-transform-types", "test/crash-test.mjs"),
   replace: node("test/replace-test.mjs", join(work, "replace")),
   installer: node("test/installer-test.mjs", join(work, "installer"), "8844"),
   "key-form": { ...node("test/key-form-test.mjs", join(work, "key-form"), "8845"), skip: !process.env.CHROME && "set CHROME to run it" },

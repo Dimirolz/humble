@@ -5,12 +5,12 @@ use crate::api::{self, Ctx};
 use crate::channels::CHANNELS;
 use crate::core::{bad_arg, fail, Fail, Res, E};
 use crate::http::Resp;
-use crate::js::{len16, round, round1, strs, J};
+use crate::js::{len16, round, round1, strs, trim, J};
 use crate::keys::{can, Who};
 use crate::notes::{self, Writer};
 use crate::serve::{serve, Ask};
 use crate::site::{Site, View};
-use crate::time::{add_days, is_date, local_date, local_iso, local_midnight};
+use crate::time::{add_days, is_day, local_date, local_iso, local_midnight};
 use crate::v1::{self, is_link, Filter, Q, PERIODS};
 use crate::obj;
 use std::sync::OnceLock;
@@ -51,7 +51,7 @@ pub async fn handle(c: &Ctx<'_>) -> Resp {
     if c.req.method != "POST" {
         return api::json(405, &obj! {"code": "method_not_allowed", "message": "MCP here is POST only (streamable HTTP, JSON answers, no SSE stream).", "hint": "POST a JSON-RPC message."}).with("allow", "POST, OPTIONS");
     }
-    if c.req.body.len() > 65_536 {
+    if c.req.body.len() > 65_536 && len16(&String::from_utf8_lossy(&c.req.body)) > 65_536 {
         return api::json(413, &rpc_error(J::Null, -32600, "message too large", None));
     }
     let Ok(b) = c.req.json() else { return api::json(400, &rpc_error(J::Null, -32700, "parse error: the body is not JSON", None)) };
@@ -150,7 +150,7 @@ fn site_arg<'a>(c: &'a Ctx<'_>, a: &J) -> Res<Site<'a>> {
         return with("site_required", "This install counts several sites; name one.".into(), format!("Pass site, e.g. {{\"site\": \"{}\"}}.", sites[0]));
     };
     let Some(t) = s.str() else { return with("bad_argument", "site must be a string (a hostname).".into(), "Pass a hostname from valid_values.".into()) };
-    let h = t.trim().to_lowercase();
+    let h = trim(t).to_lowercase();
     let h = h.strip_prefix("https://").or(h.strip_prefix("http://")).unwrap_or(&h);
     let h = h.split('/').next().unwrap_or("");
     if !sites.contains(&h) {
@@ -403,7 +403,7 @@ async fn export_day(site: &Site<'_>, view: &View, a: &J, tz: &str, now: i64) -> 
     let today = local_date(now, tz);
     let yesterday = add_days(&today, -1);
     let given = a.has("date").cloned().unwrap_or(J::from(&yesterday));
-    let Some(date) = given.str().filter(|d| is_date(d)) else { return bad_arg(format!("date {given} is not a local date."), format!("Use YYYY-MM-DD, e.g. \"{yesterday}\" (yesterday in {tz})."), &[]) };
+    let Some(date) = given.str().filter(|d| is_day(d)) else { return bad_arg(format!("date {given} is not a local date."), format!("Use YYYY-MM-DD, e.g. \"{yesterday}\" (yesterday in {tz})."), &[]) };
     if *date > today[..] {
         return bad_arg(format!("date {date} is in the future (today is {today} in {tz})."), "Pick today or an earlier day.", &[]);
     }

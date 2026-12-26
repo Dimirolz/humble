@@ -1,6 +1,6 @@
 //! Port of src/core/channels.ts: a hit's referrer host and utm_medium -> a channel. The rules and the known
 //! over-count are explained there.
-use crate::js::cmp16;
+use crate::js::{self, cmp16};
 use crate::v1::{Row, M};
 
 pub const CHANNELS: [&str; 7] = ["Direct", "Search", "Social", "Email", "AI assistants", "Referral", "Paid"];
@@ -45,7 +45,7 @@ fn joined(m: &str, head: &str, seps: &str, tails: &[&str]) -> bool {
 
 /// the channel of a hit with this utm_medium
 pub fn of_medium(medium: &str) -> &'static str {
-    let m = &medium.trim().to_lowercase()[..];
+    let m = &js::trim(medium).to_lowercase()[..];
     let s = "-_ ";
     if ["cpc", "ppc", "cpm", "cpv", "cpa", "cpp", "paid", "display", "banner", "retargeting", "remarketing", "ad", "ads", "sponsored", "affiliate"].contains(&m)
         || joined(m, "paid", s, &["search", "social", "media", "ad", "ads"])

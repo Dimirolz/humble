@@ -13,6 +13,7 @@ const SUITES = {
   bots: [true, (u) => ["test/bots-http.mjs", u, "a.test", String(Date.now() * 1000)]],
   "access-public": [true, (u) => ["test/access-matrix.mjs", u, "--public", "true", "--site", "a.test", "--test-mode"]],
   "access-private": [false, (u) => ["test/access-matrix.mjs", u, "--public", "false", "--site", "a.test", "--test-mode"]],
+  odd: [false, (u) => ["test/odd-test.mjs", u]],
 };
 const names = process.argv.length > 2 ? process.argv.slice(2) : Object.keys(SUITES);
 const ok = await Promise.all(names.map(async (n, i) => {

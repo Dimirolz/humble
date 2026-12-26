@@ -53,6 +53,8 @@ export interface NoteInput { date: string; time: string | null; text: string; ur
 export type NotePatch = Partial<NoteInput>;
 
 const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
+/** a link that has a host. It is stored as written: a plain rule, so that every target can follow it (core/app/src/notes.rs) */
+const LINK_RE = /^https?:\/\/(?:[^\s\/?#\\]*@)?[^\s\/?#\\@:][^\s\/?#\\@]*(?=[\/?#]|$)/i;
 const VIS = ["private", "public"];
 
 function text(v: unknown): string {
@@ -65,14 +67,10 @@ function text(v: unknown): string {
 function url(v: unknown): string | null {
   if (v === null || v === undefined || v === "") return null;
   if (typeof v !== "string" || v.length > NOTE_URL_MAX) throw bad(`url must be a string of at most ${NOTE_URL_MAX} characters.`, "An http(s) link, e.g. the HN thread.");
-  let u: URL;
-  try {
-    u = new URL(v.trim());
-  } catch {
-    throw bad(`url ${JSON.stringify(v)} is not a URL.`, "An absolute http(s) URL.");
-  }
-  if (u.protocol !== "https:" && u.protocol !== "http:") throw bad("url must be http(s).", "An absolute http(s) URL.");
-  return u.href;
+  const s = v.trim(), scheme = /^[a-z][a-z0-9+.-]*(?=:)/i.exec(s)?.[0].toLowerCase();
+  if (scheme && scheme !== "http" && scheme !== "https") throw bad("url must be http(s).", "An absolute http(s) URL.");
+  if (!LINK_RE.test(s)) throw bad(`url ${JSON.stringify(v)} is not a URL.`, "An absolute http(s) URL.");
+  return s;
 }
 function date(v: unknown, today: string): string {
   if (!isDate(v)) throw bad(`date ${JSON.stringify(v)} is not a local date.`, `YYYY-MM-DD in the site's time zone, e.g. "${today}".`);

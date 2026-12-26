@@ -38,7 +38,9 @@ change it. `npm run pack` produces `cli/humble-analytics-<version>.tgz`. To try 
 run `node cli/humble.mjs init --local --dir /tmp/try`.
 
 `npm run build` first, then `npm run typecheck` and `npm test`. `node test/test.mjs <suite>` runs one suite;
-`CHROME=/path/to/chrome` adds `key-form`. After a change in `core/`: `npm run test:core`, `npm run build:core`, `npm test`.
+`CHROME=/path/to/chrome` adds `key-form`. `recorded` compares the answers with those 0.7.0 gave (`test/data/v0.7.0`), `odd`
+sends unusual requests whose answers must be the same on both targets (`test/data/odd.jsonl`), `crash` stops the object at every
+write. `node test/planted.mjs` shows that they notice mistakes. After a change in `core/`: `npm run test:core`, `npm run build:core`, `npm test`.
 
 After a change in `core/app/`: `cargo test -p hbapp` in `core/` and `node core/app/test/wasm.mjs` (it must build for Wasm
 without a host), then the VPS checks. After a change in `src/core/agentlist.ts` or `mcp.ts`: `node core/app/gen.mjs`.

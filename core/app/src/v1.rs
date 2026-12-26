@@ -189,7 +189,7 @@ pub fn parse_overview(b: &J) -> Result<OvReq, String> {
     let q = read_query(b)?;
     let have = match b.has("have") {
         None => None,
-        Some(h) => Some(h.str().filter(|h| h.len() <= 64).ok_or("have: the etag of a previous answer")?.to_string()),
+        Some(h) => Some(h.str().filter(|h| len16(h) <= 64).ok_or("have: the etag of a previous answer")?.to_string()),
     };
     Ok(OvReq { q, rt: b.b("rt"), have })
 }

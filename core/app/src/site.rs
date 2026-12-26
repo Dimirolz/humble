@@ -13,7 +13,7 @@
 use crate::core::{self, op, Res, E};
 use crate::engine::{plan_day, Action};
 use crate::env::Env;
-use crate::js::{hex, sha256, J};
+use crate::js::{self, hex, sha256, J};
 use crate::notes::Notes;
 use crate::side::{self, Counts, Side, Titled, Titles, SLOT_US};
 use crate::store::{Io, NewRec, Op, Rec, Reply, Rule, Snapshot, Ver};
@@ -460,7 +460,7 @@ impl Site<'_> {
     pub async fn agent(&self, facts: &Facts<'_>, body: &J, agent: &str) -> Res<Vec<NewRec>> {
         let event = body.get("n").and_then(J::str).filter(|n| !n.is_empty() && *n != "pageview");
         // hbcore reports the stored path only with a title
-        let given = body.get("t").and_then(J::str).filter(|t| !t.trim().is_empty());
+        let given = body.get("t").and_then(J::str).filter(|t| !js::trim(t).is_empty());
         let day = facts.ts.div_euclid(DAY_US);
         let salt = self.salt(day).await?;
         let with_title = event.is_none().then(|| body.clone().with("t", given.unwrap_or("-")).to_string());

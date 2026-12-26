@@ -68,5 +68,7 @@ jobs:
       - run: node targets/vps/test/suites.mjs
       - run: node targets/vps/test/private.mjs
       - run: node targets/vps/test/format.mjs
-      - name: its answers against the Worker's
-        run: node targets/vps/test/diff.mjs --events 6000 --requests 600 --quiet
+      - name: its answers against those 0.7.0 gave
+        run: node targets/vps/test/diff.mjs --replay test/data/v0.7.0/run.json.gz --events 6000 --requests 600 --quiet
+      - name: its answers against the Worker's, other events and requests
+        run: node targets/vps/test/diff.mjs --events 6000 --requests 600 --seed 2 --quiet

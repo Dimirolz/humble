@@ -31,6 +31,7 @@ import { NoteStore } from "./notes.ts";
 import type { Audience } from "../../core/notes.ts";
 import { labelOf, classifyAgent, type AgentHit } from "../../core/traffic.ts";
 import { ranges, rangeOf, agentPath, AGENT_DIMS, V1Error, type Range, type Ranges } from "../../core/v1.ts";
+import { cut } from "../../core/text.ts";
 
 /** bot hits the Worker dropped: [15-minute slot (UTC), reason, count] (src/adapters/cloudflare/bots.ts) */
 export type Drop = [slot: number, reason: string, n: number];
@@ -308,7 +309,7 @@ export class SiteLog {
       throw e;
     }
     const slot = Math.floor(ts / DROP_SLOT_US);
-    const key = event ? String(body.n).slice(0, 200) : (r.path as string);
+    const key = event ? cut(String(body.n), 200) : (r.path as string);
     if (!event && given && given.trim()) this.noteTitle(r.path, r.title);
     const k = slot + "\u0000" + a.agent + "\u0000" + (event ? 1 : 0) + "\u0000" + key;
     this.sideAgents.set(k, (this.sideAgents.get(k) ?? 0) + 1);

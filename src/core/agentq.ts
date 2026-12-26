@@ -9,6 +9,7 @@ import type { Query } from "./engine.ts";
 import { duckSnippet, duckUrls, rawPath, RAW_FORMATS, type RawFormat } from "./raw.ts";
 import type { AgentBackend, ToolErrorT, Args, RangeArgFn } from "./mcp.ts";
 import { can, type Role } from "./scopes.ts";
+import { table } from "./text.ts";
 
 /** dimensions of a stored hit the core can group and filter by (props: the raw JSON text of a custom event's props) */
 export const Q_DIMS: readonly string[] = [...FILTER_DIMS, "ref_path", "props"];
@@ -21,13 +22,13 @@ export const OPS = ["eq", "neq", "in", "contains", "prefix"] as const;
 type Op = (typeof OPS)[number];
 const SORTABLE: readonly Metric[] = METRICS;
 
-const DIM_ALIAS: Record<string, string> = { page: "path", pages: "path", url: "path", pathname: "path", referrer: "ref_host", referrers: "ref_host", referer: "ref_host", source: "ref_host",
+const DIM_ALIAS = table<string>({ page: "path", pages: "path", url: "path", pathname: "path", referrer: "ref_host", referrers: "ref_host", referer: "ref_host", source: "ref_host",
   referrer_path: "ref_path", campaign: "utm_campaign", medium: "utm_medium", entry: "entry_page", landing_page: "entry_page", exit: "exit_page", event: "event_name",
   hostname: "host", countries: "country", device_type: "device", screen: "device", properties: "props", prop: "props", channels: "channel",
-  hour_of_week: "weekday", day_of_week: "weekday", dow: "weekday", date: "day", hourly: "hour", daily: "day", weekly: "week", monthly: "month", time: "day" };
-const METRIC_ALIAS: Record<string, Metric> = { visits: "sessions", unique_visitors: "visitors", uniques: "visitors", users: "visitors", views: "pageviews", page_views: "pageviews",
-  bounce: "bounce_rate", bounces: "bounce_rate", bounce_rate_pct: "bounce_rate", duration: "avg_visit_s", visit_duration: "avg_visit_s", avg_duration: "avg_visit_s", time_on_site: "avg_visit_s", count: "events", conversions: "events" };
-const OP_ALIAS: Record<string, Op> = { "=": "eq", "==": "eq", equals: "eq", is: "eq", "!=": "neq", "<>": "neq", not: "neq", is_not: "neq", one_of: "in", any: "in", like: "contains", includes: "contains", starts_with: "prefix", startswith: "prefix" };
+  hour_of_week: "weekday", day_of_week: "weekday", dow: "weekday", date: "day", hourly: "hour", daily: "day", weekly: "week", monthly: "month", time: "day" });
+const METRIC_ALIAS = table<Metric>({ visits: "sessions", unique_visitors: "visitors", uniques: "visitors", users: "visitors", views: "pageviews", page_views: "pageviews",
+  bounce: "bounce_rate", bounces: "bounce_rate", bounce_rate_pct: "bounce_rate", duration: "avg_visit_s", visit_duration: "avg_visit_s", avg_duration: "avg_visit_s", time_on_site: "avg_visit_s", count: "events", conversions: "events" });
+const OP_ALIAS = table<Op>({ "=": "eq", "==": "eq", equals: "eq", is: "eq", "!=": "neq", "<>": "neq", not: "neq", is_not: "neq", one_of: "in", any: "in", like: "contains", includes: "contains", starts_with: "prefix", startswith: "prefix" });
 const MAX_ROWS = 1000;
 const MAX_HOURS_DAYS = 31;
 const WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
@@ -85,7 +86,7 @@ export function makeQueryArgs(TE: ToolErrorT) {
   const bad = (msg: string, hint: string, vv?: readonly string[]) => new TE("bad_argument", msg, hint, vv ? [...vv] : undefined);
   const dimOf = (v: unknown, valid: readonly string[], what: string): string => {
     if (typeof v !== "string") throw bad(`${what} must be a string.`, "Use one of valid_values.", valid);
-    const d = DIM_ALIAS[v.toLowerCase()] ?? v.toLowerCase();
+    const d = DIM_ALIAS.get(v.toLowerCase()) ?? v.toLowerCase();
     if (valid.includes(d)) return d;
     const n = near(d, valid);
     throw bad(`${what} ${JSON.stringify(v)} is not supported.`, n ? `Did you mean "${n}"?` : "Use one of valid_values.", valid);
@@ -95,7 +96,7 @@ export function makeQueryArgs(TE: ToolErrorT) {
     const arr = typeof v === "string" ? [v] : v;
     if (!Array.isArray(arr) || !arr.length) throw bad("metrics must be a non-empty array of metric names.", "Example: [\"visitors\", \"bounce_rate\"].", METRICS);
     return [...new Set(arr.map((m) => {
-      const k = typeof m === "string" ? (METRIC_ALIAS[m.toLowerCase()] ?? m.toLowerCase()) : m;
+      const k = typeof m === "string" ? (METRIC_ALIAS.get(m.toLowerCase()) ?? m.toLowerCase()) : m;
       if (!(METRICS as readonly unknown[]).includes(k)) throw bad(`metric ${JSON.stringify(m)} is not supported.`, "Use metrics from valid_values; ratios like views per visit are pageviews / sessions.", METRICS);
       return k as Metric;
     }))];
@@ -108,7 +109,7 @@ export function makeQueryArgs(TE: ToolErrorT) {
       if (!f || typeof f !== "object") throw bad("each filter is an object {dim, op?, value | values}.", "Example: {\"dim\": \"country\", \"value\": \"DE\"}.");
       const dim = dimOf(f.dim, Q_FILTER_DIMS, "filter dim");
       const op0 = f.op === undefined || f.op === null ? (Array.isArray(f.values) ? "in" : "eq") : String(f.op).toLowerCase();
-      const op = (OP_ALIAS[op0] ?? op0) as Op;
+      const op = (OP_ALIAS.get(op0) ?? op0) as Op;
       if (!OPS.includes(op)) throw bad(`op ${JSON.stringify(f.op)} is not supported.`, op0 === "not_in" || op0 === "nin" ? "Use one neq filter per excluded value." : "Use one of valid_values.", OPS);
       let values: unknown[] = op === "in" ? f.values ?? (f.value !== undefined ? [f.value] : undefined) : [f.value ?? (Array.isArray(f.values) && f.values.length === 1 ? f.values[0] : undefined)];
       if (!Array.isArray(values) || !values.length || values.length > 500 || values.some((x) => typeof x !== "string" || x.length > 1000))

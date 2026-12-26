@@ -83,7 +83,9 @@ export function nameOf(ua: string): UaName | null {
 
 /** the display name of an agent or bot id */
 export function labelOf(id: string): string {
-  return SIGNAL_NAMES[id] ?? LABELS[id] ?? entries().find((e) => e.id === id)?.name ?? id;
+  if (Object.hasOwn(SIGNAL_NAMES, id)) return SIGNAL_NAMES[id];
+  if (Object.hasOwn(LABELS, id)) return LABELS[id];
+  return entries().find((e) => e.id === id)?.name ?? id;
 }
 
 /** the agent operator a Signature-Agent header names (RFC 9421 / Web Bot Auth: a quoted https URL), or null */
@@ -91,7 +93,8 @@ export function signerOf(h: string | null): string | null {
   if (!h) return null;
   const m = /https:\/\/([a-z0-9.-]+)/i.exec(h);
   if (!m) return "signed-agent";
-  return SIGNERS[m[1].toLowerCase()] ?? "signed-agent";
+  const host = m[1].toLowerCase();
+  return Object.hasOwn(SIGNERS, host) ? SIGNERS[host] : "signed-agent";
 }
 
 export interface Seen {

@@ -17,6 +17,7 @@ import { offsetMs } from "./tz.ts";
 import { NOTE_TOOLS, NoteError, callNoteTool, type Note, type NoteBackend } from "./notes.ts";
 import { QUERY_TOOL, RAW_TOOL, runQueryTool, runRawTool } from "./agentq.ts";
 import { can, type Role } from "./scopes.ts";
+import { table } from "./text.ts";
 
 export const MCP_VERSION = "0.5.0";
 const PROTOCOLS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
@@ -25,11 +26,11 @@ export const PERIODS: Period[] = [...V1_PERIODS];
 /** the list tool's dimensions (the AI agents have their own tool, `agents`) */
 const LIST_DIMS: readonly ListDim[] = ALL_LIST_DIMS.filter((d) => !(AGENT_DIMS as readonly string[]).includes(d));
 /** dimensions an agent may name, with friendlier aliases */
-const ALIAS: Record<string, ListDim> = { page: "path", pages: "path", referrer: "ref_host", referrers: "ref_host", source: "ref_host", sources: "ref_host",
+const ALIAS = table<ListDim>({ page: "path", pages: "path", referrer: "ref_host", referrers: "ref_host", source: "ref_host", sources: "ref_host",
   utm: "utm_source", campaign: "utm_campaign", campaigns: "utm_campaign", medium: "utm_medium", term: "utm_term", content: "utm_content",
   countries: "country", cities: "city", browsers: "browser", devices: "device", event: "event_name", events: "event_name", entry: "entry_page", exit: "exit_page",
   channels: "channel", hosts: "host", hostname: "host", browser_versions: "browser_version", os_versions: "os_version",
-  outbound_links: "outbound", outbound_link: "outbound", links: "outbound", downloads: "download", files: "download" };
+  outbound_links: "outbound", outbound_link: "outbound", links: "outbound", downloads: "download", files: "download" });
 const DIM_HELP = "path, entry_page, exit_page, ref_host (referrer host), channel (Direct/Search/Social/Email/AI assistants/Referral/Paid), " +
   "utm_source/utm_medium/utm_campaign/utm_term/utm_content, country (ISO code), city, browser, browser_version, os, os_version, device, host, " +
   "event_name, outbound (clicked outbound URLs), download (downloaded file URLs)";
@@ -127,15 +128,15 @@ function siteArg(a: Args, b: AgentBackend): string {
   return host;
 }
 
-const NEAR: Record<string, string> = { week: "7d", "7 days": "7d", last_7_days: "7d", last_week: "7d", month: "30d", "30 days": "30d", last_30_days: "30d", last_month: "30d",
+const NEAR = table<string>({ week: "7d", "7 days": "7d", last_7_days: "7d", last_week: "7d", month: "30d", "30 days": "30d", last_30_days: "30d", last_month: "30d",
   day: "today", "90 days": "90d", last_90_days: "90d", quarter: "90d", "3 months": "90d", year: "12mo", "12 months": "12mo", last_year: "12mo", last_12_months: "12mo",
-  "1y": "12mo", "365d": "12mo", all_time: "all", "all time": "all", ever: "all", "24h": "today" };
+  "1y": "12mo", "365d": "12mo", all_time: "all", "all time": "all", ever: "all", "24h": "today" });
 
 /** period / from / to / granularity -> a v1 query (the same validation as the HTTP API) */
 function rangeArg(a: Args, filters: Filter[]): V1Query {
   const p = a.period;
   if (p !== undefined && p !== null && p !== "custom" && (typeof p !== "string" || !(PERIODS as string[]).includes(p))) {
-    const near = NEAR[String(p).toLowerCase().replace(/^last /, "last_")];
+    const near = NEAR.get(String(p).toLowerCase().replace(/^last /, "last_"));
     throw new ToolError("bad_argument", `period ${JSON.stringify(p)} is not supported.`, near ? `Did you mean "${near}"?` : "Use one of valid_values, or from/to dates for a custom range.", PERIODS);
   }
   if ((a.from !== undefined) !== (a.to !== undefined)) throw new ToolError("bad_argument", "from and to go together.", "Give both local dates, e.g. {\"from\": \"2026-01-01\", \"to\": \"2026-03-31\"}, or a period.");
@@ -148,7 +149,7 @@ function rangeArg(a: Args, filters: Filter[]): V1Query {
 }
 
 function dimArg(v: unknown, what = "dim", allowed: readonly string[] = LIST_DIMS): ListDim {
-  const d = typeof v === "string" ? (ALIAS[v.toLowerCase()] ?? v.toLowerCase()) : v;
+  const d = typeof v === "string" ? (ALIAS.get(v.toLowerCase()) ?? v.toLowerCase()) : v;
   if (typeof d !== "string" || !allowed.includes(d)) throw new ToolError("bad_argument", `${what} ${JSON.stringify(v)} is not a dimension${what === "dim" ? "" : " you can filter by"}.`, "Use one of valid_values.", [...allowed]);
   return d as ListDim;
 }

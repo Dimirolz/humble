@@ -166,7 +166,7 @@ async fn read(s: &mut TcpStream, buf: &mut Vec<u8>) -> Result<Option<(Req, bool)
             let mut p = httparse::Request::new(&mut hs);
             match p.parse(buf) {
                 Ok(httparse::Status::Complete(n)) => {
-                    let headers: Vec<(String, String)> = p.headers.iter().map(|h| (h.name.to_ascii_lowercase(), String::from_utf8_lossy(h.value).trim().to_string())).collect();
+                    let headers: Vec<(String, String)> = p.headers.iter().map(|h| (h.name.to_ascii_lowercase(), String::from_utf8_lossy(h.value).trim_matches([' ', '\t']).to_string())).collect();
                     let target = p.path.unwrap_or("/");
                     // absolute form (http://host/path): only the path counts
                     let target = target.find("://").and_then(|i| target[i + 3..].find('/').map(|j| &target[i + 3 + j..])).unwrap_or(target);

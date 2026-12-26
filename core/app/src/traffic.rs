@@ -209,7 +209,7 @@ pub fn classify(ua: &str, body: &J, signature: &str) -> Option<(&'static str, &'
     if let Some(e) = n.filter(|e| e.class == b'G') {
         return Some((e.id, "ua"));
     }
-    let w = body.get("w").and_then(J::num).unwrap_or(0.0) as i64;
+    let w = (body.get("w").and_then(J::num).unwrap_or(0.0) % 4_294_967_296.0) as i64; // as JavaScript's & takes it
     if w & 1 != 0 {
         return Some(("webdriver", "webdriver"));
     }

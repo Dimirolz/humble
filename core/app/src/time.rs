@@ -51,7 +51,11 @@ fn ymd(s: &str) -> Option<(i64, i64, i64)> {
 }
 /// a real calendar date "YYYY-MM-DD" from 2000 to 2099
 pub fn is_date(s: &str) -> bool {
-    ymd(s).is_some_and(|(y, m, d)| (2000..2100).contains(&y) && (1..=12).contains(&m) && civil(days_of(y, m, d)) == (y, m, d))
+    ymd(s).is_some_and(|(y, _, _)| (2000..2100).contains(&y)) && is_day(s)
+}
+/// one from the year 100 on (JavaScript takes smaller ones for 19xx)
+pub fn is_day(s: &str) -> bool {
+    ymd(s).is_some_and(|(y, m, d)| y >= 100 && (1..=12).contains(&m) && civil(days_of(y, m, d)) == (y, m, d))
 }
 /// the day number of a date (checked by is_date before)
 pub fn day_num(s: &str) -> i64 {

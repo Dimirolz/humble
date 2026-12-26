@@ -3,6 +3,7 @@
 // `same`. Platform-neutral over the tiny Sql surface of tokens.ts: a Node/Rust host can reuse the schema.
 import type { Sql } from "./tokens.ts";
 import { NoteError, NOTES_MAX, NOTES_PER_DAY, mayWrite, type Audience, type Note, type NoteInput, type NotePatch, type Writer } from "../../core/notes.ts";
+import { cut } from "../../core/text.ts";
 
 const iso = (ms: number) => new Date(ms).toISOString();
 const notFound = (id: number) => new NoteError(404, "not_found", `No note ${id}.`, "List the notes (GET /api/v1/annotations, or the annotations tool) for their ids.");
@@ -49,7 +50,7 @@ export class NoteStore {
     if ((c.d ?? 0) >= NOTES_PER_DAY) throw new NoteError(429, "too_many", `${n.date} already has ${NOTES_PER_DAY} notes.`, "One note per event: update an existing note instead.");
     if (c.n >= NOTES_MAX) throw new NoteError(429, "too_many", `This site has ${NOTES_MAX} notes.`, "Delete old ones first.");
     const r = this.#sql.exec(`INSERT INTO notes (date, time, text, url, author, by, token_id, visibility, created, updated) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *`,
-      n.date, n.time, n.text, n.url, w.author.slice(0, 64), w.by, w.tokenId, n.visibility, nowMs, nowMs).toArray()[0];
+      n.date, n.time, n.text, n.url, cut(w.author, 64), w.by, w.tokenId, n.visibility, nowMs, nowMs).toArray()[0];
     this.#bump();
     return { note: out(r) };
   }

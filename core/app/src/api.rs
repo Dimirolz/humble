@@ -2,7 +2,7 @@
 use crate::core::{self, fail, op, Fail, Res, E};
 use crate::env::Env;
 use crate::http::{Req, Resp};
-use crate::js::{cmp16, len16, strs, unuri, uri, J};
+use crate::js::{cmp16, len16, strs, trim, unuri, uri, J};
 use crate::keys::{can, parse_scope, Keys, Who, SCOPES};
 use crate::serve::{days, serve, Ask, Opts};
 use crate::side::{Side, Titled, SLOT_US};
@@ -74,7 +74,7 @@ fn bytes(v: &[String]) -> Vec<&[u8]> {
     v.iter().map(|s| s.as_bytes()).collect()
 }
 fn bearer(req: &Req) -> Option<&str> {
-    req.header("authorization").and_then(|h| h.strip_prefix("Bearer ")).map(str::trim)
+    req.header("authorization").and_then(|h| h.strip_prefix("Bearer "))
 }
 
 /// where the log records of one hit go, or why it does not count
@@ -101,7 +101,7 @@ impl Ctx<'_> {
         if let Some(w) = self.who.get() {
             return Ok(w.clone());
         }
-        let k = bearer(self.req).map(String::from).or_else(|| self.req.param("key")).or_else(|| self.req.param("token")).unwrap_or_default();
+        let k = bearer(self.req).map(|k| trim(k).to_string()).or_else(|| self.req.param("key")).or_else(|| self.req.param("token")).unwrap_or_default();
         let w = if self.env.cfg.owner(&k) { Some(Who { role: "owner".into(), name: "owner".into(), id: None }) } else { self.keys().check(&k).await? };
         Ok(self.who.get_or_init(|| w).clone())
     }
@@ -160,6 +160,7 @@ impl Ctx<'_> {
         }
         // the access rule: a public dashboard shows totals; everything else needs the owner's key, or a token with the right
         let raw = path.strip_prefix("/api/v1/raw/").and_then(raw_path);
+        // (a key with a second space before it opens only the routes that go through `who`, as in the Worker)
         let owner = cfg.owner(&bearer(self.req).map(String::from).or_else(|| self.req.param("token")).unwrap_or_default());
         let open = cfg.public && PUBLIC_PATHS.contains(&path);
         if !owner && !open {
@@ -239,7 +240,7 @@ impl Ctx<'_> {
 
     async fn event(&self) -> Res<Resp> {
         let q = self.req;
-        let body = String::from_utf8_lossy(&q.body).into_owned();
+        let body = String::from_utf8_lossy(q.body.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&q.body)).into_owned();
         if len16(&body) > MAX_EVENT {
             return Ok(error(413, "too large"));
         }
@@ -329,10 +330,10 @@ impl Ctx<'_> {
                         }
                     },
                 };
-                let name = b.get("name").and_then(J::str).map(str::trim).filter(|n| !n.is_empty()).unwrap_or("agent");
+                let name = b.get("name").and_then(J::str).map(trim).filter(|n| !n.is_empty()).unwrap_or("agent");
                 Ok(json(201, &keys.create(name, scope).await?))
             }
-            (id, "DELETE") if id.len() == 9 => {
+            (id, "DELETE") if id.len() == 9 && id[1..].bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit()) => {
                 let id = &id[1..];
                 if keys.revoke(id).await? {
                     return Ok(json(200, &obj! {"id": id, "revoked": true}));
@@ -361,7 +362,11 @@ impl Ctx<'_> {
         } else {
             J::Null
         };
-        let site = &self.site_of()?;
+        // unlike elsewhere, the site in the body goes before the one in the address
+        let site = &match b.get("site").and_then(J::str) {
+            Some(s) => self.site(s)?,
+            None => self.site_of()?,
+        };
         let (host, today) = (&site.host, local_date(self.now, &self.env.cfg.tz));
         let w = who.as_ref().map(|w| notes::Writer::of(w, false));
         if read {

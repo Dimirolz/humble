@@ -1,7 +1,7 @@
 //! Chart notes ("annotations"): checks, rules and storage (src/core/notes.ts, src/adapters/do/notes.ts).
 //! A site's notes are one small JSON document, replaced as a whole on every edit if nobody else changed it meanwhile.
 use crate::core::{bad_arg, fail, Fail, Res, E};
-use crate::js::{cut16, len16, J};
+use crate::js::{cut16, is_space, len16, trim, J};
 use crate::keys::Who;
 use crate::time::{add_days, is_date, iso_ms, local_date};
 use crate::obj;
@@ -82,7 +82,7 @@ fn show(v: Option<&J>) -> String {
 }
 fn text(v: &J) -> Res<String> {
     let Some(s) = v.str() else { return bad_arg("text must be a string.", format!("A short note, at most {TEXT_MAX} characters, e.g. \"Posted to Hacker News\"."), &[]) };
-    let t = s.split(|c: char| c.is_whitespace() || c == '\u{feff}').filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" ");
+    let t = s.split(is_space).filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" ");
     if t.is_empty() {
         return bad_arg("text is empty.", "Say what happened, e.g. \"Newsletter sent\".", &[]);
     }
@@ -96,35 +96,18 @@ fn url(v: &J) -> Res<Option<String>> {
         return Ok(None);
     }
     let Some(s) = v.str().filter(|s| len16(s) <= URL_MAX) else { return bad_arg(format!("url must be a string of at most {URL_MAX} characters."), "An http(s) link, e.g. the HN thread.", &[]) };
-    let s = s.trim();
-    let scheme = s.split(':').next().unwrap_or("").to_ascii_lowercase();
-    let named = s.contains(':') && scheme.starts_with(|c: char| c.is_ascii_alphabetic()) && scheme.chars().all(|c| c.is_ascii_alphanumeric() || "+-.".contains(c));
-    if named && scheme != "http" && scheme != "https" {
+    let s = trim(s);
+    let scheme = s.split(':').next().filter(|p| p.len() < s.len()).unwrap_or("").to_ascii_lowercase();
+    if !["", "http", "https"].contains(&&scheme[..]) && scheme.starts_with(|c: char| c.is_ascii_alphabetic()) && scheme.chars().all(|c| c.is_ascii_alphanumeric() || "+-.".contains(c)) {
         return bad_arg("url must be http(s).", "An absolute http(s) URL.", &[]);
     }
-    let not = || bad_arg(format!("url {v} is not a URL."), "An absolute http(s) URL.", &[]);
-    if !named {
-        return not();
+    // stored as written once it has a host: a plain rule, so that every target can follow it
+    let place = s.split_once("://").filter(|p| scheme.starts_with("http") && p.0.len() == scheme.len()).map_or("", |p| p.1.split(['/', '?', '#']).next().unwrap_or(""));
+    let host = place.rsplit('@').next().unwrap_or("");
+    if host.is_empty() || host.starts_with(':') || place.contains(|c| is_space(c) || c == '\\') {
+        return bad_arg(format!("url {v} is not a URL."), "An absolute http(s) URL.", &[]);
     }
-    let rest = s[scheme.len() + 1..].trim_start_matches(['/', '\\']);
-    let at = rest.find(['/', '?', '#', '\\']).unwrap_or(rest.len());
-    let (host, tail) = rest.split_at(at);
-    if host.is_empty() || host.contains(|c: char| c.is_whitespace() || c.is_control() || "<>^|%".contains(c)) {
-        return not();
-    }
-    // the form a browser gives it: lower-case host, a path, no raw spaces or quotes
-    let mut out = format!("{scheme}://{}", host.to_lowercase());
-    if !tail.starts_with('/') {
-        out.push('/');
-    }
-    for c in tail.chars().filter(|c| !matches!(c, '\t' | '\n' | '\r')) {
-        if c.is_ascii_graphic() && !"\"<>`".contains(c) {
-            out.push(c);
-        } else {
-            c.encode_utf8(&mut [0; 4]).bytes().for_each(|b| out.push_str(&format!("%{b:02X}")));
-        }
-    }
-    Ok(Some(out))
+    Ok(Some(s.into()))
 }
 fn date(v: Option<&J>, today: &str) -> Res<String> {
     let Some(d) = v.and_then(J::str).filter(|d| is_date(d)) else { return bad_arg(format!("date {} is not a local date.", show(v)), format!("YYYY-MM-DD in the site's time zone, e.g. \"{today}\"."), &[]) };

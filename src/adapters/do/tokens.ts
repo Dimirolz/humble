@@ -3,6 +3,7 @@
 // Only SHA-256 hashes are stored; the token itself is shown once, at creation. Revoked rows stay (revoked_at)
 // so `list` can show them. Platform-neutral over a tiny SQL surface, so a Node/Rust host can reuse the schema.
 import { SCOPES, storedScope, type Scope } from "../../core/scopes.ts";
+import { cut } from "../../core/text.ts";
 
 export interface Sql {
   exec(q: string, ...args: unknown[]): { toArray(): Record<string, unknown>[] };
@@ -25,7 +26,7 @@ export class TokenStore {
   create(id: string, hash: string, name: string, nowMs: number, scope: TokenScope = "read"): TokenInfo {
     if (!/^[a-z0-9]{8}$/.test(id) || !/^[0-9a-f]{64}$/.test(hash) || !SCOPES.includes(scope)) throw new Error("bad token row");
     this.#sql.exec("INSERT INTO tokens (id, hash, name, scope, created) VALUES (?, ?, ?, ?, ?)", id, hash, name.slice(0, 64), scope, nowMs);
-    return { id, name: name.slice(0, 64), scope, created: iso(nowMs)!, revoked: null, last_used: null };
+    return { id, name: cut(name, 64), scope, created: iso(nowMs)!, revoked: null, last_used: null };
   }
   /** the live token with this hash, or null; touches last_used (hourly at most). Unknown scopes read as "read". */
   check(hash: string, nowMs: number): { id: string; name: string; scope: TokenScope } | null {

@@ -1,14 +1,16 @@
-// The differential test: one invented event stream and then the same requests go to the Cloudflare product (its Worker in
-// a local `wrangler dev`) and to the VPS binary; every answer must be equal but for the differences listed in `same`.
-//   node targets/vps/test/diff.mjs [--requests 1500] [--events 30000] [--seed 1] [--record FILE | --replay FILE]
-// --record keeps the Worker's answers in FILE, --replay compares with them (no Worker): for repeated runs.
-// Build both first: npm run build; node targets/vps/gen.mjs; cargo build.
+// The differential test: one invented event stream and then the same requests go to two products; every answer must be equal
+// but for the differences listed in `same`.
+//   node targets/vps/test/diff.mjs [--requests 1500] [--events 30000] [--seed 1] [--worker] [--root DIR] [--record FILE | --replay FILE]
+// One side is the VPS binary, or with --worker this checkout's Worker (in a local `wrangler dev`). The other is this
+// checkout's Worker, or with --root the one of another checkout.
+// --record keeps the answers of the other side in FILE, --replay compares with them (test/data/v0.7.0: what 0.7.0 answered).
+// Build first: npm run build; node targets/vps/gen.mjs; cargo build.
 import { spawn } from "node:child_process";
 import { mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { gunzipSync } from "node:zlib";
+import { gunzipSync, gzipSync } from "node:zlib";
 import { start } from "./server.mjs";
 
 const opt = (k, d) => { const i = process.argv.indexOf("--" + k); return i < 0 ? d : process.argv[i + 1]; };
@@ -53,17 +55,20 @@ function stream(site, n, from, to) {
 
 // ---- the two sides
 let worker = null;
-async function startWorker(port) {
-  const root = join(dirname(fileURLToPath(import.meta.url)), "../../.."), dir = mkdtempSync(join(tmpdir(), "humble-diff-")), log = openSync(join(dir, "log"), "w");
-  const vars = { FLUSH_MS: 100, TEST_MODE: 1, SITES: "a.test,b.test", TZ, DASHBOARD_TOKEN: "test-token", PUBLIC_DASHBOARD: true };
+const HERE = join(dirname(fileURLToPath(import.meta.url)), "../../..");
+async function startWorker(port, root) {
+  const dir = mkdtempSync(join(tmpdir(), "humble-diff-")), log = openSync(join(dir, "log"), "w");
+  const vars = { FLUSH_MS: 1, TEST_MODE: 1, SITES: "a.test,b.test", TZ, DASHBOARD_TOKEN: "test-token", PUBLIC_DASHBOARD: true };
+  if (await fetch(`http://127.0.0.1:${port}/`).then(() => true, () => false)) throw new Error(`port ${port} is taken, perhaps by a run that was killed: its data would be compared`);
   const c = spawn(process.execPath, [join(root, "node_modules/wrangler/bin/wrangler.js"), "dev", "--local", "--port", port, "--ip", "127.0.0.1", "--persist-to", join(dir, "state"), ...Object.entries(vars).flatMap(([k, v]) => ["--var", `${k}:${v}`])].map(String), { cwd: root, env: { ...process.env, WRANGLER_SEND_METRICS: "false" }, detached: true, stdio: ["ignore", log, log] });
   const url = `http://127.0.0.1:${port}/_a`;
   for (let i = 0; i < 240; i++) { if (await fetch(url + "/api/health").then((r) => r.ok, () => false)) break; await new Promise((r) => setTimeout(r, 250)); }
   return { url, stop: () => { try { process.kill(-c.pid, "SIGTERM"); } catch {} setTimeout(() => rmSync(dir, { recursive: true, force: true }), 800); } };
 }
-const rec = REPLAY ? JSON.parse(readFileSync(REPLAY, "utf8")) : [];
-const vps = await start(8871, { config: { tz: TZ, public: true } });
-if (!REPLAY) worker = await startWorker(8872);
+const rec = REPLAY ? JSON.parse(gunzipSync(readFileSync(REPLAY))) : [];
+const PORT = +opt("port", 8871);
+const vps = process.argv.includes("--worker") ? await startWorker(PORT, HERE) : await start(PORT, { config: { tz: TZ, public: true } });
+if (!REPLAY) worker = await startWorker(PORT + 1, opt("root", HERE));
 const sides = [{ url: vps.url, keys: { owner: "test-token", bad: "nope" }, vis: new Map() }, { url: worker?.url ?? "http://127.0.0.1:8872/_a", keys: { owner: "test-token", bad: "nope" }, vis: new Map() }];
 
 const H = ["content-type", "content-disposition", "x-events", "content-range", "accept-ranges", "cache-control", "allow", "location"];
@@ -83,7 +88,7 @@ function same(x, side, path) {
   if (x.h["content-range"]) x.h["content-range"] = x.h["content-range"].replace(/\/\d+$/, "/N"); // session ids have no fixed length
   if (/export|raw/.test(path) && x.status < 300) {
     // the visitor ids come from random salts: numbered by first appearance
-    t = t.replace(/"(visitor|session)":"([^"]*)"/g, (_, k, v) => { const id = v.slice(0, 16), n = side.vis.get(id) ?? (side.vis.set(id, side.vis.size), side.vis.size - 1); return `"${k}":"v${n}${k === "session" ? v.slice(id.length) : ""}"`; });
+    t = t.replace(/"(visitor|session)":"([^"]*)"/g, (_, k, v) => { const id = v.slice(0, 16), key = id + /[ab]\.test/.exec(path), n = side.vis.get(key) ?? (side.vis.set(key, side.vis.size), side.vis.size - 1); return `"${k}":"v${n}${k === "session" ? v.slice(id.length) : ""}"`; });
     if (t[0] === "{" && !t.startsWith('{"site"')) return { status: x.status, h: x.h, b: t };
   }
   let j;
@@ -117,6 +122,7 @@ async function both(q, keep) {
   if (RECORD) rec.push(b);
   at++, done++;
   keep?.(sides[0], JSON.parse(a.t)), keep?.(sides[1], JSON.parse(b.t));
+  if (REPLAY) b.t = b.t.replaceAll("https://example.com/a%20b", "https://example.com/a b"); // 0.7.0 rewrote a note's link, now it is stored as written
   const [x, y] = [same(a, sides[0], q.path), same(b, sides[1], q.path)];
   if (JSON.stringify(x) !== JSON.stringify(y)) bad.push({ q, vps: x, cf: y });
 }
@@ -153,6 +159,8 @@ const REQ = [
 const total = REQ.reduce((a, x) => a + x[0], 0);
 const random = () => { let n = rnd() * total; for (const [w, f] of REQ) if ((n -= w) < 0) return f(); };
 
+// killed half-way: the Worker, a process group of its own, must not stay behind
+for (const e of ["SIGTERM", "SIGINT"]) process.on(e, () => { worker?.stop(); process.exit(1); });
 // ---- the run
 const t0 = Date.now(), says = (m) => QUIET || console.log(`${((Date.now() - t0) / 1000).toFixed(1).padStart(6)} s  ${m}`);
 async function feed(items) {
@@ -221,21 +229,20 @@ says("refusals done");
 
 for (let i = 0; i < R / 2; i++) await random();
 says("random requests over the compacting data done");
-// here the finished days forget their visitors' ids (the Worker keeps them), so the ids are numbered anew
+// here the finished days forget their visitors' ids (0.7.0 kept them), so the ids are numbered anew
 for (const x of ["a.test", "b.test"]) await fetch(`${vps.url}/api/test/salts?site=${x}&now=${NOW + 2 * DAY}`, { method: "POST", headers: { authorization: "Bearer test-token" } });
 sides.forEach((x) => x.vis.clear());
 for (const x of ["a.test", "b.test"]) await both({ path: `/api/compact?site=${x}&force=1&steps=500&now=${NOW + 2 * DAY}`, method: "POST", key: "owner" }).then(() => { const b = bad.at(-1); if (b?.q.path.startsWith("/api/compact")) bad.pop(); }); // the shapes differ
 for (let i = 0; i < R / 2; i++) await random();
 says(`${done} answers compared, ${bad.length} differ`);
 
-if (RECORD) writeFileSync(RECORD, JSON.stringify(rec));
+if (RECORD) writeFileSync(RECORD, gzipSync(JSON.stringify(rec), { level: 9 }));
 worker?.stop();
-await vps.kill();
-rmSync(vps.dir, { recursive: true, force: true });
-const where = (a, b) => { a = JSON.stringify(a), b = JSON.stringify(b); let i = 0; while (i < a.length && a[i] === b[i]) i++; return `\n    vps: …${a.slice(Math.max(0, i - 80), i + 160)}\n    cf:  …${b.slice(Math.max(0, i - 80), i + 260)}`; };
+if (vps.kill) { await vps.kill(); rmSync(vps.dir, { recursive: true, force: true }); } else vps.stop();
+const where = (a, b) => { a = JSON.stringify(a), b = JSON.stringify(b); let i = 0; while (i < a.length && a[i] === b[i]) i++; return `\n    this: …${a.slice(Math.max(0, i - 80), i + 160)}\n    other: …${b.slice(Math.max(0, i - 80), i + 260)}`; };
 const kinds = new Map();
 for (const x of bad) { const k = x.q.path.split("?")[0] + " " + (x.q.body?.params?.name ?? ""); (kinds.get(k) ?? kinds.set(k, []).get(k)).push(x); }
 for (const [k, v] of kinds) { console.log(`\n${k}: ${v.length} differ`); if (!QUIET) for (const x of v.slice(0, +opt("show", 3))) console.log("  " + (x.q.method ?? "GET") + " " + x.q.path.slice(0, 120) + " " + (x.q.key ?? "-") + " " + JSON.stringify(x.q.body ?? "").slice(0, 300) + where(x.vps, x.cf)); }
-if (vps.out().split("\n").length > 3) console.log("\nserver log:", vps.out().slice(0, 1500));
+if (vps.out?.().split("\n").length > 3) console.log("\nserver log:", vps.out().slice(0, 1500));
 console.log(bad.length ? `\nFAIL: ${bad.length} of ${done} answers differ` : `ok: ${done} answers equal`);
 process.exit(bad.length ? 1 : 0);

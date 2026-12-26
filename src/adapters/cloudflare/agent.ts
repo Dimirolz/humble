@@ -14,6 +14,7 @@ import { handleMcp, type AgentBackend } from "../../core/mcp.ts";
 import { localDate, type ListDim, type V1Query } from "../../core/v1.ts";
 import { parseScope, SCOPES, storedScope, tokenPrefix, type Role, type Scope } from "../../core/scopes.ts";
 import { noteBackend } from "./notes.ts";
+import { cut } from "../../core/text.ts";
 
 export type { Role } from "../../core/scopes.ts";
 export const INSTALL_OBJECT = "~install"; // not a hostname: `~` cannot appear in one
@@ -131,7 +132,7 @@ export async function handleAgent(req: Request, url: URL, env: Env, cfg: Config)
       let name = "agent", scope: Scope = "read";
       try {
         const b = (await req.json()) as { name?: unknown; scope?: unknown };
-        if (typeof b?.name === "string" && b.name.trim()) name = b.name.trim().slice(0, 64);
+        if (typeof b?.name === "string" && b.name.trim()) name = cut(b.name.trim(), 64);
         if (b?.scope !== undefined && b.scope !== null) {
           const s = parseScope(b.scope);
           if (!s) return err(400, "bad_scope", `scope ${JSON.stringify(b.scope)} is not a token scope.`, "read (default) = the aggregates and MCP; annotate = also write private annotations; raw = also the raw event files (per-visit rows). Grants combine: \"annotate,raw\".", [...SCOPES]);
