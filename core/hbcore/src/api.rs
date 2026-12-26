@@ -115,6 +115,7 @@ fn dispatch(op: u32, req: &[u8]) -> Result<Vec<u8>> {
         11 => op_fx_block(&m),
         12 => op_fx_cols(&m),
         13 => op_rewrite(&m),
+        14 => op_forget(&m),
         _ => Err(Error::UnknownOp),
     }
 }
@@ -415,6 +416,16 @@ fn op_merge(m: &Msg) -> Result<Vec<u8>> {
     j.extend_from_slice(b"]}");
     let bufs: Vec<&[u8]> = outs.iter().map(|e| &e.obj[..]).collect();
     Ok(write_msg(&j, &bufs))
+}
+
+/// 14 forget: a sealed segment -> the same one without its visitors' ids.
+fn op_forget(m: &Msg) -> Result<Vec<u8>> {
+    let [obj] = m.bufs[..] else { return Err(Error::BadMessage) };
+    let e = seg::forget(obj)?;
+    let mut j = b"{\"segs\":[".to_vec();
+    write_seg(&mut j, &e);
+    j.extend_from_slice(b"]}");
+    Ok(write_msg(&j, &[&e.obj]))
 }
 
 /// 10 day rollup: {site, day, level?, codec?} + per sealed shard of one closed day its META and rollup

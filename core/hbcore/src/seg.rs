@@ -218,6 +218,35 @@ fn assemble(de: Option<&day::Encoded>, re: Option<&rollup::Encoded>, meta: &Meta
     Encoded { obj, offs, meta }
 }
 
+/// A sealed segment without its visitors' ids. All other chunks stay as they are stored.
+pub fn forget(obj: &[u8]) -> Result<Encoded> {
+    let stored = split(obj)?;
+    let meta = get_meta(&codec::get(stored[META].ok_or(Error::BadEncoding)?)?)?;
+    if !meta.rollup || stored[day::C_USER_IDS].is_none() || meta.nusers as u64 > meta.hi - meta.lo as u64 {
+        return Err(Error::BadQuery);
+    }
+    let mut out = Vec::with_capacity(obj.len());
+    out.extend_from_slice(&obj[..DIR_LEN]);
+    let mut offs = [0u32; NCH + 1];
+    for (p, &l) in PHYS.iter().enumerate() {
+        offs[p] = out.len() as u32;
+        if l as usize == day::C_USER_IDS {
+            codec::put(&mut out, &day::forgotten(meta.lo, meta.hi), codec::RAW);
+        } else {
+            out.extend_from_slice(stored[l as usize].unwrap_or(b""));
+        }
+    }
+    offs[NCH] = out.len() as u32;
+    for (i, o) in offs.iter().enumerate() {
+        out[8 + 4 * i..12 + 4 * i].copy_from_slice(&o.to_le_bytes());
+    }
+    Ok(Encoded { obj: out, offs, meta })
+}
+/// Whether a stored visitor column of this length holds no ids: one id alone takes more.
+pub fn is_forgotten(stored_len: u32) -> bool {
+    stored_len < 16
+}
+
 /// Stored chunks of a whole object, by logical id (None when absent).
 pub fn split(obj: &[u8]) -> Result<[Option<&[u8]>; NCH]> {
     let phys = day::split_dir::<NCH>(obj, MAGIC)?;

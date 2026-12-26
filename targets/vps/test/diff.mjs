@@ -221,6 +221,9 @@ says("refusals done");
 
 for (let i = 0; i < R / 2; i++) await random();
 says("random requests over the compacting data done");
+// here the finished days forget their visitors' ids (the Worker keeps them), so the ids are numbered anew
+for (const x of ["a.test", "b.test"]) await fetch(`${vps.url}/api/test/salts?site=${x}&now=${NOW + 2 * DAY}`, { method: "POST", headers: { authorization: "Bearer test-token" } });
+sides.forEach((x) => x.vis.clear());
 for (const x of ["a.test", "b.test"]) await both({ path: `/api/compact?site=${x}&force=1&steps=500&now=${NOW + 2 * DAY}`, method: "POST", key: "owner" }).then(() => { const b = bad.at(-1); if (b?.q.path.startsWith("/api/compact")) bad.pop(); }); // the shapes differ
 for (let i = 0; i < R / 2; i++) await random();
 says(`${done} answers compared, ${bad.length} differ`);

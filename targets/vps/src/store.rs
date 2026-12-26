@@ -528,9 +528,9 @@ mod tests {
         crate::backup::run(&d, &d.join("b.tar")).unwrap();
         let tar = fs::read(d.join("b.tar")).unwrap();
         assert!(!tar.windows(32).any(|w| w == was.as_bytes()) && !tar.windows(5).any(|w| w == b"/salt"));
-        on(&k, T + DAY_US, |s| Box::pin(s.drop_salts())).unwrap();
+        on(&k, T + DAY_US, |s| Box::pin(s.drop_salts(s.env.now))).unwrap();
         assert_eq!(salt(&k), was);
-        on(&k, T + 4 * DAY_US, |s| Box::pin(s.drop_salts())).unwrap();
+        on(&k, T + 4 * DAY_US, |s| Box::pin(s.drop_salts(s.env.now))).unwrap();
         assert!(fs::read_dir(d.join("sites/a.test/salt")).unwrap().next().is_none());
         assert_ne!(salt(&k), was);
     }

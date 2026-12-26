@@ -344,6 +344,57 @@ pub(crate) mod tests {
         }
     }
 
+    /// A day that forgot its ids merges with late events, and splits, as if the ids were there.
+    #[test]
+    fn forgotten_ids() {
+        let day = 20_002;
+        for seed in 1..30u64 {
+            let evs = gen(seed, 40 + seed as usize * 30, 1 + seed * 2, day);
+            let half = FULL_HI / 2;
+            let ranges = if seed % 2 == 0 { alloc::vec![(0, FULL_HI)] } else { alloc::vec![(0, half), (half as u32, FULL_HI)] };
+            let full = day::build(b"s", day, &evs).unwrap();
+            let mut objs = Vec::new();
+            for (lo, hi) in ranges {
+                let d = merge(b"s", day, &[&full], lo, hi).unwrap();
+                if d.n == 0 {
+                    continue;
+                }
+                let old = seg::encode(&d, Some(&rollup::build(&d)), 1, lo, hi, crate::codec::LZ4);
+                let new = seg::forget(&old.obj).unwrap();
+                assert_eq!(new.meta, old.meta);
+                assert!(new.obj.len() + 10 * d.nusers as usize <= old.obj.len() + 8);
+                let (a, b) = (seg::split(&old.obj).unwrap(), seg::split(&new.obj).unwrap());
+                (0..seg::NCH).for_each(|c| assert!(c == day::C_USER_IDS || a[c] == b[c]));
+                assert!(seg::is_forgotten(b[day::C_USER_IDS].unwrap().len() as u32) && !seg::is_forgotten(a[day::C_USER_IDS].unwrap().len() as u32));
+                assert!(seg::forget(&seg::encode(&d, None, 1, lo, hi, 1).obj).is_err()); // only finished days
+                objs.push(new.obj);
+            }
+            let raws: Vec<_> = objs.iter().map(|o| seg::inflate(&seg::split(o).unwrap()).unwrap()).collect();
+            let days: Vec<Day> = raws.iter().map(|r| day::decode(&seg::cols_of(r)).unwrap()).collect();
+            // late events of new visitors
+            let mut late = gen(seed + 1000, 60, 7, day);
+            late.iter_mut().for_each(|e| e.user[15] = 200);
+            let part = day::build(b"s", day, &late).unwrap();
+            let mut all = evs.clone();
+            all.extend_from_slice(&late);
+            let want = day::build(b"s", day, &all).unwrap();
+            let ins: Vec<&Day> = days.iter().chain([&part]).collect();
+            let got = merge(b"s", day, &ins, 0, FULL_HI).unwrap();
+            assert_eq!((got.n, got.nusers, got.nsess), (want.n, want.nusers, want.nsess));
+            assert_eq!(rollup::encode(&rollup::build(&got)).blob, rollup::encode(&rollup::build(&want)).blob, "seed {seed}");
+            let cut: Vec<_> = (0..5).map(|j| merge(b"s", day, &ins, (j * FULL_HI / 5) as u32, (j + 1) * FULL_HI / 5).unwrap()).collect();
+            assert_eq!(cut.iter().map(|d| d.nusers).sum::<u32>(), want.nusers);
+            assert_eq!(rollup::encode(&rollup::sum(&cut.iter().map(rollup::build).collect::<Vec<_>>()).unwrap()).blob, rollup::encode(&rollup::build(&want)).blob);
+            // the first 8 bytes tell all visitors apart, and other days' too
+            let mut ids: Vec<_> = days.iter().flat_map(|d| (0..d.nusers as usize).map(|u| d.user_id(u)[..8].to_vec())).collect();
+            let n = ids.len();
+            ids.sort();
+            ids.dedup();
+            assert_eq!(ids.len(), n);
+            assert!(ids.iter().all(|i| i[4..] == (day as u32).to_be_bytes()));
+        }
+    }
+
     #[test]
     fn segment_roundtrip() {
         let day = 20_001;

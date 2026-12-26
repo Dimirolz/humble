@@ -61,6 +61,13 @@ await compact(500);
 check("after a compaction", await answers(want.late));
 await s.kill("SIGTERM"), (s = await start(8981, { dir }));
 check("after a restart", await answers(want.late));
+// without their salts the finished days forget the visitors' ids: the same answers but for these
+await ask("/api/test/salts", {}), await compact(500);
+const forgot = JSON.parse(await ask("/api/test/stats")).forgot;
+if (forgot < 15) bad++, console.log(`FAIL only ${forgot} days forgot their visitors' ids`);
+const plain = (o) => Object.fromEntries(Object.entries(o).map(([k, v]) => { const seen = []; return [k, k.startsWith("export") ? v.replace(/"visitor":"(\w+)"/g, (_, id) => `"visitor":${seen.includes(id) ? seen.indexOf(id) : seen.push(id) - 1}`) : v]; }));
+Object.assign(want, plain(want));
+check("without the ids", plain(await answers(want.late)));
 await s.kill(), rmSync(dir, { recursive: true });
-console.log(bad ? `${bad} answers differ` : `ok: ${3 * (Object.keys(want).length - 1)} answers from the first format are the same`);
+console.log(bad ? `${bad} answers differ` : `ok: ${4 * (Object.keys(want).length - 1)} answers from the first format are the same`);
 process.exit(bad ? 1 : 0);

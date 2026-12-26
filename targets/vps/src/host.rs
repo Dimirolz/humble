@@ -278,7 +278,7 @@ impl Host {
             }
             for h in &cfg.core.sites {
                 if old_salts {
-                    if let Err(e) = self.on(&cfg, h, |s| Box::pin(s.drop_salts())) {
+                    if let Err(e) = self.on(&cfg, h, |s| Box::pin(s.drop_salts(s.env.now))) {
                         eprintln!("{h}: cannot delete an old salt: {e}");
                     }
                 }

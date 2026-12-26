@@ -124,6 +124,8 @@ fn ask(m: &Mem, seed: u64, q: &'static Req) -> Resp {
 }
 
 const HITS: usize = 400;
+/// jobs that are not hits have larger numbers
+const OTHER: usize = 1_000_000;
 /// one process, one request after the other
 fn reference() -> String {
     let m = Mem::default();
@@ -135,19 +137,19 @@ fn reference() -> String {
 }
 
 /// Runs the traffic through many instances at once. Returns (events told "stored", told "not stored" by an error).
-fn storm(m: &Mem, seed: u64, kill: bool) -> (Vec<usize>, Vec<usize>) {
-    let (mut r, mut run, mut next) = (Rng(seed), Vec::<Running>::new(), 0);
+fn storm(m: &Mem, seed: u64, kill: bool, hits: std::ops::Range<usize>) -> (Vec<usize>, Vec<usize>) {
+    let (mut r, mut run, mut next, end) = (Rng(seed), Vec::<Running>::new(), hits.start, hits.end);
     let (mut stored, mut unsure) = (vec![], vec![]);
     let (mut started, mut begun) = (0u64, std::collections::HashMap::new());
-    m.now.set(T);
-    while next < HITS || !run.is_empty() {
-        while run.len() < 8 && next < HITS {
+    m.now.set(m.now.get().max(T));
+    while next < end || !run.is_empty() {
+        while run.len() < 8 && next < end {
             started += 1;
             let e = env(m.now.get(), seed << 20 | started);
             let (id, job) = match r.below(10) {
                 0..=5 => { next += 1; (next - 1, http(e, hit(next - 1))) }
                 6..=8 => (usize::MAX, compact(e)),
-                _ => { begun.insert(started, stored.len()); (HITS + started as usize, http(e, overview())) }
+                _ => { begun.insert(started, stored.len()); (OTHER + started as usize, http(e, overview())) }
             };
             run.push(Running::new(id, job));
         }
@@ -159,20 +161,20 @@ fn storm(m: &Mem, seed: u64, kill: bool) -> (Vec<usize>, Vec<usize>) {
             for (_, op) in x.todo.drain(..) {
                 if r.below(2) == 0 { let _ = m.one(op); }
             }
-            if x.id < HITS { unsure.push(x.id) }
+            if x.id < OTHER { unsure.push(x.id) }
             continue;
         }
         if let Some(o) = run[i].go(m, &mut r) {
             let x = run.swap_remove(i);
             match o {
-                Out::Http(a) if x.id < HITS => {
+                Out::Http(a) if x.id < OTHER => {
                     let j = J::parse(&a.body).unwrap();
                     if j.b("ok") { stored.push(x.id) } else if j.s("reason") == "unavailable" || a.status == 500 { unsure.push(x.id) }
                 }
                 Out::Http(a) if a.status == 200 => {
                     // a consistent moment: all that was confirmed before it began, nothing that was not sent yet
                     let n = views(&json(&a)) + json(&a).get("agents").map_or(0, |g| g.i("hits"));
-                    let least = begun[&((x.id - HITS) as u64)] as i64;
+                    let least = begun[&((x.id - OTHER) as u64)] as i64;
                     assert!((least..=next as i64).contains(&n), "an answer with {n} hits: {least} were stored before, {next} sent");
                 }
                 Out::Http(a) => assert!(m.faults.get() > 0, "{}", String::from_utf8_lossy(&a.body)),
@@ -203,7 +205,7 @@ fn any_order_gives_the_same_answers() {
     let mut lost = 0;
     for seed in 1..=12 {
         let m = Mem::seeded(seed);
-        let (_, unsure) = storm(&m, seed, false);
+        let (_, unsure) = storm(&m, seed, false, 0..HITS);
         assert!(unsure.is_empty());
         assert_eq!(plain(json(&ask(&m, 1, overview()))), want, "seed {seed}: before the last steps");
         finish(&m, seed << 40);
@@ -222,7 +224,7 @@ fn errors_and_stopped_instances_lose_nothing() {
     for seed in 1..=12 {
         let m = Mem::seeded(seed);
         m.faults.set(15);
-        let (stored, unsure) = storm(&m, seed, true);
+        let (stored, unsure) = storm(&m, seed, true, 0..HITS);
         m.faults.set(0);
         finish(&m, seed << 40);
         no_leftovers(&m, seed);
@@ -230,6 +232,68 @@ fn errors_and_stopped_instances_lose_nothing() {
         let n = views(&o) + o.get("agents").map_or(0, |g| g.i("hits"));
         assert!((stored.len() as i64..=(stored.len() + unsure.len()) as i64).contains(&n), "seed {seed}: {n} stored, {} confirmed, {} unsure", stored.len(), unsure.len());
         assert!(!unsure.is_empty());
+    }
+}
+
+fn drop_salts(m: &Mem, seed: u64) {
+    let e = env(m.now.get(), seed);
+    Job::new(|io| async move { Site { host: "a.test".into(), env: e, io: &io }.drop_salts(T).await.unwrap() }).drive(m);
+}
+fn stats(m: &Mem) -> J {
+    let e = env(m.now.get(), 3);
+    Job::new(|io| async move { Site { host: "a.test".into(), env: e, io: &io }.stats().await.unwrap() }).drive(m)
+}
+/// every event of the test's days with its visitor and session, these numbered in the order they appear
+fn rows(m: &Mem) -> Vec<String> {
+    let (mut seen, mut out) = (std::collections::HashMap::new(), vec![]);
+    for day in 8..=13 {
+        let a = ask(m, 4, req("GET", &format!("/_a/api/v1/raw/a.test/2026-11-{day:02}.ndjson"), String::new(), 0, 0));
+        assert_eq!(a.status, 200);
+        for l in a.body.split(|b| *b == b'\n').filter(|l| !l.is_empty()) {
+            let mut j = J::parse(l).unwrap();
+            for k in ["visitor", "session"] {
+                let n = seen.len();
+                j = j.clone().with(k, *seen.entry(j.s(k).to_string()).or_insert(n) as i64);
+            }
+            out.push(j.to_string());
+        }
+    }
+    out
+}
+
+/// Views for days whose salt is deleted, while those days forget their visitors' ids: none is lost, and no visitor
+/// is counted twice or taken for another one. The reference keeps everything in the log, so it forgets nothing.
+#[test]
+fn late_views_after_the_ids_are_gone() {
+    let late = HITS + 200;
+    let r = Mem::default();
+    r.now.set(T);
+    (0..HITS).for_each(|n| drop(ask(&r, n as u64, hit(n))));
+    let early = (plain(json(&ask(&r, 1, overview()))), rows(&r));
+    drop_salts(&r, 998);
+    (HITS..late).for_each(|n| drop(ask(&r, n as u64, hit(n))));
+    let want = (plain(json(&ask(&r, 1, overview()))), rows(&r));
+    for seed in 1..=12 {
+        let m = Mem::seeded(seed);
+        storm(&m, seed, false, 0..HITS);
+        if seed % 3 > 0 {
+            finish(&m, seed << 40);
+            assert_eq!(stats(&m).i("forgot"), 0, "a salt is still there");
+        }
+        drop_salts(&m, 997);
+        if seed % 3 > 1 {
+            finish(&m, seed << 41);
+            assert!(stats(&m).i("forgot") > 2);
+            assert!((plain(json(&ask(&m, 1, overview()))), rows(&m)) == early, "seed {seed}: after forgetting");
+        }
+        storm(&m, seed + 100, false, HITS..late);
+        assert!((plain(json(&ask(&m, 2, overview()))), rows(&m)) == want, "seed {seed}: late views");
+        finish(&m, seed << 42);
+        drop_salts(&m, 996); // those the late views made
+        finish(&m, seed << 43);
+        assert!(stats(&m).i("forgot") > 2);
+        assert!((plain(json(&ask(&m, 3, overview()))), rows(&m)) == want, "seed {seed}: all forgotten");
+        no_leftovers(&m, seed);
     }
 }
 

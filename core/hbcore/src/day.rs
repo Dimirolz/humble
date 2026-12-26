@@ -8,6 +8,8 @@
 //! many days reuses one set of buffers instead of allocating per day.
 use crate::enc;
 use crate::event::{self, Event, NDIMS};
+use crate::merge::FULL_HI;
+use crate::sha256::Sha256;
 use crate::{Error, Result};
 use alloc::borrow::Cow;
 use alloc::vec::Vec;
@@ -58,7 +60,7 @@ pub struct Day<'a> {
     pub typ: Vec<u8>,
     /// nusers+1 row offsets
     pub user_start: Vec<u32>,
-    /// 16 bytes per visitor
+    /// 16 bytes per visitor; made up from their positions (`numbered`) if the stored day forgot them
     pub user_ids: Cow<'a, [u8]>,
     /// nusers+1 session offsets
     pub user_sess: Vec<u32>,
@@ -460,10 +462,7 @@ impl<'a> Day<'a> {
             d.has[C_TYP] = true;
         }
         if let Some(b) = cols[C_USER_IDS] {
-            if b.len() != 16 * nu {
-                return Err(Error::BadEncoding);
-            }
-            d.user_ids = Cow::Borrowed(b);
+            d.user_ids = if b.len() == 16 * nu { Cow::Borrowed(b) } else { Cow::Owned(numbered(d.site, d.day, nu, b)?) };
             d.has[C_USER_IDS] = true;
         }
         if let Some(b) = cols[C_USER_SESS] {
@@ -566,6 +565,39 @@ impl<'a> Day<'a> {
         }
         Ok(())
     }
+}
+
+/// The visitor column of a day that forgot its ids: the range [lo, hi) they were in. Never 16 bytes long, as an id is.
+pub fn forgotten(lo: u32, hi: u64) -> Vec<u8> {
+    let mut b = Vec::new();
+    enc::put_uvarint(&mut b, lo as u64);
+    if hi != FULL_HI {
+        enc::put_uvarint(&mut b, hi);
+    }
+    b
+}
+
+/// Ids for a day that forgot them, from each visitor's position: spread evenly over the range, so that the day can be
+/// merged and split like any other. The first 8 bytes are unique among all days of a site:
+///   place in the range u32 | day u32 | hash of the site u32 | position u32     (big-endian)
+fn numbered(site: &[u8], day: i64, nu: usize, range: &[u8]) -> Result<Vec<u8>> {
+    let mut p = 0;
+    let lo = enc::uvarint32(range, &mut p)? as u64;
+    let hi = if p == range.len() { FULL_HI } else { enc::uvarint(range, &mut p)? };
+    if p != range.len() || hi > FULL_HI || lo >= hi || nu as u64 > hi - lo {
+        return Err(Error::BadEncoding);
+    }
+    let mut h = Sha256::new();
+    h.update(site);
+    let site = h.finish();
+    let mut ids = Vec::with_capacity(16 * nu);
+    for u in 0..nu as u64 {
+        ids.extend_from_slice(&((lo + u * (hi - lo) / nu as u64) as u32).to_be_bytes());
+        ids.extend_from_slice(&(day as u32).to_be_bytes());
+        ids.extend_from_slice(&site[..4]);
+        ids.extend_from_slice(&(u as u32).to_be_bytes());
+    }
+    Ok(ids)
 }
 
 pub fn decode<'a>(cols: &Cols<'a>) -> Result<Day<'a>> {

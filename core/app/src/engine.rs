@@ -3,6 +3,7 @@
 //!   merge   a run of small parts of an open day becomes one segment (at most M events)
 //!   split, seal   a closed day becomes ceil(n / M) shards by visitor range, each with rollups
 //!   rollup  the shards' rollups are summed, so a dashboard reads one per day
+//!   forget  once the day's salt is deleted, its visitors' ids go too: no later view can have one of them (site.rs)
 //! Every step gives the same totals, so a step that a crash cut off is just done again.
 use crate::site::{DayRow, Seg};
 

@@ -514,6 +514,7 @@ impl Ctx<'_> {
                 self.env.cache.clear();
                 ok
             }
+            "salts" => site.drop_salts(self.now).await.and(ok),
             "stats" => Ok(json(200, &site.stats().await?)),
             // the host does these, if they mean something to it
             "advance" | "drop" | "pause" => ok,

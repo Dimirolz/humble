@@ -36,6 +36,8 @@ const STATELESS = [
   ["two writers may choose one object name", "core/app/src/site.rs", "hex(&self.env.random()[..4])", "0"],
   ["objects deleted though the commit may have happened", "core/app/src/site.rs", "manifest: man.text() }).await? {", "manifest: man.text() }).await.unwrap_or(Reply::Swapped(false)) {"],
   ["two salts for one day", "core/app/src/site.rs", "if let Reply::Swapped(true) = self.io.one(Op::Swap { key: key.clone()", "if let Reply::Swapped(_) = self.io.one(Op::Swap { key: key.clone()"],
+  ["the ids forgotten while the day's salt is there", "core/app/src/site.rs", "Reply::Doc(None)))", "Reply::Doc(_)))"],
+  ["ids made up without the day", "core/hbcore/src/day.rs", "&(day as u32).to_be_bytes()", "&[0; 4]"],
   ["a note lost when two are written at once", "core/app/src/notes.rs", "Reply::Swapped(true)", "Reply::Swapped(_)"],
 ];
 const PARALLEL = [

@@ -20,7 +20,7 @@ use crate::store::{Io, NewRec, Op, Rec, Reply, Rule, Snapshot, Ver};
 use crate::time::{iso_day, month_of, DAY_US};
 use crate::{obj, traffic};
 use hbcore::ingest::{self, Built, Facts};
-use hbcore::event;
+use hbcore::{day::C_USER_IDS, event, seg};
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
@@ -70,6 +70,11 @@ pub struct DayRow {
     pub segs: Vec<Seg>,
 }
 impl Seg {
+    /// the visitors' ids are gone
+    fn forgot(&self) -> bool {
+        let p = seg::LOGICAL[C_USER_IDS] as usize;
+        !self.rollup_only && self.offs.get(p + 1).is_some_and(|e| seg::is_forgotten(e - self.offs[p]))
+    }
     pub fn of(j: &J, k: String, seq: i64, rollup_only: bool) -> Seg {
         Seg {
             k, seq, rollup_only,
@@ -97,18 +102,20 @@ pub struct Manifest {
     days: BTreeMap<String, String>,
     side: BTreeMap<String, String>,
     titles: Option<String>,
-    /// days that may need a merge or a seal
+    /// read from the first format, whose finished days have all their visitors' ids
+    old: bool,
+    /// days that may need a merge or a seal, or still have their visitors' ids
     work: BTreeSet<i64>,
     /// replaced objects (paths under the site) and when
     trash: Vec<(String, i64)>,
 }
 impl Manifest {
-    /// "humble-manifest 1 <sha-256 of the rest>\n" + JSON
+    /// "humble-manifest 2 <sha-256 of the rest>\n" + JSON
     fn text(&self) -> Vec<u8> {
         let map = |m: &BTreeMap<String, String>| J::Obj(m.iter().map(|(k, v)| (k.clone(), J::from(v))).collect());
         let j = obj! {"log_pos": self.log_pos, "events": self.events, "first_us": self.first_us, "next_seq": self.next_seq, "days": map(&self.days), "side": map(&self.side), "titles": self.titles.clone(),
             "work": self.work.iter().copied().collect::<Vec<i64>>(), "trash": self.trash.iter().map(|(k, t)| J::Arr(vec![k.into(), (*t).into()])).collect::<Vec<_>>()}.to_string();
-        format!("humble-manifest 1 {}\n{j}\n", hex(&sha256(format!("{j}\n").as_bytes()))).into_bytes()
+        format!("humble-manifest 2 {}\n{j}\n", hex(&sha256(format!("{j}\n").as_bytes()))).into_bytes()
     }
     pub fn read(b: &[u8]) -> Result<Manifest, String> {
         let s = std::str::from_utf8(b).map_err(|_| "not text")?;
@@ -117,7 +124,7 @@ impl Manifest {
         if h.len() != 3 || h[0] != "humble-manifest" {
             return Err("not a manifest".into());
         }
-        if h[1] != "1" {
+        if h[1] != "1" && h[1] != "2" {
             return Err(format!("format {} is newer than this program: use the version that wrote it", h[1]));
         }
         if hex(&sha256(rest.as_bytes())) != h[2] {
@@ -129,7 +136,7 @@ impl Manifest {
             _ => BTreeMap::new(),
         };
         Ok(Manifest {
-            log_pos: j.i("log_pos"), events: j.i("events"), first_us: j.has("first_us").and_then(J::num).map(|n| n as i64), next_seq: j.i("next_seq"), days: map("days"), side: map("side"),
+            old: h[1] == "1", log_pos: j.i("log_pos"), events: j.i("events"), first_us: j.has("first_us").and_then(J::num).map(|n| n as i64), next_seq: j.i("next_seq"), days: map("days"), side: map("side"),
             titles: j.get("titles").and_then(J::str).map(String::from), work: j.list("work").iter().filter_map(|d| Some(d.num()? as i64)).collect(),
             trash: j.list("trash").iter().filter_map(|x| Some((x.arr()?.first()?.str()?.to_string(), x.arr()?.get(1)?.num()? as i64))).collect(),
         })
@@ -295,13 +302,15 @@ impl Site<'_> {
         Ok(View { ver, man, notes, recs: s.tail, since: s.since, evs: OnceCell::new() })
     }
     /// The first manifests had no `first_us` and no `work`: both follow from the tables. The next commit writes them.
+    /// After format 1 every day is looked at once more, so that the finished ones forget their visitors' ids.
     async fn complete(&self, mut v: View) -> Res<View> {
-        if v.man.events > 0 && v.man.first_us.is_none() {
+        if v.man.events > 0 && (v.man.first_us.is_none() || v.man.old) {
             let t = self.tables(v.man.days.values()).await?;
             let rows = || t.values().filter_map(|t| if let Table::Days(d) = &**t { Some(d) } else { None }).flatten();
             let mut m = (*v.man).clone();
             m.first_us = rows().flat_map(|r| &r.segs).map(|g| g.tmin).min();
             m.work = rows().map(|r| r.day).collect();
+            m.old = false;
             v.man = Arc::new(m);
         }
         Ok(v)
@@ -418,15 +427,21 @@ impl Site<'_> {
         Err(E::Internal("the day's salt keeps changing".into()))
     }
     /// deletes the salts of days long over; the host calls it a few times a day
-    pub async fn drop_salts(&self) -> Res<()> {
+    pub async fn drop_salts(&self, now: i64) -> Res<()> {
         let dir = self.key("salt/");
         let Reply::List(l) = self.io.one(Op::List { prefix: dir.clone() }).await? else { return Err(wrong("List")) };
-        let cut = iso_day(self.env.now.div_euclid(DAY_US) - SALT_DAYS);
+        let cut = iso_day(now.div_euclid(DAY_US) - SALT_DAYS);
         let keys: Vec<String> = l.into_iter().map(|e| e.key).filter(|k| k[dir.len()..] < cut[..]).collect();
         if !keys.is_empty() {
             self.io.one(Op::Delete { keys, secret: true }).await?;
         }
         Ok(())
+    }
+
+    /// Can no view get one of the day's visitor ids any more? They come from its salt, so not the clock decides, but
+    /// whether the salt is there. A view that still comes for that day makes a new one, and counts as a new visitor.
+    async fn salt_gone(&self, day: i64, now: i64) -> Res<bool> {
+        Ok(now.div_euclid(DAY_US) - SALT_DAYS > day && matches!(self.io.one(Op::Doc { key: self.key(&format!("salt/{}", iso_day(day))) }).await?, Reply::Doc(None)))
     }
 
     /// The log records of one view or custom event, which `core::ingest` built from `facts` with any salt: only the
@@ -480,10 +495,17 @@ impl Site<'_> {
             for day in &v.man.work {
                 let row = v.man.days.get(&month_of(*day)).and_then(|n| if let Table::Days(d) = &*t[n] { d.iter().find(|r| r.day == *day) } else { None });
                 let closed = now >= (day + 1) * DAY_US + 60_000_000 && !v.tail().iter().any(|e| e.day == *day);
-                match row.and_then(|r| plan_day(r, closed, self.env.tuning.segment).map(|a| (r, a))) {
-                    Some((r, a)) => return self.act(&v, r, a, done).await.map(Some),
-                    None if closed => done.push(*day),
-                    None => {}
+                if let Some((r, a)) = row.and_then(|r| plan_day(r, closed, self.env.tuning.segment).map(|a| (r, a))) {
+                    return self.act(&v, r, a, done).await.map(Some);
+                }
+                if closed {
+                    match row.and_then(|r| r.segs.iter().find(|g| !g.rollup_only && !g.forgot()).map(|g| (r, g))) {
+                        None => done.push(*day),
+                        Some((r, g)) if self.salt_gone(*day, now).await? => {
+                            return self.act(&v, r, Action { kind: "forget", inputs: vec![g.clone()], ranges: vec![] }, done).await.map(Some);
+                        }
+                        Some(_) => {} // later
+                    }
                 }
             }
         }
@@ -554,7 +576,7 @@ impl Site<'_> {
         Ok(if self.commit(v, c).await? { ("l0", evs.len() as i64) } else { ("conflict", 0) })
     }
 
-    /// One merge, split, seal or day rollup.
+    /// One merge, split, seal, day rollup or forgetting of ids.
     async fn act(&self, v: &View, row: &DayRow, a: Action, done: Vec<i64>) -> Res<(&'static str, i64)> {
         let day = row.day;
         let mut bufs = self.segments(&a.inputs.iter().collect::<Vec<_>>()).await?;
@@ -567,6 +589,8 @@ impl Site<'_> {
         let req = obj! {"site": &self.host, "day": day, "codec": 1};
         let (j, out) = if a.kind == "rollup" {
             core::call(op::DAY_ROLLUP, &req, &refs)?
+        } else if a.kind == "forget" {
+            core::call(op::FORGET, &req, &refs)?
         } else {
             let ranges = J::Arr(a.ranges.iter().map(|(lo, hi)| J::from(vec![*lo, *hi])).collect());
             core::call(op::MERGE, &req.with("level", level).with("seal", a.kind == "seal").with("ranges", ranges), &refs)?
@@ -723,7 +747,7 @@ impl Site<'_> {
         let d = self.data(&v, Want { days: Some((-ALL, ALL)), ..Want::default() }).await?;
         let segs = || d.rows.iter().flat_map(|r| &r.segs);
         Ok(obj! {"folded": v.man.events, "stored": segs().filter(|g| !g.rollup_only).map(|g| g.n).sum::<i64>(), "tail": v.tail().len(), "pending": v.recs.len(), "log_pos": v.man.log_pos,
-            "segments": segs().count(), "sealed": segs().filter(|g| g.sealed).count(), "rollups": segs().filter(|g| g.rollup_only).count()})
+            "segments": segs().count(), "sealed": segs().filter(|g| g.sealed).count(), "rollups": segs().filter(|g| g.rollup_only).count(), "forgot": segs().filter(|g| g.forgot()).count()})
     }
 }
 /// more days than any calendar here has

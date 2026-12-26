@@ -12,6 +12,7 @@ pub mod op {
     pub const MERGE: u32 = 8;
     pub const DAY_ROLLUP: u32 = 10;
     pub const FX_COLS: u32 = 12;
+    pub const FORGET: u32 = 14;
 }
 
 #[derive(Debug)]
