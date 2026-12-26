@@ -10,7 +10,8 @@ with the properties you give them.
 - **No cookies.** The script saves nothing in your readers' browsers.
 - **No IP addresses in the numbers.** The IP and the browser's full name are hashed with a random salt, and only the hash
   is stored. The salt changes every day at midnight UTC and is deleted about three days later. The same reader has a new
-  hash every day, so someone who comes on three days counts as three visitors in a weekly total.
+  hash every day, so someone who comes on three days counts as three visitors in a weekly total. The hashes stay in the
+  stored data. [On your own server](VPS.md#what-it-stores-and-where) they are deleted together with the salt.
 - **Cloudflare** sees your readers' IP addresses, as any host does, because page views go through it. humble turns off
   Cloudflare's request logs for its Worker.
 - **Bots** are left out of the numbers. The dashboard does not show them; an agent or the API can tell you how many were

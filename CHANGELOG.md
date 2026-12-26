@@ -2,6 +2,33 @@
 
 Measured with invented traffic on a virtual server with four shared cores. [docs/ENGINE.md](docs/ENGINE.md) says how, and how to run it yourself.
 
+## 0.8.0
+
+**On your own server, a finished day now forgets its visitor ids**, about three days after it ends. On a busy site that makes the files about 40% smaller; on a small blog it saves nothing.
+
+**There is no way back to 0.7.0 without a backup made before the update.** The storage has a new format, and 0.7.0 refuses to open it. So first:
+
+```sh
+sudo humble backup /root/humble-0.7.0.tar
+```
+
+| On a server, disk space | 0.7.0 | 0.8.0 |
+| --- | --- | --- |
+| A million events in 60 days | 17.4 MB | **10.8 MB** |
+| 20,000 events in 60 days | 0.83 MB | 0.78 MB |
+| 79 events in 60 days | 0.19 MB | 0.19 MB |
+
+- **Why the ids can go.** An id is a 16-byte hash made with the day's random salt. It only serves to find the same visitor again later that day, and hashes do not compress. Once the salt is deleted, no new view can get one of these ids. That moment decides, not the clock. The day is then [written once more without them](https://github.com/Dimirolz/humble/blob/v0.8.0/core/app/src/site.rs); how many rows belong to each visitor stays, and every number on the dashboard comes from that. The short hashes in the counters of AI agents stay too.
+- **Old days forget as well**, by themselves in the first minutes after the update. 58 days with a million events took 1.7 seconds. The old files stay for 15 more minutes, so for that time the data needs about 60% more space.
+- **Small blogs gain nothing** because a day is a file of its own and takes at least one 4 KB block, with or without ids.
+- **Raw files change once.** When a day forgets its ids, `visitor` and `session` get new values, made up from the position in the day. They still tell visitors, visits and days apart. But a file downloaded before cannot be matched by visitor with one of the same day downloaded after. If a very late view reopens the day, they change again.
+- **The Cloudflare version does not do this yet.** There the salt is deleted after three days, as before, and the hashes stay.
+- **One set of rules for both versions.** What is a person, an AI agent or a bot, and which channel a visit came from, was written twice, in TypeScript and in Rust. Now it is [one Rust crate of pure functions](https://github.com/Dimirolz/humble/blob/v0.8.0/core/rules/src/lib.rs): the server calls it directly, the Worker through the Wasm module it already had. About 1,470 lines are gone. 1,564 recorded answers of 0.7.0 are now a test for both. All are the same but for the links of notes, see below.
+- **Fixed where the two disagreed.** On a server: JSON that starts with a byte order mark, as some Windows tools write it, is accepted, and so is more than one space after `Bearer`; revoking an unknown token is a 404, not a 405. On Cloudflare: a token's name is no longer cut in the middle of an emoji, and grouping by a column named `constructor` over MCP is an error message, not an internal error.
+- **The link of a note** is stored as you wrote it. Before, `https://example.com/a b` became `https://example.com/a%20b`. It must be http or https, with a host, and at most 500 characters.
+
+Dashboards and page views are as fast as before. The file for a server is still 4.7 MB. On Cloudflare the upload grew from 243 to 258 KB, because the names of bots and agents take more room in Wasm than in JavaScript. For a few seconds during that update, while the old and the new code run side by side, visits by AI agents may not be counted; people's views are.
+
 ## 0.7.0
 
 **humble now uses all the cores your server has.** The same single program, still no database, and every view is still safely on disk before the reply.

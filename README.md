@@ -43,7 +43,7 @@ of files.
 | Memory, idle / under full load with the dashboard open | 5 MB / under 40 MB |
 | Page views taken in | about 9,000 a second (20,000 on three cores), each safely on disk before the reply |
 | The 30-day dashboard | under 0.1 s the first time, then about 15 ms |
-| On disk | about 20 bytes a view on a busy site; the browser's message about it takes 140 |
+| On disk | about 11 bytes a view on a busy site; the browser's message about it takes 140 |
 
 - A view first goes to the end of a log. Later the log is packed into columns: all pages together, all countries
   together, each value a number of a few bits.

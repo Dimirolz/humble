@@ -87,6 +87,7 @@ program itself, not by pulling a plug.
 ## The numbers
 
 Measured on 24 December 2026 with version 0.7.0 on a virtual server: 4 shared cores of an AMD EPYC (Rome), 8 GB, Linux 6.12.
+The size of the program and of the data is from 26 December and version 0.8.0; the times did not change with it.
 DuckDB's numbers are from 23 December 2026. All traffic is invented. Unless a line says otherwise, the server was held to one core; the
 program that asks ran on the others. Medians, rounded. The machine was not idle, so expect the same order of magnitude, not
 the same digits.
@@ -105,7 +106,7 @@ the same digits.
 | The same with the dashboard open, asked five times a second | about 6,800 a second |
 | The same without the dashboard, on three cores | about 20,000 a second (13,000 to 26,000) |
 | One view alone | confirmed after 3 to 4 ms, nearly all of it the disk |
-| On disk | 18 bytes a view |
+| On disk | 11 bytes a view |
 
 **A year**, 3,000 pages, 800 linking sites, 120 countries, Berlin time (`duckdb.mjs`). Every question comes after a new view, so
 no answer is simply remembered. DuckDB 2.0.1, warm, in one open process.

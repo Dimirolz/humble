@@ -92,8 +92,12 @@ Open a page of your blog, then the link from step 2. Your visit is there.
 | Let everyone see the totals | `sudo humble setup --site blog.example.com --public`; private again: `"public": false` in `config.json` |
 | Lost the key | `sudo humble key` makes a new one, the old one stops working |
 | A key for an AI agent | `sudo humble token create --scope annotate --name claude` prints the command for Claude Code; `humble token list`, `humble token revoke <id>` |
-| Update | get the new file as in step 1, then `sudo ./humble setup --site blog.example.com --systemd` |
+| Update | `sudo humble backup /root/humble-before-update.tar`, get the new file as in step 1, then `sudo ./humble setup --site blog.example.com --systemd` |
 | The log | `journalctl -u humble` |
+
+**An older version may not read what a newer one wrote.** 0.7.0 refuses the data once 0.8.0 has opened it. The way back is the
+backup from before the update and the older file: set up that file as for an update, then restore as below. Views counted since
+the backup are lost.
 
 Settings are in `/var/lib/humble/config.json`. The running server reads a changed file within a second; only `listen`
 needs `systemctl restart humble`.
@@ -134,7 +138,8 @@ day. Everything is plain files in `/var/lib/humble`.
 - After that the day's visitor hashes are deleted too. In raw files a visitor of such a day has a number made up from the
   position in the day instead: it still tells visitors and days apart, but it is not the value from an earlier download.
 - Days stored by version 0.7.0 or older lose their hashes by themselves in the first minutes after the update. For 15
-  minutes the old files stay beside the new ones. The older version cannot read the data after that: make a backup first.
+  minutes the old files stay beside the new ones, so the data needs up to 60% more space. The older version cannot read the
+  data after the update: make a [backup](#backup) first.
 
 **Countries** come from a list inside the program: IP to Country Lite by [DB-IP](https://db-ip.com), CC BY 4.0. No
 address is sent anywhere. The list is as old as the program: update humble once in a while. **Cities** stay empty unless
