@@ -38,6 +38,14 @@ them added up. Three things to know about that:
   quarter hour.
 - *Today.* It is not finished, so it is worked out from its rows at each question. That is most of the 15 ms.
 
+**A finished day forgets its visitor ids** (the VPS version). An id is 16 bytes of a hash, so it cannot be compressed, and
+on a busy site the ids are about 40% of the files. They are needed only to find the same visitor again in a later part of
+the day. The ids come from the day's salt. When the salt is deleted, about three days later, no new view can have one of
+them, so the day's segment is written once more without them; everything else in it is copied as it is. What stays is how
+many rows each visitor has, and that is all the numbers need. The deleted salt decides, not the clock: while it is there, a
+view that comes late still finds its visitor. Where an id is needed after that (a raw file, a late view that opens the day
+again), it is made up from the visitor's position in the day, the day and the site.
+
 **A filter** ("only Germany") asks for combinations that no small table holds. Then the day is worked out from its columns
 once, and the result stays in memory, at most 16 MB for everything.
 

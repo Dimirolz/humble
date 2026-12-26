@@ -131,6 +131,10 @@ day. Everything is plain files in `/var/lib/humble`.
 - If the disk is full, new views are not counted until there is space. What is stored stays readable.
 - If a stored file is damaged, humble says which one and does not start, instead of showing wrong numbers.
 - The salt of a day is a file of its own. It is deleted about three days later and is never in a backup.
+- After that the day's visitor hashes are deleted too. In raw files a visitor of such a day has a number made up from the
+  position in the day instead: it still tells visitors and days apart, but it is not the value from an earlier download.
+- Days stored by version 0.7.0 or older lose their hashes by themselves in the first minutes after the update. For 15
+  minutes the old files stay beside the new ones. The older version cannot read the data after that: make a backup first.
 
 **Countries** come from a list inside the program: IP to Country Lite by [DB-IP](https://db-ip.com), CC BY 4.0. No
 address is sent anywhere. The list is as old as the program: update humble once in a while. **Cities** stay empty unless

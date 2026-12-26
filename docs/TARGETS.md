@@ -24,7 +24,8 @@ answers. The host runs them any way it likes, blocking or not. See `core/app/src
 - **Storage:** for each site a log (`Append`), a manifest replaced only if nobody else did (`Commit`, which also forgets the
   log before it), and both read as of one moment (`Snapshot`). Objects that never change (`Put`, `Read` with
   ranges, `Delete`, `List`). Small documents with compare-and-swap (`Doc`, `Swap`).
-- **Time:** `Site::tick` until it returns nothing, about once a minute or more often. `drop_salts` a few times a day. `gc` now and then.
+- **Time:** `Site::tick` until it returns nothing, about once a minute or more often. `drop_salts` a few times a day: a finished day
+  keeps its visitors' ids until its salt is deleted. `gc` now and then.
 
 Any number of writers may work at once. A step that loses the compare-and-swap is dropped and done again from the new
 state. An operation that fails may still have happened. `core/app/tests/stateless.rs` holds the core to this: many instances with empty

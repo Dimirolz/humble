@@ -176,7 +176,8 @@ The dashboard downloads any list ("Show all" sheet: CSV/JSON, as searched, up to
 (footer: totals, previous totals, both series and every list on screen; CSV in long form `section,key,...`).
 CSV cells starting with `= + - @` are prefixed with `'`. Agents use `GET /api/v1/export?day=`: the raw events of
 one local day, decoded from the stored records (`src/core/export.ts`): `{t, ts, type, visitor, path, ...}` with
-`visitor` the day's salted hash of the IP and the browser (a new one every UTC day); empty fields are omitted.
+`visitor` the day's salted hash of the IP and the browser (a new one every UTC day; the VPS version replaces it
+about three days later with a number made up from the visitor's position in the day); empty fields are omitted.
 
 ## How the DO answers (src/core/v1.ts)
 The overview is planned as 16 `/api/query` queries run through the same path (`serveQueries`: day blocks, the
