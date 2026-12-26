@@ -19,6 +19,7 @@ Measured with invented traffic on a virtual server with four shared cores. [docs
 - **Raw files from one buffer.** The events of a day stay encoded in [one buffer](https://github.com/Dimirolz/humble/blob/v0.7.0/core/app/src/raw.rs) and are decoded 100,000 at a time for Parquet. Before, every field of every event was a `String`.
 - **One core:** a filtered 30-day dashboard takes 0.15 s instead of 0.29 s the first time, because buffers for unpacked columns are reused from day to day and musl's allocator is gone. Page views are about as fast as before.
 - **Also:** on Cloudflare, a POST to an unknown path is a 404, not a 500; the Worker had tried to pass on a request whose body was already used up. And there is a live dashboard to click around in: [dimailin.com](https://dimailin.com/_a/).
+- **22 hours under load before the release:** 1.3 million page views on two sites, five `kill -9`, eleven backups restored. The counts per site, day and page matched what the server had confirmed. 67,712 views also carried a mark of their own: none was lost or counted twice. An hour after the load, 1.5 hours after the last `kill -9`, the server used 42 MB.
 
 The file grew from 4.3 to 4.7 MB, and with three cores fully busy and the dashboard open it takes up to 75 MB of memory instead of about 35. To update, replace the file; your data stays as it is, and 0.6.1 can still read it.
 
