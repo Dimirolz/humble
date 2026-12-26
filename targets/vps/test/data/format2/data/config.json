@@ -1,0 +1,1 @@
+{"format":1,"sites":["a.test","b.test"],"tz":"Asia/Dubai","public":false,"listen":"127.0.0.1:8787","owner_sha256":"4c5dc9b7708905f77f5e5d16316b5dfb425e68cb326dcd55a860e90a7707031e","trusted_proxies":["127.0.0.0/8"],"url_params":[],"bot_networks":"cloud"}
