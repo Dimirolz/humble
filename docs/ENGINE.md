@@ -152,7 +152,7 @@ node targets/vps/test/demo.mjs /tmp/million 1000000 60      # a few minutes
 node targets/vps/test/bench.mjs /tmp/million
 node targets/vps/test/load.mjs --conns 200 --data /tmp/million      # views while the dashboard is open, and where the time goes
 
-DUCKDB=/path/to/duckdb node targets/vps/test/duckdb.mjs /tmp/year 100000      # a minute; 10000000 takes 40. The size on disk: run it again 15 minutes later
+DUCKDB=/path/to/duckdb node targets/vps/test/duckdb.mjs /tmp/year 100000      # a minute; 10000000 takes 40
 ```
 
 The crash tests need their own build; the first lines of `targets/vps/test/crash.mjs` say how.

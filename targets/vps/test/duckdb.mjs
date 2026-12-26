@@ -13,8 +13,9 @@ const dir = process.argv[2], N = +(process.argv[3] ?? 1e6), REPS = +(process.arg
 const D = 86_400_000_000, DAYS = 365, SITE = "bread.example", TZ = "Europe/Berlin", H = { authorization: "Bearer demo-key", "content-type": "application/json" };
 const NOW = Date.UTC(2026, 10, 30, 23) * 1000 - 1; // the last moment of 30 November in Berlin: the year ends with a whole day
 const P = (f) => join(dir, f), secs = (t) => ((performance.now() - t) / 1000).toFixed(1) + " s", median = (a) => [...a].sort((x, y) => x - y)[a.length >> 1];
-// all files; the old ones of a packed day stay for 15 minutes, so run it again later for the size
 const size = (d) => readdirSync(d, { withFileTypes: true }).reduce((n, f) => n + (f.isDirectory() ? size(join(d, f.name)) : statSync(join(d, f.name)).size), 0);
+/** humble's files without those that packing has replaced: they stay for 15 more minutes */
+const live = () => size(P("humble")) - JSON.parse(readFileSync(P(`humble/sites/${SITE}/manifest`), "utf8").split("\n")[1]).trash.reduce((n, [k]) => n + (statSync(P(`humble/sites/${SITE}/${k}`), { throwIfNoEntry: false })?.size ?? 0), 0);
 const mb = (n) => (n / 1e6).toFixed(0) + " MB", hwm = (pid) => +/VmHWM:\s+(\d+)/.exec(readFileSync(`/proc/${pid}/status`, "utf8"))[1] * 1024;
 const cpus = readFileSync("/sys/fs/cgroup/cpuset.cpus.effective", "utf8").trim().split(",").flatMap((r) => { const [a, b = a] = r.split("-").map(Number); return Array.from({ length: b - a + 1 }, (_, i) => a + i); });
 const serve = (o) => start(+(process.env.PORT ?? 8983), { dir: P("humble"), token: "demo-key", config: { sites: [SITE], tz: TZ }, ...o });
@@ -126,7 +127,7 @@ if (process.env.ONLY !== "humble") for (const [name, body] of (s = await serve()
   }
 }
 await s?.kill("SIGTERM");
-console.log(`${info.events} events; humble ${mb(size(P("humble")))}${process.env.ONLY === "humble" ? "" : `, DuckDB ${mb(statSync(P("duck.db")).size)}, Parquet ${mb(size(P("pq")))}`}, the tracker's JSON ${mb(info.json)}; loaded in ${info.fill}`);
+console.log(`${info.events} events; humble ${mb(live())}${process.env.ONLY === "humble" ? "" : `, DuckDB ${mb(statSync(P("duck.db")).size)}, Parquet ${mb(size(P("pq")))}`}, the tracker's JSON ${mb(info.json)}; loaded in ${info.fill}`);
 if (process.env.ONLY !== "humble") console.log(bad ? `${bad} answers differ` : `equal answers: ${numbers} values compared`);
 if (bad) process.exit(1);
 
