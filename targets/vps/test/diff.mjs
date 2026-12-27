@@ -117,7 +117,15 @@ function same(x, side, path) {
 }
 let done = 0, at = 0;
 const bad = [];
+/** Requests that name no time are answered for today. The recorded answers have their own today, so they are asked for it */
+const RECORDED = Date.UTC(2026, 11, 26, 16) * 1000;
+function asRecorded(q) {
+  if (q.path.startsWith("/api/v1/config") && !q.path.includes("now=")) return { ...q, path: `${q.path}${q.path.includes("?") ? "&" : "?"}now=${RECORDED}` };
+  if (q.path === "/api/v1/overview" && q.body && typeof q.body === "object" && !Array.isArray(q.body) && !("now" in q.body)) return { ...q, body: { ...q.body, now: RECORDED } };
+  return q;
+}
 async function both(q, keep) {
+  if (REPLAY) q = asRecorded(q);
   const [a, b] = await Promise.all([send(sides[0], q), REPLAY ? rec[at] : send(sides[1], q)]);
   if (RECORD) rec.push(b);
   at++, done++;
